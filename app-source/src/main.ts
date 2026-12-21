@@ -1,0 +1,467 @@
+import './styles.css';
+import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
+
+initTheme();
+import { crsOptions } from './core/crs';
+import { RAMP_NAMES, hexToRgb, rampCss, rgbToHex } from './core/color';
+import { defaultClasses } from './state';
+import { buildDemoProject } from './demo/synth';
+import { deleteProject, deserialiseProject, listProjects, loadProject, saveProject, serialiseProject, storageMode } from './store/db';
+import { state } from './state';
+import { clear, download, field, h, modal, numInput, pickFiles, select, toast } from './ui/dom';
+import { openImport } from './ui/importer';
+import { renderLegend } from './ui/legend';
+import { ModelPanel } from './ui/modelPanel';
+import { DataView } from './views/data';
+import { LogView } from './views/log';
+import { PlanView } from './views/plan';
+import { SectionView } from './views/section';
+import { ThreeView } from './views/three3d';
+import type { RampName } from './core/types';
+
+const plan = new PlanView();
+const three = new ThreeView();
+const section = new SectionView();
+const log = new LogView();
+const data = new DataView();
+const modelPanel = new ModelPanel();
+
+const VIEWS: { key: string; label: string; el: HTMLElement; activate: () => void }[] = [
+  { key: 'map', label: 'Map', el: plan.el, activate: () => plan.invalidate() },
+  { key: '3d', label: '3D', el: three.el, activate: () => three.activate() },
+  { key: 'section', label: 'Section / Level', el: section.el, activate: () => section.activate() },
+  { key: 'log', label: 'Downhole log', el: log.el, activate: () => log.activate() },
+  { key: 'data', label: 'Data & analysis', el: data.el, activate: () => data.activate() },
+];
+
+const app = document.getElementById('app')!;
+const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
+const viewHost = h('div', { class: 'views' });
+const sidebar = h('aside', { class: 'sidebar' });
+const welcome = h('div', { class: 'welcome' });
+const projectTitle = h('span', { class: 'pt-name' }, '');
+const projectBtn = h('button', { class: 'project-btn project-only', title: 'Project settings: name, coordinate system, add data', onclick: () => openProjectSettings() }, projectTitle, h('span', { class: 'pt-caret', 'aria-hidden': 'true' }, '▾'));
+const header = h('header', { class: 'topbar' },
+  h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, logoSvg()), h('span', null, 'Coreline Studio')),
+  projectBtn,
+  saveBadge(),
+  h('span', { class: 'spacer' }),
+  h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. Projects are saved in this browser\'s local storage on this computer.' }, '🔒 Local-only · no upload · no login'),
+  h('button', { class: 'btn small', onclick: () => openImport() }, '⇪ Import data'),
+  h('button', { class: 'btn small project-only', title: 'Save everything (data, colours, models) to one file you can open on any computer', onclick: () => exportProject() }, '⇩ Export project'),
+  h('button', { class: 'btn small', onclick: () => showProjects() }, 'Projects'),
+  themeButton(),
+);
+
+function saveBadge(): HTMLElement {
+  const el = h('span', { class: 'save-badge project-only', role: 'status', 'aria-live': 'polite' });
+  const sync = () => {
+    const st = state.saveStatus;
+    el.className = `save-badge project-only ${st}`;
+    el.textContent = st === 'saving' ? 'Saving…' : st === 'error' ? '⚠ Not saved' : '✓ Saved';
+    el.title = st === 'error' ? 'Could not save to this browser — use Export project to keep a copy' : 'Your data, colours and models are saved automatically in this browser';
+  };
+  state.on('save', sync);
+  sync();
+  return el;
+}
+
+function exportProject() {
+  const p = state.project;
+  if (!p) return;
+  state.snapshotInto(p);
+  download(`${p.name.replace(/[^\w\- ]+/g, '').trim() || 'project'}.coreline.json`, serialiseProject(p));
+  toast('Project exported — open it later with Projects › Open project file', 'ok');
+}
+
+function themeButton(): HTMLButtonElement {
+  const order: ThemePref[] = ['system', 'light', 'dark'];
+  const text: Record<ThemePref, string> = { system: 'Auto', light: 'Light', dark: 'Dark' };
+  const paths: Record<ThemePref, string> = {
+    system: '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
+    light: '<circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g>',
+    dark: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor"/>',
+  };
+  const b = h('button', { class: 'btn small theme-btn' });
+  const sync = () => {
+    const p = themePref();
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${paths[p]}</svg><span>${text[p]}</span>`;
+    b.title = `Theme: ${text[p]} — click to change`;
+    b.setAttribute('aria-label', `Theme: ${text[p]}`);
+  };
+  b.addEventListener('click', () => { setThemePref(order[(order.indexOf(themePref()) + 1) % order.length]); sync(); });
+  onThemeChange(sync);
+  sync();
+  return b;
+}
+const main = h('main', { class: 'main' }, tabBar, viewHost);
+app.append(header, h('div', { class: 'body' }, sidebar, main, welcome));
+
+for (const v of VIEWS) {
+  viewHost.append(v.el);
+  tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, v.label));
+}
+
+function setView(key: string) {
+  state.activeView = key;
+  for (const v of VIEWS) v.el.classList.toggle('active', v.key === key);
+  tabBar.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.key === key));
+  const v = VIEWS.find((x) => x.key === key);
+  requestAnimationFrame(() => v?.activate());
+  try { localStorage.setItem('dhs.view', key); } catch { /* storage may be blocked */ }
+}
+
+// ---------- Sidebar ----------
+let unsubHoles: (() => void) | null = null;
+function section_(title: string, body: Node, open = true, sub?: string): HTMLElement {
+  return h('details', { class: 'side-sec', open }, h('summary', null, title), h('div', { class: 'side-body' }, sub ? h('div', { class: 'sec-sub' }, sub) : null, body));
+}
+
+const MODE_INFO = {
+  explore: { label: 'Explore data', icon: '◎', sub: 'Look at your drill holes: colour them, set cut-offs, add a second data strip. No models are shown here.' },
+  models: { label: 'Build models', icon: '✦', sub: 'Turn your data into 3D grade shells or rock solids. Each model has its own tab; only the selected one is shown.' },
+} as const;
+
+function renderSidebar() {
+  clear(sidebar);
+  const p = state.project;
+  if (!p) return;
+  projectTitle.textContent = p.name;
+  const modeBar = h('div', { class: 'mode-bar' },
+    h('div', { class: 'mode-switch', role: 'tablist' },
+      ...(['explore', 'models'] as const).map((m) => h('button', { class: state.mode === m ? 'active' : '', role: 'tab', 'aria-selected': String(state.mode === m), onclick: () => { state.setMode(m); renderSidebar(); } }, h('span', { class: 'mode-icon' }, MODE_INFO[m].icon), MODE_INFO[m].label)),
+    ),
+    h('div', { class: 'mode-sub' }, MODE_INFO[state.mode].sub),
+  );
+  sidebar.append(modeBar);
+  if (state.mode === 'explore') {
+    const holeSearch = h('input', { type: 'search', placeholder: `Search ${p.collars.length} holes…` });
+    const holeList = h('div', { class: 'hole-list' });
+    const renderHoles = () => {
+      const q = holeSearch.value.toLowerCase();
+      holeList.replaceChildren(...p.collars.filter((c) => c.holeId.toLowerCase().includes(q)).slice(0, 500).map((c) =>
+        h('button', { class: `hole-item ${c.holeId === state.selectedHole ? 'sel' : ''}`, onclick: () => { state.select(c.holeId, true); } }, h('span', { class: 'hole-dot', 'aria-hidden': 'true' }), h('span', { class: 'hole-name' }, c.holeId), h('span', { class: 'hint' }, `${Math.round(c.depth)} m`)),
+      ));
+    };
+    holeSearch.addEventListener('input', renderHoles);
+    renderHoles();
+    unsubHoles?.();
+    unsubHoles = state.on('selection', renderHoles);
+    sidebar.append(
+      section_('Colour holes', h('div', { id: 'display-host' }), true, 'Pick what colours the holes on the map, 3D, sections and logs.'),
+      section_('Secondary data', h('div', { id: 'secondary-host' }), true, 'Show a second field as an extra strip beside each hole — e.g. copper next to rock type.'),
+      section_('Holes', h('div', null, holeSearch, holeList), false),
+    );
+  } else {
+    sidebar.append(section_('Models', modelPanel.el, true));
+    modelPanel.render();
+  }
+  renderDisplay();
+}
+
+/** Re-renders whichever sidebar panels are on screen. */
+function renderDisplay() {
+  const p = state.project;
+  if (!p) return;
+  const fields = state.fields();
+  const opts = fields.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` }));
+  const disp = document.getElementById('display-host');
+  if (disp) {
+    disp.replaceChildren(
+      field('Colour holes by', select([{ value: '', label: '— none —' }, ...opts], state.displayField ?? '', (v) => { state.colorBy = v || null; renderDisplay(); state.emit('style'); })),
+      state.displayField ? styleEditor(state.displayField) : h('span'),
+      labelsToggle(),
+    );
+  }
+  const sec = document.getElementById('secondary-host');
+  if (sec) sec.replaceChildren(secondaryControls(opts));
+  const mh = document.getElementById('model-holes-host');
+  if (mh) {
+    mh.replaceChildren();
+    const shown = state.activeModel();
+    if (!state.modelMeta || !shown) {
+      mh.append(h('div', { class: 'hint explain' }, 'No model is shown at the moment, so your drill holes are drawn as in Explore data.'));
+    } else {
+      const both = h('input', { type: 'checkbox', checked: state.showHolesWithModel });
+      both.addEventListener('change', () => { state.showHolesWithModel = both.checked; state.emit('view'); });
+      mh.append(
+        h('label', { class: 'inline' }, both, 'Show drill holes with the model'),
+        h('div', { class: 'hint explain' }, state.showHolesWithModel ? `Holes are coloured by the model's field (${state.field(state.modelMeta.field)?.label ?? ''}), with the same colours as the model.` : 'Off: only the model is shown. Tick to draw the drill holes too.'),
+        h('div', { class: 'sub-head' }, 'Model & hole colours'),
+        styleEditor(state.modelMeta.field),
+      );
+      if (state.showHolesWithModel) {
+        mh.append(h('div', { class: 'sub-head' }, 'Secondary data'), secondaryControls(opts), labelsToggle());
+      }
+    }
+  }
+}
+
+// Drill-hole options shown inside a built model's tab
+modelPanel.holesControls = () => {
+  const opts = state.fields().map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` }));
+  const box = h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, 'Drill holes'));
+  const both = h('input', { type: 'checkbox', checked: state.showHolesWithModel });
+  both.addEventListener('change', () => { state.showHolesWithModel = both.checked; state.emit('view'); modelPanel.render(); });
+  box.append(h('label', { class: 'inline' }, both, 'Show drill holes with the model'));
+  if (state.showHolesWithModel) box.append(h('div', { class: 'hint explain' }, 'Holes use the same colours as the model.'), secondaryControls(opts), labelsToggle());
+  return box;
+};
+
+function openProjectSettings() {
+  const p = state.project;
+  if (!p) return;
+  const nameIn = h('input', { type: 'text', value: p.name });
+  const crsSel = select(crsOptions(), p.crs ?? '', () => {});
+  const body = h('div', { class: 'project-settings' },
+    field('Project name', nameIn),
+    field('Coordinate system', crsSel, 'Only used to place online basemaps on the map'),
+    h('div', { class: 'stats-line' }, `${p.collars.length} holes · ${fmtM(p.collars.reduce((sum, c) => sum + (c.depth || 0), 0))} drilled · ${p.tables.length} interval tables · ${state.models.length} models`),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn small', onclick: () => { close(); openImport(); } }, '+ Add data'),
+      h('button', { class: 'btn small', onclick: () => { close(); exportProject(); } }, '⇩ Export project'),
+    ),
+    storageMode() === 'memory' ? h('div', { class: 'warn' }, 'Browser storage is blocked — use Export project to keep your work.') : null,
+  );
+  const close = modal('Project', body, [
+    { label: 'Cancel', onClick: () => {} },
+    { label: 'Save', primary: true, onClick: () => {
+      p.name = nameIn.value.trim() || p.name;
+      projectTitle.textContent = p.name;
+      const crsChanged = (crsSel.value || null) !== p.crs;
+      p.crs = crsSel.value || null;
+      state.touch();
+      if (crsChanged) state.emit('project');
+    } },
+  ]);
+}
+
+function labelsToggle(): HTMLElement {
+  const lab = h('input', { type: 'checkbox', checked: state.showLabels });
+  lab.addEventListener('change', () => { state.showLabels = lab.checked; state.emit('style'); });
+  return h('label', { class: 'inline', style: 'margin-top:8px' }, lab, 'Show hole labels');
+}
+
+function secondaryControls(opts: { value: string; label: string }[]): HTMLElement {
+  const wrap = h('div');
+  const on = h('input', { type: 'checkbox', checked: !!state.secondary });
+  on.addEventListener('change', () => {
+    if (on.checked) {
+      const fields = state.fields();
+      const cand = fields.find((f) => f.kind === 'numeric' && f.ref !== state.colorBy) ?? fields.find((f) => f.ref !== state.colorBy);
+      state.secondary = cand?.ref ?? null;
+    } else state.secondary = null;
+    renderDisplay();
+    if (state.mode === 'models') modelPanel.render();
+    state.emit('style');
+  });
+  wrap.append(h('label', { class: 'inline' }, on, 'Show secondary data'));
+  if (state.secondary) {
+    wrap.append(
+      h('div', { class: 'hint explain' }, 'Drawn as a thinner strip beside each hole in 3D and on the left of each hole on sections. It has its own colours below.'),
+      field('Secondary data shows', select(opts, state.secondary, (v) => { state.secondary = v || null; renderDisplay(); if (state.mode === 'models') modelPanel.render(); state.emit('style'); })),
+      styleEditor(state.secondary),
+    );
+  }
+  return wrap;
+}
+
+/** Colour editor for one field: categorical colours, or smooth ramp / user cut-offs for numbers. */
+function styleEditor(ref: string): HTMLElement {
+  const host = h('div', { class: 'style-editor' });
+  const render = () => {
+    host.replaceChildren();
+    const p = state.project;
+    const f = state.field(ref);
+    if (!p || !f) return;
+    const upd = () => { state.touch(); state.emit('style'); renderLegendAll(); };
+    if (f.kind === 'categorical') {
+      const map = (p.style.categoryColors[ref] ??= {});
+      host.append(h('div', { class: 'style-cats' }, ...state.categories(ref).slice(0, 40).map((c) => {
+        const inp = h('input', { type: 'color', value: map[c] ?? '#999999' });
+        inp.addEventListener('input', () => { map[c] = inp.value; upd(); });
+        return h('label', { class: 'cat-row' }, inp, h('span', null, c));
+      })));
+      return;
+    }
+    const st = (p.style.numericRanges[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
+    const classes = st.mode === 'classes';
+    host.append(h('div', { class: 'seg small' },
+      h('button', { class: classes ? '' : 'active', onclick: () => { st.mode = 'ramp'; render(); upd(); } }, 'Smooth colours'),
+      h('button', { class: classes ? 'active' : '', onclick: () => {
+        st.mode = 'classes';
+        if (!st.breaks?.length || !st.colors || st.colors.length !== st.breaks.length + 1) Object.assign(st, defaultClasses(state.numericValues(ref), st));
+        render(); upd();
+      } }, 'My cut-offs'),
+    ));
+    if (!classes) {
+      const logCb = h('input', { type: 'checkbox', checked: st.log });
+      logCb.addEventListener('change', () => { st.log = logCb.checked; upd(); });
+      host.append(
+        h('div', { class: 'ramp-picker' }, ...RAMP_NAMES.map((r) => h('button', { class: `ramp ${st.ramp === r ? 'active' : ''}`, title: r, style: `background:${rampCss(r)}`, onclick: () => { st.ramp = r as RampName; render(); upd(); } }))),
+        h('div', { class: 'row2' }, field('Min', numInput(st.min, (v) => { st.min = v; upd(); })), field('Max', numInput(st.max, (v) => { st.max = v; upd(); }))),
+        h('label', { class: 'inline', title: 'Spreads low and medium grades across more of the colour bar' }, logCb, 'Log scale'),
+      );
+      return;
+    }
+    const breaks = st.breaks!, colors = st.colors!;
+    const unit = f.unit ? ` ${f.unit}` : '';
+    const resort = () => {
+      const pairs = breaks.map((b, i) => ({ b, c: colors[i + 1] })).sort((x, y) => x.b - y.b);
+      st.breaks = pairs.map((x) => x.b);
+      st.colors = [colors[0], ...pairs.map((x) => x.c)];
+    };
+    const list = h('div', { class: 'class-list' });
+    for (let i = breaks.length - 1; i >= 0; i--) {
+      const col = h('input', { type: 'color', value: colors[i + 1], title: `Colour for ≥ ${breaks[i]}` });
+      col.addEventListener('input', () => { colors[i + 1] = col.value; upd(); });
+      const val = numInput(breaks[i], (v) => { breaks[i] = v; resort(); render(); upd(); }, { 'aria-label': 'Cut-off', style: 'width:100%' });
+      list.append(h('div', { class: 'class-row' }, col, h('span', { class: 'hint' }, '≥'), val, h('span', { class: 'hint' }, unit), h('button', { class: 'icon-btn', title: 'Remove cut-off', disabled: breaks.length <= 1, onclick: () => { breaks.splice(i, 1); colors.splice(i + 1, 1); render(); upd(); } }, '✕')));
+    }
+    const below = h('input', { type: 'color', value: colors[0], title: 'Colour below the lowest cut-off' });
+    below.addEventListener('input', () => { colors[0] = below.value; upd(); });
+    list.append(h('div', { class: 'class-row' }, below, h('span', { class: 'hint' }, '<'), h('span', { class: 'below-label' }, `${breaks[0]}${unit}`), h('span'), h('span')));
+    host.append(
+      list,
+      h('button', { class: 'btn small', onclick: () => {
+        const top = breaks[breaks.length - 1];
+        breaks.push(top > 0 ? +(top * 2).toPrecision(3) : 1);
+        const [r, g, b] = hexToRgb(colors[colors.length - 1]);
+        colors.push(rgbToHex([r * 0.6, g * 0.6, b * 0.6]));
+        render(); upd();
+        (host.querySelector('.class-row input[type=number]') as HTMLInputElement | null)?.select();
+      } }, '+ Add cut-off'),
+      h('div', { class: 'hint explain' }, 'Each colour covers values from its cut-off up to the next one.'),
+    );
+  };
+  render();
+  return host;
+}
+
+function renderLegendAll() {
+  const a = document.getElementById('plan-legend');
+  const b = document.getElementById('three-legend');
+  const b2 = document.getElementById('three-legend2');
+  if (a) renderLegend(a, state.colorBy);
+  if (b) renderLegend(b, state.holesVisible() || !state.modelMeta ? state.colorBy : state.modelMeta.field, state.modelMeta && !state.holesVisible() ? `Model · ${state.field(state.modelMeta.field)?.label ?? ''}` : undefined);
+  if (b2) renderLegend(b2, state.holesVisible() ? state.secondary : null, state.secondary ? `Secondary · ${state.field(state.secondary)?.label ?? ''}` : undefined);
+}
+
+// ---------- Welcome / projects ----------
+async function renderWelcome() {
+  clear(welcome);
+  const list = await listProjects();
+  welcome.append(
+    h('div', { class: 'welcome-card' },
+      h('div', { class: 'welcome-hero' },
+        h('h1', null, 'Your drillholes, in 3D, in seconds.'),
+        h('p', null, 'Drop in collars, surveys, assays and logging. See holes on the map, in 3D and on sections, calculate intercepts, and build an indicative geology or grade model — all inside your browser.'),
+        h('ul', { class: 'promise' },
+          h('li', null, h('b', null, 'No upload. '), 'Files are read on this computer and never leave it.'),
+          h('li', null, h('b', null, 'No login. '), 'Projects are kept in this browser; export a project file any time.'),
+          h('li', null, h('b', null, 'Works offline. '), 'Basemaps are optional and off by default.'),
+        ),
+        h('div', { class: 'btn-row big' },
+          h('button', { class: 'btn primary', onclick: () => openImport() }, '⇪ Import my data'),
+          h('button', { class: 'btn', onclick: () => void loadDemo() }, '▶ Explore demo project'),
+          h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open project file…'),
+        ),
+      ),
+      list.length ? h('div', { class: 'recent' }, h('h3', null, 'Recent projects on this computer'), ...list.slice(0, 8).map((s) =>
+        h('div', { class: 'recent-row' },
+          h('button', { class: 'link', onclick: () => void openProject(s.id) }, s.name),
+          h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleDateString()}`),
+          h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); void renderWelcome(); } } }, '🗑'),
+        ))) : null,
+    ),
+  );
+}
+
+async function loadDemo() {
+  const p = buildDemoProject();
+  await saveProject(p);
+  state.setProject(p);
+  toast('Demo project loaded — try the 3D tab and Model builder', 'ok');
+}
+
+async function openProject(id: string) {
+  const p = await loadProject(id);
+  if (!p) { toast('Project not found', 'error'); return; }
+  state.setProject(p);
+}
+
+async function openProjectFile() {
+  const [f] = await pickFiles('.json,.coreline.json,.dhs.json', false);
+  if (!f) return;
+  try {
+    const p = await deserialiseProject(f);
+    await saveProject(p);
+    state.setProject(p);
+  } catch (e) {
+    toast(e instanceof Error ? e.message : 'Could not open file', 'error');
+  }
+}
+
+async function showProjects() {
+  const list = await listProjects();
+  const body = h('div', { class: 'proj-list' },
+    ...list.map((s) => h('div', { class: 'recent-row' },
+      h('button', { class: 'link', onclick: () => { void openProject(s.id); close(); } }, s.name),
+      h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleString()}`),
+      h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); close(); if (state.project?.id === s.id) state.setProject(null); void showProjects(); } } }, '🗑'),
+    )),
+    list.length ? null : h('div', { class: 'hint' }, 'No saved projects yet.'),
+  );
+  const close = modal('Projects on this computer', body, [
+    { label: 'Open project file…', onClick: () => void openProjectFile() },
+    { label: 'Load demo', onClick: () => void loadDemo() },
+    { label: 'Home screen', primary: true, onClick: () => { state.setProject(null); } },
+  ]);
+}
+
+function fmtM(m: number): string {
+  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
+
+function logoSvg(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '22');
+  svg.setAttribute('height', '22');
+  svg.innerHTML = '<path d="M3 6l9-4 9 4-9 4z" fill="#f5c542"/><path d="M3 10l9 4 9-4" stroke="#4fa3e0" stroke-width="1.6" fill="none"/><path d="M3 14l9 4 9-4" stroke="#7d8a99" stroke-width="1.6" fill="none"/><path d="M12 10v12" stroke="#e07b53" stroke-width="2.2"/>';
+  return svg;
+}
+
+// ---------- Wiring ----------
+state.on('project', () => {
+  const has = !!state.project;
+  document.body.classList.toggle('has-project', has);
+  if (!has) { projectTitle.textContent = ''; void renderWelcome(); return; }
+  renderSidebar();
+  renderLegendAll();
+  setView(state.activeView);
+});
+state.on('style', renderLegendAll);
+state.on('model', () => { renderDisplay(); renderLegendAll(); });
+state.on('view', () => { renderDisplay(); renderLegendAll(); });
+state.on('selection', () => {
+  if (state.selectedHole && state.activeView === 'data') data.render();
+});
+
+// Global drag & drop: drop files anywhere to import
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  if (!e.dataTransfer?.files.length || (e.target as HTMLElement).closest('.dropzone')) return;
+  e.preventDefault();
+  const files = [...e.dataTransfer.files];
+  if (files.length === 1 && files[0].name.endsWith('.json')) {
+    void deserialiseProject(files[0]).then(async (p) => { await saveProject(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
+  } else openImport(files);
+});
+
+try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.key === v)) state.activeView = v; } catch { /* ignore */ }
+document.body.classList.remove('has-project');
+void renderWelcome();
+// Reopen the most recent project
+void listProjects().then((l) => { if (l.length && !state.project) void openProject(l[0].id); });

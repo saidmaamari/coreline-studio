@@ -1,0 +1,221 @@
+// Synthetic porphyry Cu–Au drilling dataset for the demo / templates.
+// Entirely fictional, generated deterministically in the browser.
+import { desurveyHole, positionAt } from '../core/desurvey';
+import type { Collar, IntervalRow, IntervalTable, Project, SurveyStation } from '../core/types';
+import { emptyProject } from '../store/db';
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const E0 = 432000;
+const N0 = 2621000;
+
+function topo(u: number, v: number): number {
+  return 430 + 22 * Math.sin(u / 170) + 14 * Math.cos(v / 130) - 0.04 * v + 6 * Math.sin((u + v) / 60);
+}
+
+const TOP_C = topo(0, 0);
+
+function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number } {
+  const surf = topo(u, v);
+  const dbs = surf - w;
+  const depthC = TOP_C - w;
+  // Porphyry stock plunging NE, widening with depth
+  const cx = 0.18 * depthC;
+  const cy = 0.12 * depthC;
+  const ang = (40 * Math.PI) / 180;
+  const du = u - cx;
+  const dv = v - cy;
+  const ru = du * Math.cos(ang) - dv * Math.sin(ang);
+  const rv = du * Math.sin(ang) + dv * Math.cos(ang);
+  const rad = 95 + 0.28 * Math.max(0, depthC);
+  const dist = Math.sqrt((ru / 1.35) ** 2 + rv ** 2);
+  const inPorph = dist < rad + noise * 6;
+  // Breccia ellipsoid
+  const bu = (u - 70) * Math.cos(ang) - (v - 50) * Math.sin(ang);
+  const bv = (u - 70) * Math.sin(ang) + (v - 50) * Math.cos(ang);
+  const bw = w - (TOP_C - 160);
+  const inBx = (bu / 95) ** 2 + (bv / 45) ** 2 + (bw / 75) ** 2 < 1;
+  // NW-striking post-mineral dyke dipping 75° NE
+  const n = { x: Math.sin((45 * Math.PI) / 180) * Math.sin((75 * Math.PI) / 180), y: Math.cos((45 * Math.PI) / 180) * Math.sin((75 * Math.PI) / 180), z: Math.cos((75 * Math.PI) / 180) };
+  const dPlane = (u + 40) * n.x + (v - 30) * n.y + (w - TOP_C + 100) * n.z;
+  const inDyke = Math.abs(dPlane) < 5;
+  // Western sediments behind a N-S fault
+  const inSed = u < -230 + 0.25 * depthC;
+
+  let lith = 'AND';
+  if (inSed) lith = 'SED';
+  if (inPorph) lith = 'DIO';
+  if (inBx) lith = 'BX';
+  if (inDyke) lith = 'DYK';
+  if (dbs < 4 + 3 * Math.abs(noise)) lith = 'OVB';
+
+  const weath = dbs < 28 + 6 * noise ? 'OX' : dbs < 60 + 8 * noise ? 'TR' : 'FR';
+
+  // Copper: shell around the porphyry contact + breccia, supergene/leach profile
+  const dc = dist - rad;
+  let cu = 0.04 + 0.85 * Math.exp(-((dc / 65) ** 2)) + (inPorph ? 0.25 * Math.exp(-((Math.max(0, -dc) / 120) ** 2)) : 0);
+  if (inBx) cu += 0.55;
+  if (inSed) cu *= 0.35;
+  if (weath === 'OX') cu *= 0.25;
+  else if (weath === 'TR') cu *= 1.9;
+  if (lith === 'DYK') cu = 0.01;
+  if (lith === 'OVB') cu = 0.005;
+  let au = cu * 0.55 + (inBx ? 0.35 : 0);
+  if (weath === 'OX') au *= 1.2;
+  const mo = (inPorph ? 120 : 25) * Math.exp(-((Math.max(0, dc + 60) / 90) ** 2)) + 4;
+  return { lith, weath, cu, au, mo };
+}
+
+export function buildDemoProject(): Project {
+  const rnd = mulberry32(1234);
+  const gauss = () => {
+    let s = 0;
+    for (let i = 0; i < 6; i++) s += rnd();
+    return (s - 3) / Math.sqrt(0.5);
+  };
+  const collars: Collar[] = [];
+  const surveys: SurveyStation[] = [];
+  const assays: IntervalRow[] = [];
+  const lith: IntervalRow[] = [];
+  let k = 1;
+  for (let gv = -240; gv <= 240; gv += 60) {
+    for (let gu = -300; gu <= 300; gu += 60) {
+      if (rnd() < 0.18) continue;
+      const u = gu + (rnd() - 0.5) * 18;
+      const v = gv + (rnd() - 0.5) * 18;
+      const central = Math.hypot(u, v) < 230;
+      const angled = central && rnd() < 0.55;
+      const az = angled ? (rnd() < 0.5 ? 225 : 315) + (rnd() - 0.5) * 20 : 0;
+      const dip = angled ? -60 - rnd() * 10 : -90 + rnd() * 2;
+      const depth = Math.round((central ? 260 + rnd() * 160 : 140 + rnd() * 120) / 2) * 2;
+      const holeId = `MZD${String(k++).padStart(3, '0')}`;
+      const c: Collar = {
+        holeId,
+        x: Math.round((E0 + u) * 10) / 10,
+        y: Math.round((N0 + v) * 10) / 10,
+        z: Math.round(topo(u, v) * 10) / 10,
+        depth,
+        azimuth: Math.round(az * 10) / 10,
+        dip: Math.round(dip * 10) / 10,
+        extra: { Year: 2024 + (k % 3), Type: 'DD' },
+      };
+      collars.push(c);
+      const sv: SurveyStation[] = [];
+      for (let d = 0; d <= depth; d += 30) {
+        sv.push({ holeId, depth: d, azimuth: Math.round((((az + d * 0.02 + (rnd() - 0.5)) % 360 + 360) % 360) * 10) / 10, dip: Math.round(Math.min(-45, dip + d * 0.015 + (rnd() - 0.5) * 0.4) * 10) / 10 });
+      }
+      surveys.push(...sv);
+      const path = desurveyHole(c, sv);
+      // Lithology logged at 1 m resolution then merged into runs
+      let runStart = 0;
+      let runL = '';
+      let runW = '';
+      let nz = gauss() * 0.5;
+      for (let d = 0; d <= depth; d += 1) {
+        nz = nz * 0.9 + gauss() * 0.1;
+        const p = d < depth ? positionAt(path, d + 0.5) : null;
+        const g = p ? geology(p.x - E0, p.y - N0, p.z, nz) : null;
+        if (!g || g.lith !== runL || g.weath !== runW) {
+          if (runL && d > runStart) lith.push({ holeId, from: runStart, to: d, values: { Lith: runL, Weathering: runW } });
+          if (g) {
+            runStart = d;
+            runL = g.lith;
+            runW = g.weath;
+          }
+        }
+      }
+      // Assays every 2 m (starting below overburden)
+      for (let d = 4; d + 2 <= depth; d += 2) {
+        const p = positionAt(path, d + 1);
+        const g = geology(p.x - E0, p.y - N0, p.z, nz);
+        const ln = Math.exp(0.38 * gauss());
+        const cu = Math.max(0.002, g.cu * ln);
+        const au = Math.max(0.005, g.au * Math.exp(0.55 * gauss()));
+        const mo = Math.max(1, g.mo * Math.exp(0.5 * gauss()));
+        assays.push({ holeId, from: d, to: d + 2, values: { Cu_pct: Math.round(cu * 1000) / 1000, Au_ppm: Math.round(au * 1000) / 1000, Mo_ppm: Math.round(mo) } });
+      }
+    }
+  }
+  const p = emptyProject('Demo — Wadi Nahas porphyry (synthetic)');
+  p.crs = 'EPSG:32640';
+  p.collars = collars;
+  p.surveys = surveys;
+  const tA: IntervalTable = {
+    id: 'assays',
+    name: 'Assays',
+    role: 'assay',
+    columns: [
+      { name: 'Cu_pct', kind: 'numeric', unit: '%' },
+      { name: 'Au_ppm', kind: 'numeric', unit: 'g/t' },
+      { name: 'Mo_ppm', kind: 'numeric', unit: 'ppm' },
+    ],
+    rows: assays,
+  };
+  const tL: IntervalTable = {
+    id: 'lithology',
+    name: 'Lithology',
+    role: 'lithology',
+    columns: [
+      { name: 'Lith', kind: 'categorical' },
+      { name: 'Weathering', kind: 'categorical' },
+    ],
+    rows: lith,
+  };
+  p.tables = [tA, tL];
+  p.style.categoryColors = {
+    'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
+    'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
+  };
+  p.style.numericRanges = {
+    'assays::Cu_pct': { min: 0.05, max: 1.5, log: true, ramp: 'geo' },
+    'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo' },
+    'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis' },
+  };
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic QA/QC file for the demo: primaries + CRMs, blanks and duplicates,
+// with a couple of deliberate problems so the checks have something to find.
+export const DEMO_CRMS = [
+  { name: 'CRM-LOW', Cu_pct: [0.25, 0.01], Au_ppm: [0.12, 0.008] },
+  { name: 'CRM-MED', Cu_pct: [0.85, 0.03], Au_ppm: [0.45, 0.02] },
+  { name: 'CRM-HIGH', Cu_pct: [2.1, 0.07], Au_ppm: [1.1, 0.04] },
+] as const;
+
+export function demoQcCsv(p: Project): string {
+  const rnd = mulberry32(99);
+  const gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += rnd(); return (s - 3) / Math.sqrt(0.5); };
+  const assays = p.tables.find((t) => t.id === 'assays');
+  if (!assays) return '';
+  const lines = ['SampleID,HoleID,Batch,QCType,CRM,Original,Cu_pct,Au_ppm'];
+  const r3 = (v: number) => Math.max(0.001, Math.round(v * 1000) / 1000);
+  const primaries = assays.rows.slice(0, 2400);
+  let batchNo = 0;
+  for (let i = 0; i < primaries.length; i += 40) {
+    batchNo++;
+    const batch = `JOB-${String(batchNo).padStart(3, '0')}`;
+    const chunk = primaries.slice(i, i + 40);
+    for (const r of chunk) lines.push(`${r.holeId}-${r.from},${r.holeId},${batch},Primary,,,${r.values.Cu_pct},${r.values.Au_ppm}`);
+    const hole = chunk[0].holeId;
+    const crm = DEMO_CRMS[batchNo % 3];
+    const bias = batchNo === 7 ? 4.2 : batchNo === 23 ? -3.5 : 0; // two failing batches
+    lines.push(`${batch}-STD,${hole},${batch},STD,${crm.name},,${r3(crm.Cu_pct[0] + crm.Cu_pct[1] * (gauss() * 0.9 + bias))},${r3(crm.Au_ppm[0] + crm.Au_ppm[1] * (gauss() * 0.9 + bias))}`);
+    const contam = batchNo === 12 ? 0.09 : 0;
+    lines.push(`${batch}-BLK,${hole},${batch},BLANK,,,${r3(0.002 + Math.abs(gauss()) * 0.001 + contam)},${r3(0.003 + Math.abs(gauss()) * 0.001 + contam / 2)}`);
+    const f = chunk[Math.floor(rnd() * chunk.length)];
+    lines.push(`${f.holeId}-${f.from}-FD,${f.holeId},${batch},FDUP,,${f.holeId}-${f.from},${r3((f.values.Cu_pct as number) * Math.exp(0.18 * gauss()))},${r3((f.values.Au_ppm as number) * Math.exp(0.25 * gauss()))}`);
+    const q = chunk[Math.floor(rnd() * chunk.length)];
+    lines.push(`${q.holeId}-${q.from}-PD,${q.holeId},${batch},PULP DUP,,${q.holeId}-${q.from},${r3((q.values.Cu_pct as number) * Math.exp(0.04 * gauss()))},${r3((q.values.Au_ppm as number) * Math.exp(0.08 * gauss()))}`);
+  }
+  return lines.join('\n');
+}

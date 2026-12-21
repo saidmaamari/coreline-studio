@@ -1,0 +1,190 @@
+import { crsOptions } from '../core/crs';
+import { validateProject } from '../core/validate';
+import type { ColumnKind, Project } from '../core/types';
+import { autoMap, buildCollars, buildIntervalTable, buildSurveys, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
+import { parseFile, toCsv, type RawTable } from '../io/parse';
+import { emptyProject, newId, saveProject } from '../store/db';
+import { state } from '../state';
+import { buildDemoProject } from '../demo/synth';
+import { download, h, modal, select, toast } from './dom';
+
+interface Item { raw: RawTable; map: TableMapping }
+
+const KIND_LABEL: Record<TableKind, string> = { collar: 'Collars', survey: 'Surveys', assay: 'Assays (numeric intervals)', lithology: 'Lithology / logging (categorical)', interval: 'Other interval data', ignore: 'Skip' };
+
+const REQUIRED: Record<TableKind, FieldKey[]> = {
+  collar: ['holeId', 'x', 'y', 'z', 'depth', 'azimuth', 'dip'],
+  survey: ['holeId', 'depth', 'azimuth', 'dip'],
+  assay: ['holeId', 'from', 'to'],
+  lithology: ['holeId', 'from', 'to'],
+  interval: ['holeId', 'from', 'to'],
+  ignore: [],
+};
+
+const FIELD_LABEL: Record<FieldKey, string> = { holeId: 'Hole ID', x: 'Easting (X)', y: 'Northing (Y)', z: 'Elevation (Z/RL)', depth: 'Depth', azimuth: 'Azimuth', dip: 'Dip', from: 'From', to: 'To' };
+
+export function openImport(files?: File[]) {
+  const items: Item[] = [];
+  const list = h('div', { class: 'import-list' });
+  const drop = h('div', { class: 'dropzone' },
+    h('div', { class: 'drop-title' }, 'Drop CSV / TXT / XLSX files here'),
+    h('div', { class: 'hint' }, 'Collars, surveys, assays, lithology — one file each, or one Excel workbook with a sheet per table. Files are read on this computer only.'),
+    h('button', { class: 'btn', onclick: () => pick() }, 'Choose files…'),
+    h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example CSVs'),
+  );
+  const p = state.project;
+  const target = h('select', null, h('option', { value: 'new' }, 'Create a new project'), p ? h('option', { value: 'add' }, `Add to "${p.name}"`) : null);
+  const name = h('input', { type: 'text', value: 'My drilling project', placeholder: 'Project name' });
+  const crs = select(crsOptions(), p?.crs ?? '', () => {});
+  const opts = h('div', { class: 'import-opts' },
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Import into'), target),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Project name'), name),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Coordinate system (for online basemaps only)'), crs),
+  );
+  target.addEventListener('change', () => { name.disabled = target.value === 'add'; });
+  const body = h('div', { class: 'import' }, drop, list, opts);
+
+  const render = () => {
+    list.replaceChildren(...items.map((it, idx) => card(it, idx)));
+  };
+
+  const card = (it: Item, idx: number): HTMLElement => {
+    const { raw, map } = it;
+    const colOpts = [{ value: '', label: '—' }, ...raw.headers.map((hd, i) => ({ value: String(i), label: hd }))];
+    const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] })), map.kind, (v) => {
+      const k = v as TableKind;
+      map.kind = k;
+      if (k === 'collar') map.name = 'Collars';
+      if (k === 'survey') map.name = 'Surveys';
+      if (['assay', 'lithology', 'interval'].includes(k)) {
+        const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
+        map.dataColumns = raw.headers.map((_, i) => i).filter((i) => !used.has(i));
+      }
+      render();
+    });
+    const fields = h('div', { class: 'map-fields' }, ...REQUIRED[map.kind].map((fk) => {
+      const s = select(colOpts, map.fields[fk] !== undefined ? String(map.fields[fk]) : '', (v) => {
+        map.fields[fk] = v === '' ? undefined : parseInt(v, 10);
+        if (['assay', 'lithology', 'interval'].includes(map.kind)) {
+          const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
+          map.dataColumns = map.dataColumns.filter((i) => !used.has(i));
+        }
+        render();
+      });
+      const optional = ['z', 'depth', 'azimuth', 'dip'].includes(fk) && map.kind === 'collar';
+      return h('label', { class: `field small ${map.fields[fk] === undefined && !optional ? 'missing' : ''}` }, h('span', { class: 'field-label' }, FIELD_LABEL[fk] + (optional ? '' : ' *')), s);
+    }));
+    let dataCols: HTMLElement | null = null;
+    if (['assay', 'lithology', 'interval', 'collar'].includes(map.kind)) {
+      const used = new Set(Object.entries(map.fields).filter(([, v]) => v !== undefined).map(([, v]) => v as number));
+      dataCols = h('div', { class: 'data-cols' }, h('span', { class: 'field-label' }, map.kind === 'collar' ? 'Extra columns to keep' : 'Data columns'),
+        ...raw.headers.map((hd, i) => {
+          if (used.has(i)) return null;
+          const cb = h('input', { type: 'checkbox', checked: map.dataColumns.includes(i) });
+          cb.addEventListener('change', () => { map.dataColumns = cb.checked ? [...map.dataColumns, i] : map.dataColumns.filter((x) => x !== i); });
+          const kindSel2 = select([{ value: 'numeric', label: '123' }, { value: 'categorical', label: 'abc' }], map.kinds[i], (v) => { map.kinds[i] = v as ColumnKind; }, { class: 'tiny', title: 'Numeric or categorical' });
+          return h('label', { class: 'chip' }, cb, hd, map.kind === 'collar' ? null : kindSel2);
+        }),
+      );
+    }
+    const nameIn = h('input', { type: 'text', value: map.name, style: 'width:160px' });
+    nameIn.addEventListener('input', () => { map.name = nameIn.value; });
+    const preview = h('div', { class: 'preview' }, h('table', { class: 'grid mini' },
+      h('thead', null, h('tr', null, ...raw.headers.map((x) => h('th', null, x)))),
+      h('tbody', null, ...raw.rows.slice(0, 4).map((r) => h('tr', null, ...r.map((c) => h('td', null, c === null ? '' : String(c)))))),
+    ));
+    return h('div', { class: `import-card kind-${map.kind}` },
+      h('div', { class: 'card-head' },
+        h('b', null, raw.source),
+        h('span', { class: 'hint' }, `${raw.rows.length} rows`),
+        h('span', { class: 'spacer' }),
+        kindSel,
+        ['assay', 'lithology', 'interval'].includes(map.kind) ? nameIn : null,
+        h('button', { class: 'icon-btn', title: 'Remove', onclick: () => { items.splice(idx, 1); render(); } }, '✕'),
+      ),
+      map.kind === 'ignore' ? null : fields,
+      dataCols,
+      preview,
+    );
+  };
+
+  const addFiles = async (fs: File[]) => {
+    for (const f of fs) {
+      try {
+        const tables = await parseFile(f);
+        for (const raw of tables) items.push({ raw, map: autoMap(raw) });
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e), 'error', 6000);
+      }
+    }
+    // Suggest a project name from the first file
+    if (items.length && name.value === 'My drilling project') name.value = items[0].raw.source.split(/[›.]/)[0].replace(/[_-]?(collars?|assays?|surveys?)$/i, '').trim() || name.value;
+    render();
+  };
+  const pick = () => {
+    const i = h('input', { type: 'file', multiple: true, accept: '.csv,.txt,.tsv,.xlsx' });
+    i.addEventListener('change', () => i.files && void addFiles([...i.files]));
+    i.click();
+  };
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer?.files) void addFiles([...e.dataTransfer.files]); });
+  if (files?.length) void addFiles(files);
+
+  modal('Import drillhole data', body, [
+    { label: 'Cancel', onClick: () => {} },
+    {
+      label: 'Import',
+      primary: true,
+      onClick: async () => {
+        const usable = items.filter((i) => i.map.kind !== 'ignore');
+        if (!usable.length) { toast('Add at least one file', 'error'); return false; }
+        for (const it of usable) {
+          const missing = REQUIRED[it.map.kind].filter((k) => it.map.fields[k] === undefined && !(it.map.kind === 'collar' && ['z', 'depth', 'azimuth', 'dip'].includes(k)));
+          if (missing.length) { toast(`${it.raw.source}: map ${missing.map((m) => FIELD_LABEL[m]).join(', ')}`, 'error', 5000); return false; }
+        }
+        const proj: Project = target.value === 'add' && state.project ? state.project : emptyProject(name.value.trim() || 'Untitled project');
+        proj.crs = crs.value || null;
+        const notes: string[] = [];
+        for (const it of usable) {
+          if (it.map.kind === 'collar') {
+            const { collars, dipFlipped } = buildCollars(it.raw, it.map);
+            const ids = new Set(collars.map((c) => c.holeId));
+            proj.collars = [...proj.collars.filter((c) => !ids.has(c.holeId)), ...collars];
+            if (dipFlipped) notes.push('Collar dips were positive-down; converted to negative-down.');
+          } else if (it.map.kind === 'survey') {
+            const { surveys, dipFlipped } = buildSurveys(it.raw, it.map);
+            const ids = new Set(surveys.map((s) => s.holeId));
+            proj.surveys = [...proj.surveys.filter((s) => !ids.has(s.holeId)), ...surveys];
+            if (dipFlipped) notes.push('Survey dips were positive-down; converted to negative-down.');
+          } else {
+            proj.tables.push(buildIntervalTable(it.raw, it.map, newId()));
+          }
+        }
+        // Holes without a collar depth: use deepest interval
+        const maxTo = new Map<string, number>();
+        for (const t of proj.tables) for (const r of t.rows) maxTo.set(r.holeId, Math.max(maxTo.get(r.holeId) ?? 0, r.to));
+        for (const s of proj.surveys) maxTo.set(s.holeId, Math.max(maxTo.get(s.holeId) ?? 0, s.depth));
+        for (const c of proj.collars) if (!(c.depth > 0)) c.depth = maxTo.get(c.holeId) ?? 0;
+        if (!proj.collars.length) { toast('No collars found — a collar table (hole ID + X/Y) is required', 'error', 6000); return false; }
+        await saveProject(proj);
+        state.setProject(proj);
+        const issues = validateProject(proj);
+        const errs = issues.filter((i) => i.severity === 'error').length;
+        const warns = issues.filter((i) => i.severity === 'warning').length;
+        toast(`Imported ${proj.collars.length} holes${errs || warns ? ` · ${errs} errors, ${warns} warnings (see Data › Validation)` : ' · no issues found'}`, errs ? 'error' : 'ok', 6000);
+        for (const n of notes) toast(n, 'info', 6000);
+        return true;
+      },
+    },
+  ], true);
+}
+
+function downloadTemplates() {
+  const p = buildDemoProject();
+  download('example_collars.csv', toCsv(['HoleID', 'Easting', 'Northing', 'RL', 'Depth', 'Azimuth', 'Dip'], p.collars.map((c) => [c.holeId, c.x, c.y, c.z, c.depth, c.azimuth, c.dip])));
+  setTimeout(() => download('example_surveys.csv', toCsv(['HoleID', 'Depth', 'Azimuth', 'Dip'], p.surveys.map((s) => [s.holeId, s.depth, s.azimuth, s.dip]))), 300);
+  const a = p.tables[0], l = p.tables[1];
+  setTimeout(() => download('example_assays.csv', toCsv(['HoleID', 'From', 'To', ...a.columns.map((c) => c.name)], a.rows.map((r) => [r.holeId, r.from, r.to, ...a.columns.map((c) => r.values[c.name] ?? null)]))), 600);
+  setTimeout(() => download('example_lithology.csv', toCsv(['HoleID', 'From', 'To', ...l.columns.map((c) => c.name)], l.rows.map((r) => [r.holeId, r.from, r.to, ...l.columns.map((c) => r.values[c.name] ?? null)]))), 900);
+}

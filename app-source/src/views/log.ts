@@ -1,0 +1,234 @@
+import { cssVar, onThemeChange } from '../ui/theme';
+import { rgbToHex, normalise } from '../core/color';
+import { calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
+import { state } from '../state';
+import { h, fmt } from '../ui/dom';
+import { niceStep } from './three3d';
+
+/** Downhole strip log for the selected hole. */
+export class LogView {
+  readonly el: HTMLElement;
+  private canvas: HTMLCanvasElement;
+  private side: HTMLElement;
+  private d0 = 0; private d1 = 100;
+  private dpr = 1;
+  private tip: HTMLElement;
+  private hits: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
+  private picker: HTMLSelectElement;
+
+  constructor() {
+    this.canvas = h('canvas', { class: 'log-canvas' });
+    this.side = h('div', { class: 'log-side' });
+    this.tip = h('div', { class: 'pick-info hidden' });
+    this.picker = h('select', { 'aria-label': 'Hole' });
+    this.picker.addEventListener('change', () => state.select(this.picker.value || null));
+    const step = (d: number) => {
+      const ids = state.project?.collars.map((c) => c.holeId) ?? [];
+      if (!ids.length) return;
+      const i = state.selectedHole ? ids.indexOf(state.selectedHole) : -1;
+      state.select(ids[(i + d + ids.length) % ids.length]);
+    };
+    this.el = h('div', { class: 'view log-view' },
+      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, '◀ Prev'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next ▶'), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, 'Scroll to zoom depth · Shift+scroll to pan')),
+      h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.tip), this.side));
+    new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
+    state.on('selection', () => { this.resetDepth(); this.draw(); });
+    state.on('project', () => { this.resetDepth(); this.draw(); });
+    state.on('style', () => this.draw());
+    onThemeChange(() => this.draw());
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = this.canvas.getBoundingClientRect();
+      const top = 46, H = rect.height - top - 10;
+      const d = this.d0 + ((e.clientY - rect.top - top) / H) * (this.d1 - this.d0);
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const sh = (e.deltaY + e.deltaX) * 0.002 * (this.d1 - this.d0);
+        this.d0 += sh; this.d1 += sh;
+      } else {
+        const f = Math.exp(e.deltaY * 0.0015);
+        this.d0 = d - (d - this.d0) * f;
+        this.d1 = d + (this.d1 - d) * f;
+      }
+      this.draw();
+    }, { passive: false });
+    this.canvas.addEventListener('pointermove', (e) => this.hover(e));
+    this.canvas.addEventListener('pointerleave', () => this.tip.classList.add('hidden'));
+  }
+
+  activate() { this.resize(); }
+
+  private resetDepth() {
+    const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
+    const path = state.selectedHole ? state.paths.get(state.selectedHole) : undefined;
+    this.d0 = 0;
+    this.d1 = Math.max(10, c?.depth || path?.depth || 100);
+  }
+
+  private resize() {
+    const host = this.canvas.parentElement!;
+    const w = host.clientWidth, hh = host.clientHeight;
+    if (!w || !hh) return;
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = w * this.dpr; this.canvas.height = hh * this.dpr;
+    this.canvas.style.width = `${w}px`; this.canvas.style.height = `${hh}px`;
+    this.draw();
+  }
+
+  private syncPicker() {
+    const ids = state.project?.collars.map((c) => c.holeId) ?? [];
+    if (this.picker.options.length !== ids.length + 1) {
+      this.picker.replaceChildren(h('option', { value: '' }, '— select —'), ...ids.map((id) => h('option', { value: id }, id)));
+    }
+    this.picker.value = state.selectedHole ?? '';
+  }
+
+  draw() {
+    this.syncPicker();
+    const ctx = this.canvas.getContext('2d')!;
+    const W = this.canvas.width / this.dpr, H = this.canvas.height / this.dpr;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    this.hits = [];
+    this.renderSide();
+    const id = state.selectedHole;
+    if (!id || !state.project) {
+      ctx.fillStyle = cssVar('--c-text-2');
+      ctx.font = '14px system-ui';
+      ctx.fillText('Select a hole (map, 3D, section or the hole list) to see its downhole log.', 20, 34);
+      return;
+    }
+    const top = 46, bottom = H - 10;
+    const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);
+    const fields = state.fields();
+    const cats = fields.filter((f) => f.kind === 'categorical').slice(0, 4);
+    const nums = fields.filter((f) => f.kind === 'numeric').slice(0, 5);
+    let x = 52;
+    // Depth axis
+    ctx.font = '10px system-ui';
+    ctx.fillStyle = cssVar('--c-text-2');
+    ctx.strokeStyle = cssVar('--c-grid');
+    const st = niceStep((this.d1 - this.d0) / 12);
+    ctx.beginPath();
+    for (let d = Math.ceil(this.d0 / st) * st; d <= this.d1; d += st) {
+      const y = Math.round(dy(d)) + 0.5;
+      ctx.moveTo(44, y); ctx.lineTo(W, y);
+      ctx.fillText(`${d.toFixed(0)} m`, 4, y + 3);
+    }
+    ctx.stroke();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, top, W, bottom - top);
+    ctx.clip();
+    for (const f of cats) {
+      const w = 74;
+      // Merge consecutive intervals with the same value for a cleaner log
+      const merged: { from: number; to: number; v: string }[] = [];
+      for (const r of state.rowsFor(f.ref, id)) {
+        const v = r.values[f.column];
+        if (v === null || v === undefined || v === '') continue;
+        const last = merged[merged.length - 1];
+        if (last && last.v === String(v) && Math.abs(last.to - r.from) < 0.01) last.to = r.to;
+        else merged.push({ from: r.from, to: r.to, v: String(v) });
+      }
+      for (const r of merged) {
+        const v = r.v;
+        const rgb = state.colorOf(f.ref, v);
+        const y0 = dy(r.from), y1 = dy(r.to);
+        ctx.fillStyle = rgb ? rgbToHex(rgb) : '#555';
+        ctx.fillRect(x, y0, w, Math.max(1, y1 - y0));
+        if (y1 - y0 > 13) {
+          ctx.fillStyle = rgb && rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 > 140 ? '#111' : '#fff';
+          ctx.font = '600 10px system-ui';
+          ctx.fillText(String(v).slice(0, 10), x + 4, (y0 + y1) / 2 + 3);
+        }
+        this.hits.push({ x0: x, x1: x + w, y0, y1, text: `${f.column}: ${v}  (${r.from}–${r.to} m)` });
+      }
+      x += w + 8;
+    }
+    const numW = Math.max(90, Math.min(160, (W - (52 + cats.length * 82) - 10) / Math.max(1, nums.length) - 8));
+    for (const f of nums) {
+      const w = numW;
+      const sty = state.numericStyle(f.ref);
+      ctx.strokeStyle = cssVar('--c-grid-2');
+      ctx.strokeRect(x + 0.5, top + 0.5, w, bottom - top);
+      for (const r of state.rowsFor(f.ref, id)) {
+        const v = toNumber(r.values[f.column]);
+        if (v === null) continue;
+        const t = Math.max(0.02, Math.min(1, normalise(v, sty.min * (sty.log ? 0.5 : 1), sty.max, sty.log)));
+        const rgb = state.colorOf(f.ref, v);
+        const y0 = dy(r.from), y1 = dy(r.to);
+        ctx.fillStyle = rgb ? rgbToHex(rgb) : '#777';
+        ctx.fillRect(x + 1, y0, t * (w - 2), Math.max(1, y1 - y0 - 0.3));
+        this.hits.push({ x0: x, x1: x + w, y0, y1, text: `${f.column}: ${v}${f.unit ? ' ' + f.unit : ''}  (${r.from}–${r.to} m)` });
+      }
+      x += w + 8;
+    }
+    ctx.restore();
+    // Headers
+    ctx.fillStyle = cssVar('--c-text');
+    ctx.font = '600 11px system-ui';
+    x = 52;
+    for (const f of cats) { ctx.fillText(f.column.slice(0, 12), x, top - 22); x += 82; }
+    for (const f of nums) {
+      const w = numW;
+      const sty = state.numericStyle(f.ref);
+      ctx.fillStyle = cssVar('--c-text');
+      ctx.fillText(f.label.slice(0, 22), x, top - 22);
+      ctx.fillStyle = cssVar('--c-text-2');
+      ctx.font = '10px system-ui';
+      ctx.fillText(`${sty.log ? 'log ' : ''}${sty.min}–${sty.max}`, x, top - 8);
+      ctx.font = '600 11px system-ui';
+      x += w + 8;
+    }
+  }
+
+  private hover(e: PointerEvent) {
+    const r = this.canvas.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const hit = this.hits.find((hh) => px >= hh.x0 && px <= hh.x1 && py >= hh.y0 && py <= hh.y1);
+    if (!hit) { this.tip.classList.add('hidden'); return; }
+    this.tip.textContent = hit.text;
+    this.tip.style.left = `${px + 14}px`;
+    this.tip.style.top = `${py + 8}px`;
+    this.tip.classList.remove('hidden');
+  }
+
+  private renderSide() {
+    const s = this.side;
+    s.replaceChildren();
+    const id = state.selectedHole;
+    const c = state.project?.collars.find((x) => x.holeId === id);
+    if (!c) return;
+    s.append(
+      h('h3', null, c.holeId),
+      h('table', { class: 'kv' },
+        h('tr', null, h('td', null, 'Easting'), h('td', null, fmt(c.x, 1))),
+        h('tr', null, h('td', null, 'Northing'), h('td', null, fmt(c.y, 1))),
+        h('tr', null, h('td', null, 'RL'), h('td', null, fmt(c.z, 1))),
+        h('tr', null, h('td', null, 'Depth (EOH)'), h('td', null, `${fmt(c.depth, 1)} m`)),
+        h('tr', null, h('td', null, 'Azimuth / Dip'), h('td', null, `${c.azimuth ?? '–'} / ${c.dip ?? '–'}`)),
+        ...Object.entries(c.extra).slice(0, 8).map(([k, v]) => h('tr', null, h('td', null, k), h('td', null, v === null ? '–' : String(v)))),
+      ),
+    );
+    s.append(h('button', { class: 'btn small', style: 'margin-top:10px', title: 'Cross-section in the plane of this hole', onclick: () => {
+      const path = state.paths.get(c.holeId);
+      const base = state.section ?? state.defaultSection();
+      if (!path || !base) return;
+      const n = path.md.length - 1;
+      const dx = path.x[n] - path.x[0], dy = path.y[n] - path.y[0];
+      const az = Math.hypot(dx, dy) > 5 ? (Math.atan2(dx, dy) * 180) / Math.PI : (c.azimuth ?? base.azimuth);
+      state.section = { ...base, cx: (path.x[0] + path.x[n]) / 2, cy: (path.y[0] + path.y[n]) / 2, azimuth: ((az % 360) + 360) % 360 };
+      state.emit('section');
+      document.querySelector<HTMLButtonElement>('.tab[data-key="section"]')?.click();
+    } }, '⟂ Section through this hole'));
+    const ip = state.intercept;
+    const fi = state.field(ip.field);
+    if (fi && fi.kind === 'numeric') {
+      const table = { ...fi.table, rows: state.rowsFor(fi.ref, c.holeId) };
+      const ints = calcIntercepts(table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).sort((a, b) => a.from - b.from);
+      s.append(h('h4', null, `Intercepts — ${fi.column} ≥ ${ip.cutoff}`));
+      if (!ints.length) s.append(h('div', { class: 'hint' }, 'No significant intercepts at the current cutoff.'));
+      for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit)));
+    }
+  }
+}

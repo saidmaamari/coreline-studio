@@ -1,0 +1,134 @@
+import type { Collar, HolePath, SurveyStation, Vec3 } from './types';
+
+const D2R = Math.PI / 180;
+
+/** Unit direction vector from azimuth (deg, clockwise from north) and dip (deg, negative = down). */
+export function dirVector(azimuth: number, dip: number): Vec3 {
+  const a = azimuth * D2R;
+  const d = dip * D2R;
+  return { x: Math.cos(d) * Math.sin(a), y: Math.cos(d) * Math.cos(a), z: Math.sin(d) };
+}
+
+function lerpAngleDeg(a: number, b: number, t: number): number {
+  let delta = ((b - a + 540) % 360) - 180;
+  if (!Number.isFinite(delta)) delta = 0;
+  return (a + delta * t + 360) % 360;
+}
+
+/**
+ * Minimum-curvature desurvey. Surveys are densified to <= `step` metres by
+ * interpolating azimuth/dip so that positions between stations follow the arc.
+ */
+export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5): HolePath {
+  const depth = Math.max(collar.depth || 0, surveys.length ? surveys[surveys.length - 1].depth : 0);
+  let st = surveys
+    .filter((s) => Number.isFinite(s.depth) && Number.isFinite(s.azimuth) && Number.isFinite(s.dip))
+    .slice()
+    .sort((a, b) => a.depth - b.depth);
+
+  if (st.length === 0) {
+    const az = collar.azimuth ?? 0;
+    const dip = collar.dip ?? -90;
+    st = [{ holeId: collar.holeId, depth: 0, azimuth: az, dip }];
+  }
+  // Ensure a station at depth 0 (copy first) and at EOH (copy last).
+  if (st[0].depth > 0) st.unshift({ ...st[0], depth: 0 });
+  if (st[st.length - 1].depth < depth) st.push({ ...st[st.length - 1], depth });
+
+  // Densify.
+  const md: number[] = [];
+  const az: number[] = [];
+  const dp: number[] = [];
+  for (let i = 0; i < st.length; i++) {
+    const s = st[i];
+    if (i === 0) {
+      md.push(s.depth);
+      az.push(s.azimuth);
+      dp.push(s.dip);
+      continue;
+    }
+    const p = st[i - 1];
+    const len = s.depth - p.depth;
+    if (len <= 0) continue;
+    const n = Math.max(1, Math.ceil(len / step));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      md.push(p.depth + len * t);
+      az.push(lerpAngleDeg(p.azimuth, s.azimuth, t));
+      dp.push(p.dip + (s.dip - p.dip) * t);
+    }
+  }
+
+  const n = md.length;
+  const X = new Float64Array(n);
+  const Y = new Float64Array(n);
+  const Z = new Float64Array(n);
+  X[0] = collar.x;
+  Y[0] = collar.y;
+  Z[0] = collar.z;
+  for (let i = 1; i < n; i++) {
+    const v1 = dirVector(az[i - 1], dp[i - 1]);
+    const v2 = dirVector(az[i], dp[i]);
+    const dmd = md[i] - md[i - 1];
+    const cosB = Math.min(1, Math.max(-1, v1.x * v2.x + v1.y * v2.y + v1.z * v2.z));
+    const beta = Math.acos(cosB);
+    const rf = beta > 1e-7 ? (2 / beta) * Math.tan(beta / 2) : 1;
+    const h = (dmd / 2) * rf;
+    X[i] = X[i - 1] + h * (v1.x + v2.x);
+    Y[i] = Y[i - 1] + h * (v1.y + v2.y);
+    Z[i] = Z[i - 1] + h * (v1.z + v2.z);
+  }
+  return { holeId: collar.holeId, md: Float64Array.from(md), x: X, y: Y, z: Z, depth };
+}
+
+/** Position at a measured depth (linear between densified stations; extrapolates past EOH). */
+export function positionAt(path: HolePath, depth: number): Vec3 {
+  const { md, x, y, z } = path;
+  const n = md.length;
+  if (n === 1) return { x: x[0], y: y[0], z: z[0] - depth };
+  let lo = 0;
+  let hi = n - 1;
+  if (depth <= md[0]) {
+    lo = 0;
+    hi = 1;
+  } else if (depth >= md[n - 1]) {
+    lo = n - 2;
+    hi = n - 1;
+  } else {
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (md[mid] <= depth) lo = mid;
+      else hi = mid;
+    }
+  }
+  const span = md[hi] - md[lo];
+  const t = span > 0 ? (depth - md[lo]) / span : 0;
+  return {
+    x: x[lo] + (x[hi] - x[lo]) * t,
+    y: y[lo] + (y[hi] - y[lo]) * t,
+    z: z[lo] + (z[hi] - z[lo]) * t,
+  };
+}
+
+export function desurveyAll(collars: Collar[], surveys: SurveyStation[]): Map<string, HolePath> {
+  const byHole = new Map<string, SurveyStation[]>();
+  for (const s of surveys) {
+    let arr = byHole.get(s.holeId);
+    if (!arr) byHole.set(s.holeId, (arr = []));
+    arr.push(s);
+  }
+  const out = new Map<string, HolePath>();
+  for (const c of collars) out.set(c.holeId, desurveyHole(c, byHole.get(c.holeId) ?? []));
+  return out;
+}
+
+/** Normalise dips so that negative = downward. Detects "positive-down" datasets. */
+export function normaliseDips<T extends { dip: number | null }>(rows: T[]): { rows: T[]; flipped: boolean } {
+  const vals = rows.map((r) => r.dip).filter((d): d is number => d !== null && Number.isFinite(d) && d !== 0);
+  if (vals.length === 0) return { rows, flipped: false };
+  const positive = vals.filter((d) => d > 0).length;
+  if (positive / vals.length > 0.8) {
+    return { rows: rows.map((r) => ({ ...r, dip: r.dip === null ? null : -r.dip })), flipped: true };
+  }
+  return { rows, flipped: false };
+}

@@ -1,0 +1,563 @@
+// Modelling engine: runs inside a Web Worker (falls back to main thread).
+// All maths is on typed arrays to keep memory low; no GPU needed.
+
+export interface GridDef {
+  ox: number; // centre of first block
+  oy: number;
+  oz: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  dx: number;
+  dy: number;
+  dz: number;
+}
+
+export interface Aniso {
+  azimuth: number; // bearing of major axis (deg)
+  plunge: number; // plunge of major axis (deg, positive down)
+  tilt: number; // rotation about major axis (deg)
+  ratioSemi: number; // semi/major (0..1]
+  ratioMinor: number; // minor/major (0..1]
+}
+
+export interface Variogram {
+  nugget: number;
+  sill: number; // partial sill
+  range: number; // in major-axis metres
+  lags: number[];
+  gamma: number[];
+  pairs: number[];
+}
+
+export interface ModelRequest {
+  kind: 'grade' | 'geology';
+  method: 'idw' | 'ok';
+  xs: Float64Array;
+  ys: Float64Array;
+  zs: Float64Array;
+  values: Float32Array; // grade value, or category index for geology
+  categories: string[]; // geology only
+  grid: GridDef;
+  aniso: Aniso;
+  neighbours: number;
+  power: number;
+  maxDist: number; // max extrapolation distance (major-axis metres)
+  topCut: number | null;
+  surface: Float32Array | null; // nx*ny topography heights (mask above)
+  isoLevels: number[]; // grade shells
+  smooth: number; // smoothing iterations for meshes
+}
+
+export interface MeshData {
+  label: string;
+  positions: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface ModelResult {
+  kind: 'grade' | 'geology';
+  grid: GridDef;
+  values: Float32Array; // grade (NaN masked) or category index (-1 masked)
+  meshes: MeshData[];
+  variogram: Variogram | null;
+  elapsedMs: number;
+  categories: string[];
+  proportions: number[]; // geology: block fraction per category
+}
+
+type Progress = (pct: number, msg: string) => void;
+
+const D2R = Math.PI / 180;
+
+/** Rotation + scaling into isotropic "major-axis metres" space. */
+export function makeTransform(a: Aniso): (x: number, y: number, z: number, out: Float64Array, o: number) => void {
+  const sA = Math.sin(a.azimuth * D2R), cA = Math.cos(a.azimuth * D2R);
+  const sP = Math.sin(a.plunge * D2R), cP = Math.cos(a.plunge * D2R);
+  const sT = Math.sin(a.tilt * D2R), cT = Math.cos(a.tilt * D2R);
+  const rs = 1 / Math.max(0.05, Math.min(1, a.ratioSemi));
+  const rm = 1 / Math.max(0.02, Math.min(1, a.ratioMinor));
+  return (x, y, z, out, o) => {
+    const u1 = x * sA + y * cA;
+    const v1 = x * cA - y * sA;
+    const u2 = u1 * cP - z * sP;
+    const w2 = u1 * sP + z * cP;
+    const v3 = v1 * cT - w2 * sT;
+    const w3 = v1 * sT + w2 * cT;
+    out[o] = u2;
+    out[o + 1] = v3 * rs;
+    out[o + 2] = w3 * rm;
+  };
+}
+
+/** Uniform-grid spatial index for k-nearest-neighbour queries. */
+class SpatialIndex {
+  readonly pts: Float64Array;
+  readonly n: number;
+  private minX = 0; private minY = 0; private minZ = 0;
+  private cs = 1; private bx = 1; private by = 1; private bz = 1;
+  private start: Int32Array; private items: Int32Array;
+
+  constructor(pts: Float64Array) {
+    this.pts = pts;
+    this.n = pts.length / 3;
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < this.n; i++) {
+      const x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const ex = maxX - minX + 1e-6, ey = maxY - minY + 1e-6, ez = maxZ - minZ + 1e-6;
+    let cs = Math.cbrt((ex * ey * ez) / Math.max(1, this.n / 4));
+    cs = Math.max(cs, Math.max(ex, ey, ez) / 200);
+    while ((ex / cs + 1) * (ey / cs + 1) * (ez / cs + 1) > 2e6) cs *= 1.3;
+    this.cs = cs;
+    this.minX = minX; this.minY = minY; this.minZ = minZ;
+    this.bx = Math.floor(ex / cs) + 1; this.by = Math.floor(ey / cs) + 1; this.bz = Math.floor(ez / cs) + 1;
+    const nb = this.bx * this.by * this.bz;
+    const count = new Int32Array(nb + 1);
+    const bucketOf = new Int32Array(this.n);
+    for (let i = 0; i < this.n; i++) {
+      const b = this.bucket(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]);
+      bucketOf[i] = b;
+      count[b + 1]++;
+    }
+    for (let b = 0; b < nb; b++) count[b + 1] += count[b];
+    this.start = count;
+    this.items = new Int32Array(this.n);
+    const fill = count.slice(0, nb);
+    for (let i = 0; i < this.n; i++) this.items[fill[bucketOf[i]]++] = i;
+  }
+
+  private cellCoord(v: number, min: number, nmax: number): number {
+    const c = Math.floor((v - min) / this.cs);
+    return c < 0 ? 0 : c >= nmax ? nmax - 1 : c;
+  }
+
+  private bucket(x: number, y: number, z: number): number {
+    return (this.cellCoord(z, this.minZ, this.bz) * this.by + this.cellCoord(y, this.minY, this.by)) * this.bx + this.cellCoord(x, this.minX, this.bx);
+  }
+
+  /** Fill idx/d2 with up to k nearest within maxD. Returns count found (sorted by distance). */
+  knn(x: number, y: number, z: number, k: number, maxD: number, idx: Int32Array, d2: Float64Array): number {
+    const cx = Math.floor((x - this.minX) / this.cs), cy = Math.floor((y - this.minY) / this.cs), cz = Math.floor((z - this.minZ) / this.cs);
+    let found = 0;
+    const maxD2 = maxD * maxD;
+    const maxRing = Math.ceil(maxD / this.cs) + 1;
+    const pts = this.pts;
+    for (let r = 0; r <= maxRing; r++) {
+      // Lower bound distance for ring r
+      if (r > 1) {
+        const lb = (r - 1) * this.cs;
+        const lb2 = lb * lb;
+        if (lb2 > maxD2) break;
+        if (found >= k && lb2 > d2[found - 1]) break;
+      }
+      const z0 = Math.max(0, cz - r), z1 = Math.min(this.bz - 1, cz + r);
+      const y0 = Math.max(0, cy - r), y1 = Math.min(this.by - 1, cy + r);
+      const x0 = Math.max(0, cx - r), x1 = Math.min(this.bx - 1, cx + r);
+      if (z0 > z1 || y0 > y1 || x0 > x1) {
+        if (cx - r > this.bx && cy - r > this.by && cz - r > this.bz) break;
+        continue;
+      }
+      for (let iz = z0; iz <= z1; iz++) {
+        const onZ = iz === cz - r || iz === cz + r;
+        for (let iy = y0; iy <= y1; iy++) {
+          const onY = onZ || iy === cy - r || iy === cy + r;
+          for (let ix = x0; ix <= x1; ix++) {
+            if (!onY && ix !== cx - r && ix !== cx + r) continue; // only the shell of the ring
+            const b = (iz * this.by + iy) * this.bx + ix;
+            for (let p = this.start[b]; p < this.start[b + 1]; p++) {
+              const i = this.items[p];
+              const dx = pts[i * 3] - x, dy = pts[i * 3 + 1] - y, dz = pts[i * 3 + 2] - z;
+              const dd = dx * dx + dy * dy + dz * dz;
+              if (dd > maxD2) continue;
+              if (found < k) {
+                let j = found++;
+                while (j > 0 && d2[j - 1] > dd) { d2[j] = d2[j - 1]; idx[j] = idx[j - 1]; j--; }
+                d2[j] = dd; idx[j] = i;
+              } else if (dd < d2[k - 1]) {
+                let j = k - 1;
+                while (j > 0 && d2[j - 1] > dd) { d2[j] = d2[j - 1]; idx[j] = idx[j - 1]; j--; }
+                d2[j] = dd; idx[j] = i;
+              }
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+}
+
+function spherical(h: number, c0: number, c: number, a: number): number {
+  if (h <= 0) return 0;
+  if (h >= a) return c0 + c;
+  const r = h / a;
+  return c0 + c * (1.5 * r - 0.5 * r * r * r);
+}
+
+/** Experimental omnidirectional variogram (in transformed space) + spherical model fit. */
+export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: number): Variogram {
+  const n = vals.length;
+  const nb = 15;
+  const lagW = maxLag / nb;
+  const sum = new Float64Array(nb), cnt = new Float64Array(nb), hs = new Float64Array(nb);
+  // Subsample to bound cost
+  const m = Math.min(n, 2500);
+  const step = n / m;
+  const sel: number[] = [];
+  for (let i = 0; i < m; i++) sel.push(Math.floor(i * step));
+  for (let a = 0; a < sel.length; a++) {
+    const i = sel[a];
+    for (let b = a + 1; b < sel.length; b++) {
+      const j = sel[b];
+      const dx = pts[i * 3] - pts[j * 3], dy = pts[i * 3 + 1] - pts[j * 3 + 1], dz = pts[i * 3 + 2] - pts[j * 3 + 2];
+      const h = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (h >= maxLag) continue;
+      const bin = Math.floor(h / lagW);
+      const d = vals[i] - vals[j];
+      sum[bin] += 0.5 * d * d;
+      cnt[bin]++;
+      hs[bin] += h;
+    }
+  }
+  const lags: number[] = [], gamma: number[] = [], pairs: number[] = [];
+  for (let b = 0; b < nb; b++) if (cnt[b] > 10) { lags.push(hs[b] / cnt[b]); gamma.push(sum[b] / cnt[b]); pairs.push(cnt[b]); }
+  let mean = 0;
+  for (let i = 0; i < n; i++) mean += vals[i];
+  mean /= Math.max(1, n);
+  let variance = 0;
+  for (let i = 0; i < n; i++) variance += (vals[i] - mean) ** 2;
+  variance /= Math.max(1, n - 1);
+  if (lags.length < 3) return { nugget: variance * 0.2, sill: variance * 0.8, range: maxLag / 2, lags, gamma, pairs };
+  const gmax = Math.max(...gamma, variance);
+  let best = { c0: 0, c: variance, a: maxLag / 2, err: Infinity };
+  for (let ai = 1; ai <= 40; ai++) {
+    const a = (maxLag * ai) / 40;
+    for (let ni = 0; ni <= 20; ni++) {
+      const c0 = (gmax * ni) / 40;
+      for (let si = 1; si <= 25; si++) {
+        const c = (gmax * 1.2 * si) / 25;
+        let err = 0;
+        for (let l = 0; l < lags.length; l++) {
+          const e = spherical(lags[l], c0, c, a) - gamma[l];
+          err += (pairs[l] / Math.max(1, lags[l])) * e * e;
+        }
+        if (err < best.err) best = { c0, c, a, err };
+      }
+    }
+  }
+  return { nugget: best.c0, sill: best.c, range: best.a, lags, gamma, pairs };
+}
+
+function solve(A: Float64Array, b: Float64Array, n: number): boolean {
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    let mx = Math.abs(A[c * n + c]);
+    for (let r = c + 1; r < n; r++) { const v = Math.abs(A[r * n + c]); if (v > mx) { mx = v; p = r; } }
+    if (mx < 1e-12) return false;
+    if (p !== c) {
+      for (let k = 0; k < n; k++) { const t = A[c * n + k]; A[c * n + k] = A[p * n + k]; A[p * n + k] = t; }
+      const t = b[c]; b[c] = b[p]; b[p] = t;
+    }
+    const d = A[c * n + c];
+    for (let r = c + 1; r < n; r++) {
+      const f = A[r * n + c] / d;
+      if (f === 0) continue;
+      for (let k = c; k < n; k++) A[r * n + k] -= f * A[c * n + k];
+      b[r] -= f * b[c];
+    }
+  }
+  for (let r = n - 1; r >= 0; r--) {
+    let s = b[r];
+    for (let k = r + 1; k < n; k++) s -= A[r * n + k] * b[k];
+    b[r] = s / A[r * n + r];
+  }
+  return true;
+}
+
+function surfaceAt(req: ModelRequest, ix: number, iy: number): number {
+  return req.surface ? req.surface[iy * req.grid.nx + ix] : Infinity;
+}
+
+export function runModel(req: ModelRequest, progress: Progress): ModelResult {
+  const t0 = performance.now();
+  const g = req.grid;
+  const n = req.values.length;
+  const T = makeTransform(req.aniso);
+  // Centre coordinates to keep precision
+  const cx = g.ox + (g.nx * g.dx) / 2, cy = g.oy + (g.ny * g.dy) / 2, cz = g.oz + (g.nz * g.dz) / 2;
+  const pts = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) T(req.xs[i] - cx, req.ys[i] - cy, req.zs[i] - cz, pts, i * 3);
+  let vals = req.values;
+  if (req.kind === 'grade' && req.topCut !== null) {
+    vals = vals.slice();
+    for (let i = 0; i < n; i++) if (vals[i] > req.topCut) vals[i] = req.topCut;
+  }
+  progress(2, 'Indexing samples');
+  const index = new SpatialIndex(pts);
+  const k = Math.max(1, Math.min(64, req.neighbours));
+  const idx = new Int32Array(k), d2 = new Float64Array(k);
+  const total = g.nx * g.ny * g.nz;
+  const out = new Float32Array(total);
+  const q = new Float64Array(3);
+  const ncat = req.categories.length;
+  const probs = req.kind === 'geology' ? new Float32Array(total * ncat) : null;
+  let vario: Variogram | null = null;
+  const useOK = req.kind === 'grade' && req.method === 'ok' && n >= 8;
+  if (useOK) {
+    progress(4, 'Fitting variogram');
+    vario = fitVariogram(pts, vals, Math.max(req.maxDist * 1.5, 50));
+  }
+  const kk = k + 1;
+  const A = new Float64Array(kk * kk), bvec = new Float64Array(kk);
+  const covTot = vario ? vario.nugget + vario.sill : 0;
+  const cov = (h: number) => (vario ? covTot - spherical(h, vario.nugget, vario.sill, vario.range) : 0);
+  const pw = req.power;
+  let lastPct = -1;
+
+  for (let iz = 0; iz < g.nz; iz++) {
+    const z = g.oz + iz * g.dz;
+    const pct = 5 + Math.floor((iz / g.nz) * 80);
+    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : 'Classifying geology'); lastPct = pct; }
+    for (let iy = 0; iy < g.ny; iy++) {
+      const y = g.oy + iy * g.dy;
+      for (let ix = 0; ix < g.nx; ix++) {
+        const x = g.ox + ix * g.dx;
+        const b = (iz * g.ny + iy) * g.nx + ix;
+        if (z > surfaceAt(req, ix, iy)) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
+        T(x - cx, y - cy, z - cz, q, 0);
+        const f = index.knn(q[0], q[1], q[2], k, req.maxDist, idx, d2);
+        if (f === 0) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
+        if (req.kind === 'grade') {
+          let est = NaN;
+          if (useOK && f >= 3) {
+            const m = f + 1;
+            for (let i = 0; i < f; i++) {
+              const pi = idx[i] * 3;
+              for (let j = i; j < f; j++) {
+                const pj = idx[j] * 3;
+                const h = Math.sqrt((pts[pi] - pts[pj]) ** 2 + (pts[pi + 1] - pts[pj + 1]) ** 2 + (pts[pi + 2] - pts[pj + 2]) ** 2);
+                const c = i === j ? covTot : cov(h);
+                A[i * m + j] = c; A[j * m + i] = c;
+              }
+              A[i * m + f] = 1; A[f * m + i] = 1;
+              bvec[i] = cov(Math.sqrt(d2[i]));
+            }
+            A[f * m + f] = 0; bvec[f] = 1;
+            if (solve(A, bvec, m)) {
+              est = 0;
+              for (let i = 0; i < f; i++) est += bvec[i] * vals[idx[i]];
+              // Guard against wild extrapolation from negative weights
+              let lo = Infinity, hi = -Infinity;
+              for (let i = 0; i < f; i++) { const v = vals[idx[i]]; if (v < lo) lo = v; if (v > hi) hi = v; }
+              if (est < lo) est = lo; if (est > hi) est = hi;
+            }
+          }
+          if (Number.isNaN(est)) {
+            if (d2[0] < 1e-9) est = vals[idx[0]];
+            else {
+              let ws = 0, vs = 0;
+              for (let i = 0; i < f; i++) { const w = 1 / Math.pow(d2[i], pw / 2); ws += w; vs += w * vals[idx[i]]; }
+              est = vs / ws;
+            }
+          }
+          out[b] = est;
+        } else {
+          const pb = b * ncat;
+          let ws = 0;
+          for (let i = 0; i < f; i++) {
+            const w = 1 / (Math.pow(d2[i], pw / 2) + 1e-6);
+            ws += w;
+            probs![pb + (vals[idx[i]] | 0)] += w;
+          }
+          let best = 0, bp = -1;
+          for (let c = 0; c < ncat; c++) { probs![pb + c] /= ws; if (probs![pb + c] > bp) { bp = probs![pb + c]; best = c; } }
+          out[b] = best;
+        }
+      }
+    }
+  }
+
+  const meshes: MeshData[] = [];
+  const proportions: number[] = [];
+  const field = new Float32Array(total);
+  if (req.kind === 'grade') {
+    req.isoLevels.forEach((lvl, li) => {
+      progress(86 + Math.floor((li / Math.max(1, req.isoLevels.length)) * 12), `Building ${lvl} shell`);
+      for (let i = 0; i < total; i++) { const v = out[i]; field[i] = Number.isNaN(v) ? -1e9 : v - lvl; }
+      const m = surfaceNets(field, g, req.smooth);
+      meshes.push({ label: String(lvl), ...m });
+    });
+  } else {
+    let valid = 0;
+    const counts = new Float64Array(ncat);
+    for (let i = 0; i < total; i++) if (out[i] >= 0) { valid++; counts[out[i]]++; }
+    for (let c = 0; c < ncat; c++) proportions.push(valid ? counts[c] / valid : 0);
+    for (let c = 0; c < ncat; c++) {
+      progress(86 + Math.floor((c / ncat) * 12), `Building ${req.categories[c]} solid`);
+      if (counts[c] === 0) { meshes.push({ label: req.categories[c], positions: new Float32Array(0), indices: new Uint32Array(0) }); continue; }
+      for (let i = 0; i < total; i++) {
+        if (out[i] < 0) { field[i] = -1; continue; }
+        const pb = i * ncat;
+        let other = 0;
+        for (let o = 0; o < ncat; o++) if (o !== c && probs![pb + o] > other) other = probs![pb + o];
+        field[i] = probs![pb + c] - other;
+      }
+      const m = surfaceNets(field, g, req.smooth);
+      meshes.push({ label: req.categories[c], ...m });
+    }
+  }
+  progress(100, 'Done');
+  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions };
+}
+
+/**
+ * Naive surface nets on block-centred field (inside where f > 0). The grid is
+ * padded with "outside" so solids are closed at the model boundary.
+ */
+export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): { positions: Float32Array; indices: Uint32Array } {
+  const { nx, ny, nz } = g;
+  const val = (i: number, j: number, k: number) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : f[(k * ny + j) * nx + i]);
+  // Cells span nodes (i..i+1) for i in [-1, nx-1]
+  const cx = nx + 1, cy = ny + 1, cz = nz + 1;
+  const cellVert = new Int32Array(cx * cy * cz).fill(-1);
+  const pos: number[] = [];
+  const corner = new Float64Array(8);
+  const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const off = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]];
+  for (let k = -1; k < nz; k++) for (let j = -1; j < ny; j++) for (let i = -1; i < nx; i++) {
+    let mask = 0;
+    for (let c = 0; c < 8; c++) { const v = val(i + off[c][0], j + off[c][1], k + off[c][2]); corner[c] = v; if (v > 0) mask |= 1 << c; }
+    if (mask === 0 || mask === 255) continue;
+    let sx = 0, sy = 0, sz = 0, ne = 0;
+    for (const [a, b] of EDGES) {
+      const va = corner[a], vb = corner[b];
+      if ((va > 0) === (vb > 0)) continue;
+      const t = va / (va - vb);
+      sx += off[a][0] + (off[b][0] - off[a][0]) * t;
+      sy += off[a][1] + (off[b][1] - off[a][1]) * t;
+      sz += off[a][2] + (off[b][2] - off[a][2]) * t;
+      ne++;
+    }
+    const vi = pos.length / 3;
+    pos.push(g.ox + (i + sx / ne) * g.dx, g.oy + (j + sy / ne) * g.dy, g.oz + (k + sz / ne) * g.dz);
+    cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)] = vi;
+  }
+  const cellAt = (i: number, j: number, k: number) => cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)];
+  const idx: number[] = [];
+  const quad = (a: number, b: number, c: number, d: number, flip: boolean) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) idx.push(a, c, b, a, d, c);
+    else idx.push(a, b, c, a, c, d);
+  };
+  for (let k = -1; k < nz; k++) for (let j = -1; j < ny; j++) for (let i = -1; i < nx; i++) {
+    const v0 = val(i, j, k) > 0;
+    if (j >= 0 && k >= 0 && v0 !== val(i + 1, j, k) > 0) quad(cellAt(i, j - 1, k - 1), cellAt(i, j, k - 1), cellAt(i, j, k), cellAt(i, j - 1, k), !v0);
+    if (i >= 0 && k >= 0 && v0 !== val(i, j + 1, k) > 0) quad(cellAt(i - 1, j, k - 1), cellAt(i, j, k - 1), cellAt(i, j, k), cellAt(i - 1, j, k), v0);
+    if (i >= 0 && j >= 0 && v0 !== val(i, j, k + 1) > 0) quad(cellAt(i - 1, j - 1, k), cellAt(i, j - 1, k), cellAt(i, j, k), cellAt(i - 1, j, k), !v0);
+  }
+  const positions = Float32Array.from(pos);
+  const indices = Uint32Array.from(idx);
+  if (smoothIters > 0) laplacian(positions, indices, smoothIters);
+  return { positions, indices };
+}
+
+function laplacian(p: Float32Array, ind: Uint32Array, iters: number) {
+  const nv = p.length / 3;
+  const sum = new Float64Array(nv * 3);
+  const cnt = new Uint16Array(nv);
+  for (let it = 0; it < iters; it++) {
+    sum.fill(0);
+    cnt.fill(0);
+    for (let t = 0; t < ind.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const a = ind[t + e], b = ind[t + ((e + 1) % 3)];
+        sum[a * 3] += p[b * 3]; sum[a * 3 + 1] += p[b * 3 + 1]; sum[a * 3 + 2] += p[b * 3 + 2]; cnt[a]++;
+        sum[b * 3] += p[a * 3]; sum[b * 3 + 1] += p[a * 3 + 1]; sum[b * 3 + 2] += p[a * 3 + 2]; cnt[b]++;
+      }
+    }
+    for (let v = 0; v < nv; v++) {
+      if (!cnt[v]) continue;
+      for (let c = 0; c < 3; c++) p[v * 3 + c] = p[v * 3 + c] * 0.5 + 0.5 * (sum[v * 3 + c] / cnt[v]);
+    }
+  }
+}
+
+/** Symmetric 3x3 eigen-decomposition (Jacobi). Returns eigenvalues desc + vectors (columns). */
+export function eigen3(m: number[][]): { values: number[]; vectors: number[][] } {
+  const a = m.map((r) => r.slice());
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    let off = 0;
+    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) off += a[i][j] ** 2;
+    if (off < 1e-18) break;
+    for (let p = 0; p < 3; p++) for (let q = p + 1; q < 3; q++) {
+      if (Math.abs(a[p][q]) < 1e-15) continue;
+      const theta = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const t = Math.sign(theta || 1) / (Math.abs(theta) + Math.sqrt(theta * theta + 1));
+      const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) {
+        const akp = a[k][p], akq = a[k][q];
+        a[k][p] = c * akp - s * akq; a[k][q] = s * akp + c * akq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const apk = a[p][k], aqk = a[q][k];
+        a[p][k] = c * apk - s * aqk; a[q][k] = s * apk + c * aqk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = v[k][p], vkq = v[k][q];
+        v[k][p] = c * vkp - s * vkq; v[k][q] = s * vkp + c * vkq;
+      }
+    }
+  }
+  const order = [0, 1, 2].sort((i, j) => a[j][j] - a[i][i]);
+  return { values: order.map((i) => a[i][i]), vectors: order.map((i) => [v[0][i], v[1][i], v[2][i]]) };
+}
+
+/**
+ * "Auto-fit" anisotropy: PCA of declustered high-value sample positions gives
+ * the main orientation and shape of the mineralised body.
+ */
+export function autoAnisotropy(xs: Float64Array, ys: Float64Array, zs: Float64Array, w: Float32Array, cell: number): Aniso {
+  const n = w.length;
+  if (n < 10) return { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 0.5 };
+  const sorted = Array.from(w).sort((a, b) => a - b);
+  const thr = sorted[Math.floor(sorted.length * 0.75)];
+  // Decluster into cells
+  const cells = new Map<string, [number, number, number, number]>();
+  for (let i = 0; i < n; i++) {
+    if (w[i] < thr) continue;
+    const key = `${Math.floor(xs[i] / cell)},${Math.floor(ys[i] / cell)},${Math.floor(zs[i] / cell)}`;
+    const c = cells.get(key) ?? [0, 0, 0, 0];
+    c[0] += xs[i]; c[1] += ys[i]; c[2] += zs[i]; c[3]++;
+    cells.set(key, c);
+  }
+  const P = [...cells.values()].map((c) => [c[0] / c[3], c[1] / c[3], c[2] / c[3]]);
+  if (P.length < 6) return { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 0.5 };
+  const mean = [0, 1, 2].map((d) => P.reduce((s, p) => s + p[d], 0) / P.length);
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const p of P) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += (p[i] - mean[i]) * (p[j] - mean[j]);
+  const { values, vectors } = eigen3(C);
+  let [mx, my, mz] = vectors[0];
+  if (mz > 0) { mx = -mx; my = -my; mz = -mz; } // point downward
+  const azimuth = ((Math.atan2(mx, my) / D2R) + 360) % 360;
+  const plunge = Math.asin(Math.min(1, Math.max(-1, -mz))) / D2R;
+  // Tilt: express semi axis in the az/plunge frame
+  const T = makeTransform({ azimuth, plunge, tilt: 0, ratioSemi: 1, ratioMinor: 1 });
+  const o = new Float64Array(3);
+  const s = vectors[1];
+  T(s[0], s[1], s[2], o, 0);
+  const tilt = -Math.atan2(o[2], o[1]) / D2R;
+  const l0 = Math.max(values[0], 1e-9);
+  const clamp = (r: number) => Math.min(1, Math.max(0.15, r));
+  return {
+    azimuth: Math.round(azimuth),
+    plunge: Math.round(plunge),
+    tilt: Math.round(tilt),
+    ratioSemi: Math.round(clamp(Math.sqrt(Math.max(0, values[1]) / l0)) * 100) / 100,
+    ratioMinor: Math.round(clamp(Math.sqrt(Math.max(0, values[2]) / l0)) * 100) / 100,
+  };
+}
