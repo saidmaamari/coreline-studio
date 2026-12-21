@@ -57,6 +57,9 @@ export interface NumericStyle {
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
+/** What drill holes show while a model is on screen: nothing, the model's own field, or other data only. */
+export type HolesWithModel = 'off' | 'model' | 'other';
+
 export interface Project {
   id: string;
   name: string;
@@ -70,7 +73,7 @@ export interface Project {
   /** QA/QC: imported control samples + CRM certificates. */
   qc?: QcData;
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel };
   created: number;
   updated: number;
 }

@@ -1,7 +1,7 @@
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel } from './core/types';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 
@@ -59,8 +59,8 @@ class AppState {
   models: ModelEntry[] = [];
   activeModelId: string | null = null;
   level: LevelDef = { rl: 0, thickness: 10 };
-  /** When a model is shown, drill holes are hidden unless the user ticks this. */
-  showHolesWithModel = false;
+  /** What drill holes show while a model is on screen (default: hidden). */
+  holesWithModel: HolesWithModel = 'off';
   /** Sidebar mode: plain data exploration, or model building (models are only shown in 'models'). */
   mode: 'explore' | 'models' = 'explore';
   selectedHole: string | null = null;
@@ -118,9 +118,40 @@ class AppState {
     this.displayField = v;
   }
 
-  /** Holes are drawn when no model is shown, or when the user asked to see both. */
+  /** True when a model is shown and the holes show other data (the secondary field) instead of the model's field. */
+  get holesShowOther(): boolean {
+    return !!this.model && this.holesWithModel === 'other' && !!this.field(this.secondary);
+  }
+
+  /** Field that colours the drill holes themselves. */
+  get holeField(): FieldRef | null {
+    return this.holesShowOther ? this.secondary : this.colorBy;
+  }
+
+  /** Field drawn as the thinner strip beside each hole (none when the holes already show the other data). */
+  get stripField(): FieldRef | null {
+    if (this.holesShowOther) return null;
+    return this.secondary && this.secondary !== this.colorBy ? this.secondary : null;
+  }
+
+  /** Holes are drawn when no model is shown, or when the user asked to see them with it. */
   holesVisible(): boolean {
-    return !this.model || this.showHolesWithModel;
+    return !this.model || this.holesWithModel === 'model' || this.holesShowOther;
+  }
+
+  /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
+  setHolesWithModel(v: HolesWithModel) {
+    this.holesWithModel = v;
+    if (v === 'other') {
+      const mf = this.activeModel()?.meta?.field ?? null;
+      if (!this.field(this.secondary) || this.secondary === mf) {
+        const fs = this.fields();
+        const cand = fs.find((f) => f.kind === 'numeric' && f.ref !== mf) ?? fs.find((f) => f.ref !== mf);
+        this.secondary = cand?.ref ?? null;
+      }
+    }
+    this.emit('view');
+    this.emit('style');
   }
 
   setMode(mode: 'explore' | 'models') {
@@ -164,7 +195,7 @@ class AppState {
       this.activeModelId = this.models.some((m) => m.id === ui.activeModelId) ? ui.activeModelId ?? null : this.models[0]?.id ?? null;
       this.displayField = fieldOk(ui.displayField) ?? this.displayField;
       this.secondary = fieldOk(ui.secondary);
-      this.showHolesWithModel = !!ui.showHolesWithModel;
+      this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
       this.mode = ui.mode === 'models' ? 'models' : 'explore';
     }
     const e = this.extent();
@@ -211,7 +242,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result);
-    p.ui = { mode: this.mode, activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, showHolesWithModel: this.showHolesWithModel };
+    p.ui = { mode: this.mode, activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel };
   }
 
   fields(): FieldInfo[] {

@@ -176,7 +176,7 @@ export class PlanView {
     this.layer.clearLayers();
     const p = state.project;
     if (!p) return;
-    const ref = state.colorBy;
+    const ref = state.holeField;
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
     for (const c of p.collars) {

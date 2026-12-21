@@ -210,8 +210,10 @@ export class SectionView {
     this.empty.classList.toggle('hidden', !needSection || !p);
     const lg1 = document.getElementById('section-legend') ?? h('div'), lg2 = document.getElementById('section-legend2') ?? h('div');
     if (!p || needSection) { lg1.classList.add('hidden'); lg2.classList.add('hidden'); return; }
-    renderLegend(lg1, state.colorBy);
-    renderLegend(lg2, state.secondary, state.field(state.secondary)?.label ? `◂ ${state.field(state.secondary)!.label}` : undefined);
+    const holesOn = state.holesVisible();
+    renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
+    const strip = holesOn ? state.stripField : null;
+    renderLegend(lg2, strip, state.field(strip)?.label ? `◂ ${state.field(strip)!.label}` : undefined);
     // Model slice
     if (this.showModel && this.sliceImg && this.sliceRect) {
       const r = this.sliceRect;
@@ -278,8 +280,8 @@ export class SectionView {
     const ctx = this.ctx;
     const p = state.project!;
     if (!state.holesVisible()) return;
-    const ref = state.colorBy, f = state.field(ref);
-    const ref2 = state.secondary, f2 = state.field(ref2);
+    const ref = state.holeField, f = state.field(ref);
+    const ref2 = state.stripField, f2 = state.field(ref2);
     const ints = new Map<string, Intercept[]>();
     const ip = state.intercept;
     const fi = state.field(ip.field);

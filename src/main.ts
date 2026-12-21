@@ -17,7 +17,7 @@ import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
 import { ThreeView } from './views/three3d';
-import type { RampName } from './core/types';
+import type { HolesWithModel, RampName } from './core/types';
 
 const plan = new PlanView();
 const three = new ThreeView();
@@ -175,36 +175,38 @@ function renderDisplay() {
   }
   const sec = document.getElementById('secondary-host');
   if (sec) sec.replaceChildren(secondaryControls(opts));
-  const mh = document.getElementById('model-holes-host');
-  if (mh) {
-    mh.replaceChildren();
-    const shown = state.activeModel();
-    if (!state.modelMeta || !shown) {
-      mh.append(h('div', { class: 'hint explain' }, 'No model is shown at the moment, so your drill holes are drawn as in Explore data.'));
-    } else {
-      const both = h('input', { type: 'checkbox', checked: state.showHolesWithModel });
-      both.addEventListener('change', () => { state.showHolesWithModel = both.checked; state.emit('view'); });
-      mh.append(
-        h('label', { class: 'inline' }, both, 'Show drill holes with the model'),
-        h('div', { class: 'hint explain' }, state.showHolesWithModel ? `Holes are coloured by the model's field (${state.field(state.modelMeta.field)?.label ?? ''}), with the same colours as the model.` : 'Off: only the model is shown. Tick to draw the drill holes too.'),
-        h('div', { class: 'sub-head' }, 'Model & hole colours'),
-        styleEditor(state.modelMeta.field),
-      );
-      if (state.showHolesWithModel) {
-        mh.append(h('div', { class: 'sub-head' }, 'Secondary data'), secondaryControls(opts), labelsToggle());
-      }
-    }
-  }
 }
 
 // Drill-hole options shown inside a built model's tab
 modelPanel.holesControls = () => {
-  const opts = state.fields().map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` }));
-  const box = h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, 'Drill holes'));
-  const both = h('input', { type: 'checkbox', checked: state.showHolesWithModel });
-  both.addEventListener('change', () => { state.showHolesWithModel = both.checked; state.emit('view'); modelPanel.render(); });
-  box.append(h('label', { class: 'inline' }, both, 'Show drill holes with the model'));
-  if (state.showHolesWithModel) box.append(h('div', { class: 'hint explain' }, 'Holes use the same colours as the model.'), secondaryControls(opts), labelsToggle());
+  const all = state.fields();
+  const meta = state.activeModel()?.meta ?? null;
+  const modelLabel = meta ? state.field(meta.field)?.label ?? 'model' : 'model';
+  const optsAll = all.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` }));
+  const optsOther = all.filter((f) => !meta || f.ref !== meta.field).map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` }));
+  const box = h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, 'Drill holes with this model'));
+  const choices: { v: HolesWithModel; title: string; what: string; disabled?: boolean }[] = [
+    { v: 'off', title: 'Hide drill holes', what: 'Only the model is shown.' },
+    { v: 'model', title: `Holes with ${modelLabel}`, what: `Holes show the same data and colours as the model. You can add a secondary strip beside them.` },
+    { v: 'other', title: 'Holes with other data only', what: `Keep the ${modelLabel} model, but colour the holes by a different field — e.g. Cu assays inside a rock-type model. ${modelLabel} is not drawn on the holes.`, disabled: !optsOther.length },
+  ];
+  const group = h('div', { class: 'radio-choices', role: 'radiogroup' });
+  for (const c of choices) {
+    const r = h('input', { type: 'radio', name: 'holes-with-model', value: c.v, checked: state.holesWithModel === c.v, disabled: !!c.disabled }) as HTMLInputElement;
+    r.addEventListener('change', () => { if (r.checked) state.setHolesWithModel(c.v); });
+    group.append(h('label', { class: 'radio-choice' + (c.disabled ? ' disabled' : '') }, r, h('span', null, h('span', { class: 'choice-title' }, c.title), h('span', { class: 'choice-what' }, c.disabled ? 'Needs a second field in your data.' : c.what))));
+  }
+  box.append(group);
+  if (state.holesWithModel === 'model') {
+    box.append(h('div', { class: 'sub-head' }, 'Secondary strip (optional)'), secondaryControls(optsAll), labelsToggle());
+  } else if (state.holesWithModel === 'other' && optsOther.length) {
+    const cur = state.secondary && optsOther.some((o) => o.value === state.secondary) ? state.secondary : '';
+    box.append(
+      field('Holes show', select(cur ? optsOther : [{ value: '', label: '— pick a field —' }, ...optsOther], cur, (v) => { state.secondary = v || null; state.emit('view'); state.emit('style'); })),
+    );
+    if (cur) box.append(h('div', { class: 'sub-head' }, 'Hole colours'), styleEditor(cur));
+    box.append(labelsToggle());
+  }
   return box;
 };
 
@@ -343,8 +345,12 @@ function renderLegendAll() {
   const b = document.getElementById('three-legend');
   const b2 = document.getElementById('three-legend2');
   if (a) renderLegend(a, state.colorBy);
-  if (b) renderLegend(b, state.holesVisible() || !state.modelMeta ? state.colorBy : state.modelMeta.field, state.modelMeta && !state.holesVisible() ? `Model · ${state.field(state.modelMeta.field)?.label ?? ''}` : undefined);
-  if (b2) renderLegend(b2, state.holesVisible() ? state.secondary : null, state.secondary ? `Secondary · ${state.field(state.secondary)?.label ?? ''}` : undefined);
+  const meta = state.modelMeta;
+  if (b) renderLegend(b, meta ? meta.field : state.colorBy, meta ? `Model · ${state.field(meta.field)?.label ?? ''}` : undefined);
+  if (b2) {
+    if (state.holesShowOther) renderLegend(b2, state.holeField, `Drill holes · ${state.field(state.holeField)?.label ?? ''}`);
+    else { const sf = state.holesVisible() ? state.stripField : null; renderLegend(b2, sf, sf ? `Secondary · ${state.field(sf)?.label ?? ''}` : undefined); }
+  }
 }
 
 // ---------- Welcome / projects ----------
@@ -444,7 +450,7 @@ state.on('project', () => {
 });
 state.on('style', renderLegendAll);
 state.on('model', () => { renderDisplay(); renderLegendAll(); });
-state.on('view', () => { renderDisplay(); renderLegendAll(); });
+state.on('view', () => { renderDisplay(); renderLegendAll(); if (state.mode === 'models') modelPanel.render(); });
 state.on('selection', () => {
   if (state.selectedHole && state.activeView === 'data') data.render();
 });

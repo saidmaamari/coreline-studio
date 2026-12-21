@@ -213,7 +213,7 @@ export class ThreeView {
     this.segs = [];
     const p = state.project;
     if (!p || !state.holesVisible()) { this.renderLayers(); this.needsRender = true; return; }
-    const ref = state.colorBy;
+    const ref = state.holeField;
     const f = state.field(ref);
     // Thin traces for all holes
     const linePos: number[] = [];
@@ -239,7 +239,7 @@ export class ThreeView {
       this.tubeMesh = this.buildTubes(ref, 0, 1, this.segs);
       if (this.tubeMesh) this.holesGroup.add(this.tubeMesh);
     }
-    const ref2 = state.secondary;
+    const ref2 = state.stripField;
     if (ref2 && ref2 !== ref && state.field(ref2)) {
       const sec = this.buildTubes(ref2, 2.3, 0.75, null);
       if (sec) this.holesGroup.add(sec);
@@ -503,9 +503,14 @@ export class ThreeView {
     topo.addEventListener('change', () => { this.showTopo = topo.checked; if (this.topo) this.topo.visible = this.showTopo; this.needsRender = true; });
     el.append(h('label', { class: 'layer-row' }, topo, h('span', { class: 'swatch', style: 'background:#b8a582' }), 'Topography (from collars)'));
     if (state.model) {
-      const holes = h('input', { type: 'checkbox', checked: state.showHolesWithModel });
-      holes.addEventListener('change', () => { state.showHolesWithModel = holes.checked; state.emit('view'); });
-      el.append(h('label', { class: 'layer-row', title: 'Off = model only. On = drill holes drawn together with the model.' }, holes, h('span', { class: 'swatch', style: 'background:#8592a3' }), 'Drill holes with model'));
+      const sel = h('select', { class: 'layer-select', title: 'What the drill holes show while this model is on screen' },
+        h('option', { value: 'off' }, 'Hidden'),
+        h('option', { value: 'model' }, 'Same data as model'),
+        h('option', { value: 'other' }, 'Other data only'),
+      ) as HTMLSelectElement;
+      sel.value = state.holesWithModel;
+      sel.addEventListener('change', () => { state.setHolesWithModel(sel.value as 'off' | 'model' | 'other'); });
+      el.append(h('label', { class: 'layer-row' }, h('span', { class: 'swatch', style: 'background:#8592a3' }), 'Drill holes', sel));
     }
     if (!r || !meta) {
       el.append(h('div', { class: 'hint' }, 'No model shown. Build one, or pick / unhide a model tab under Models in the sidebar.'));
