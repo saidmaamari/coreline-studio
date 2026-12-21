@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers static-assets config: serves the built app from ./dist.
+  // No server code runs; user data never leaves the browser.
+  "name": "coreline-studio",
+  "compatibility_date": "2025-06-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  }
+}
