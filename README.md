@@ -5,7 +5,7 @@ Local-first drillhole data management, mapping and 3D geology modelling — in t
 
 ## Open it
 
-Use it online at your hosted link, or double-click **`Open Coreline Studio.html`** (Chrome, Edge, Safari or Firefox). That's the whole app in one file — no install, no server, no internet needed.
+Use it online at the hosted link, or run `npm run build` and double-click `dist/index.html` (Chrome, Edge, Safari or Firefox) — the whole app is one file, no install, no server, no internet needed.
 
 Then either click **Explore demo project** or **Import my data** (or drag files onto the window).
 
