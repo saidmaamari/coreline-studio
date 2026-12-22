@@ -503,3 +503,7 @@ svg.chart.qc .pt.fail { fill: var(--danger); stroke: var(--bg-2); stroke-width: 
 .support-btn .cup { animation: cup-wiggle 3s ease-in-out infinite; transform-origin: 50% 80%; }
 @keyframes cup-wiggle { 0%, 82%, 100% { transform: rotate(0); } 86% { transform: rotate(-10deg); } 90% { transform: rotate(9deg); } 94% { transform: rotate(-5deg); } }
 @media (prefers-reduced-motion: reduce) { .support-btn .cup { animation: none; } }
+.welcome-foot { display: flex; align-items: center; gap: 10px; margin-top: 22px; font-size: 13px; color: var(--text-3); flex-wrap: wrap; }
+.foot-link { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); text-decoration: none; font-weight: 600; }
+.foot-link:hover { color: var(--text); text-decoration: underline; }
+.promise a { color: inherit; font-weight: 600; }

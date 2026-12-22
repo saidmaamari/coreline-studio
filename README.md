@@ -92,3 +92,7 @@ The compute-heavy part (`src/model/engine.ts`) is already written on flat typed 
 - DXF/OBJ import of pits, topography and existing wireframes; GeoTIFF/DEM topography
 - Multi-element ratios and calculated fields; QA/QC (standards, blanks, duplicates)
 - Optional desktop wrapper (Tauri) for very large projects
+
+## Licence
+
+Open source under the [MIT licence](LICENSE).
