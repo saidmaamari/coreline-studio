@@ -43,6 +43,10 @@ See `example-data/` for a complete synthetic porphyry Cu–Au dataset.
 - Projects live in the browser's IndexedDB on this computer (clearing site data deletes them — keep a project file as backup).
 - The only network requests are optional basemap tiles, and only if you switch a basemap on.
 
+## Support
+
+Coreline Studio is free. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/saidmaamari) ☕
+
 ## Hosting it as a website (free)
 
 The app is static — there is no server and no database. Users' data never reaches the website: it is read, processed and saved in their own browser.

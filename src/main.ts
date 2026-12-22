@@ -50,6 +50,7 @@ const header = h('header', { class: 'topbar' },
   h('button', { class: 'btn small', onclick: () => openImport() }, '⇪ Import data'),
   h('button', { class: 'btn small project-only', title: 'Save everything (data, colours, models) to one file you can open on any computer', onclick: () => exportProject() }, '⇩ Export project'),
   h('button', { class: 'btn small', onclick: () => showProjects() }, 'Projects'),
+  h('a', { class: 'btn small support-btn', href: 'https://ko-fi.com/saidmaamari', target: '_blank', rel: 'noopener noreferrer', title: 'Coreline Studio is free. If it helps you, you can buy me a coffee on Ko-fi (opens a new tab).' }, '☕ Support'),
   themeButton(),
 );
 
