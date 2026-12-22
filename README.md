@@ -45,7 +45,7 @@ See `example-data/` for a complete synthetic porphyry Cu–Au dataset.
 
 ## Support
 
-Coreline Studio is free. If it helps you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/saidmaamari) ☕
+Coreline Studio is free. If it helps you, you can [support it here](https://coreline-studio.uk/support) ☕
 
 ## Hosting it as a website (free)
 

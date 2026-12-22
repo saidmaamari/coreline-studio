@@ -5,3 +5,12 @@
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://server.arcgisonline.com https://tile.openstreetmap.org; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+
+# The support page embeds the Ko-fi panel; the app itself never loads third-party code.
+/support
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https://ko-fi.com https://*.ko-fi.com; script-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
+
+/support.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https://ko-fi.com https://*.ko-fi.com; script-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'

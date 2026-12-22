@@ -50,9 +50,16 @@ const header = h('header', { class: 'topbar' },
   h('button', { class: 'btn small', onclick: () => openImport() }, '⇪ Import data'),
   h('button', { class: 'btn small project-only', title: 'Save everything (data, colours, models) to one file you can open on any computer', onclick: () => exportProject() }, '⇩ Export project'),
   h('button', { class: 'btn small', onclick: () => showProjects() }, 'Projects'),
-  h('a', { class: 'btn small support-btn', href: 'https://ko-fi.com/saidmaamari', target: '_blank', rel: 'noopener noreferrer', title: 'Coreline Studio is free. If it helps you, you can buy me a coffee on Ko-fi (opens a new tab).' }, '☕ Support'),
+  supportButton(),
   themeButton(),
 );
+
+/** Ko-fi-style Support button. A plain link to our own /support page: no third-party script runs in the app. */
+function supportButton(): HTMLElement {
+  const a = h('a', { class: 'support-btn', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener', title: 'Coreline Studio is free. If it helps you, you can support it (opens a new tab).' });
+  a.innerHTML = '<svg class="cup" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 7.5h13.5v6.2A5.3 5.3 0 0 1 11.2 19H8.3A5.3 5.3 0 0 1 3 13.7Z" fill="#fff" stroke="#1f2a37" stroke-width="1.6" stroke-linejoin="round"/><path d="M16.5 9.2h1.6a2.7 2.7 0 0 1 0 5.4h-1.8" fill="none" stroke="#1f2a37" stroke-width="1.6"/><path d="M9.75 16.2s-3.1-1.9-3.1-3.9a1.6 1.6 0 0 1 3.1-.6 1.6 1.6 0 0 1 3.1.6c0 2-3.1 3.9-3.1 3.9Z" fill="#ff5e5b"/></svg><span>Support</span>';
+  return a;
+}
 
 function saveBadge(): HTMLElement {
   const el = h('span', { class: 'save-badge project-only', role: 'status', 'aria-live': 'polite' });

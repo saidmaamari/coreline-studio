@@ -497,6 +497,9 @@ svg.chart.qc .pt.fail { fill: var(--danger); stroke: var(--bg-2); stroke-width: 
 .layer-select { margin-left: auto; font-size: 11.5px; padding: 1px 4px; max-width: 130px; }
 .layer-row:has(.layer-select) { white-space: nowrap; }
 
-/* Small, low-key donate link in the top bar */
-.support-btn { text-decoration: none; border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); }
-.support-btn:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+/* Ko-fi-style Support button in the top bar */
+.support-btn { display: inline-flex; align-items: center; gap: 6px; background: #72a4f2; color: #fff; font-weight: 700; font-size: 12.5px; padding: 4px 12px 4px 9px; border-radius: 8px; text-decoration: none; box-shadow: 0 1px 0 rgba(0,0,0,0.12); transition: filter .15s, transform .15s; white-space: nowrap; }
+.support-btn:hover { filter: brightness(1.06); transform: translateY(-1px); }
+.support-btn .cup { animation: cup-wiggle 3s ease-in-out infinite; transform-origin: 50% 80%; }
+@keyframes cup-wiggle { 0%, 82%, 100% { transform: rotate(0); } 86% { transform: rotate(-10deg); } 90% { transform: rotate(9deg); } 94% { transform: rotate(-5deg); } }
+@media (prefers-reduced-motion: reduce) { .support-btn .cup { animation: none; } }
