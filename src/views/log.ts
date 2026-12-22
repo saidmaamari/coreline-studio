@@ -77,7 +77,7 @@ export class LogView {
   private syncPicker() {
     const ids = state.project?.collars.map((c) => c.holeId) ?? [];
     if (this.picker.options.length !== ids.length + 1) {
-      this.picker.replaceChildren(h('option', { value: '' }, '— select —'), ...ids.map((id) => h('option', { value: id }, id)));
+      this.picker.replaceChildren(h('option', { value: '' }, 'Select a hole'), ...ids.map((id) => h('option', { value: id }, id)));
     }
     this.picker.value = state.selectedHole ?? '';
   }
@@ -226,7 +226,7 @@ export class LogView {
     if (fi && fi.kind === 'numeric') {
       const table = { ...fi.table, rows: state.rowsFor(fi.ref, c.holeId) };
       const ints = calcIntercepts(table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).sort((a, b) => a.from - b.from);
-      s.append(h('h4', null, `Intercepts — ${fi.column} ≥ ${ip.cutoff}`));
+      s.append(h('h4', null, `Intercepts: ${fi.column} ≥ ${ip.cutoff}`));
       if (!ints.length) s.append(h('div', { class: 'hint' }, 'No significant intercepts at the current cutoff.'));
       for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit)));
     }

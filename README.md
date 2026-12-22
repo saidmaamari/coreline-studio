@@ -1,11 +1,11 @@
 # Coreline Studio
 
-Local-first drillhole data management, mapping and 3D geology modelling — in the browser.
+Local-first drillhole data management, mapping and 3D geology modelling, in the browser.
 **No login. No upload. Works offline.** Your files are read and processed on your own computer.
 
 ## Open it
 
-Use it online at the hosted link, or run `npm run build` and double-click `dist/index.html` (Chrome, Edge, Safari or Firefox) — the whole app is one file, no install, no server, no internet needed.
+Use it online at the hosted link, or run `npm run build` and double-click `dist/index.html` (Chrome, Edge, Safari or Firefox). The whole app is one file: no install, no server, no internet needed.
 
 Then either click **Explore demo project** or **Import my data** (or drag files onto the window).
 
@@ -15,7 +15,7 @@ Then either click **Explore demo project** or **Import my data** (or drag files 
 |---|---|
 | **Import** | CSV / TXT / TSV / XLSX. Collars, surveys, assays, lithology/logging (any interval table). Auto-detects table type and column names (`HoleID/BHID`, `East/X`, `RL/Elev`, `From/To`…), delimiters, below-detection values (`<0.01` → half DL), positive-down dips. |
 | **Data management** | Projects stored in this browser (IndexedDB). Save/open `.coreline.json` project files to back up or move between computers. Validation report (overlaps, beyond-EOH, missing collars, bad surveys). Statistics. CSV export, including desurveyed XYZ. |
-| **Map** | Plan view of collars and hole traces coloured by any field; draw a section line; optional section: press **✎ Draw section** and drag across the map, then drag the handles to change width and ends; optional online basemaps (satellite / OSM — off by default, only map tiles are fetched, your data is never sent). |
+| **Map** | Plan view of collars and hole traces coloured by any field; draw a section line; optional section: press **✎ Draw section** and drag across the map, then drag the handles to change width and ends; optional online basemaps (satellite / OSM, off by default; only map tiles are fetched, your data is never sent). |
 | **3D** | Hole traces as coloured tubes, collar labels, topography from collar RLs, coordinate box, vertical exaggeration, top-cut slider, section-corridor clipping, click-to-inspect intervals, PNG export. |
 | **Sections & level plans** | Cross-section with ± corridor width, step forward/back, rotate; level plan at any RL. Two columns per hole (e.g. Cu + Lith), intercept annotations, model slice behind. |
 | **Downhole log** | Strip log of every categorical and numeric field, collar info, intercepts, "section through this hole". |
@@ -24,14 +24,14 @@ Then either click **Explore demo project** or **Import my data** (or drag files 
 | **Two modes** | The sidebar switches between **Explore data** (colour holes, your cut-offs, secondary data strip) and **Build models** (model tabs + how holes look). Models are only shown in Build models. |
 | **Secondary data** | Tick to draw a second field as a thinner strip beside each hole (3D) or on its left (sections), with its own colours / cut-offs. |
 | **Data & analysis** | **My data**: read-only tables with an Edit toggle (confirm → edit cells / delete rows → Save or Discard). **Analysis**: grade split by rock type (or any logged field) with box plots, histogram, share of metal, and automatic findings. **Intercepts**: explained, CSV export. **QA/QC**: load a QC file → CRM control charts (±2/3 SD from your certificates), blanks vs limit, field/coarse/pulp duplicate scatter, failed batches and the holes they affect. |
-| **Saving** | Everything (data, colours, models, QC) autosaves in this browser — see "✓ Saved" at the top. **Export project** writes one file with all of it; open it on any computer via Projects › Open project file. |
+| **Saving** | Everything (data, colours, models, QC) autosaves in this browser, see "✓ Saved" at the top. **Export project** writes one file with all of it; open it on any computer via Projects › Open project file. |
 | **Styling** | Pick colours per lithology code, ramps/min/max/log for grades; every view updates instantly. Light / dark / auto theme (button top-right, remembered). |
 
-> Models are **visual, indicative interpretations** — not Mineral Resource estimates.
+> Models are **visual, indicative interpretations**, not Mineral Resource estimates.
 
 ## Data format (minimum)
 
-- **Collars**: HoleID, Easting, Northing, RL, Depth *(optional: Azimuth, Dip — used if there's no survey)*
+- **Collars**: HoleID, Easting, Northing, RL, Depth *(optional: Azimuth and Dip, used if there's no survey)*
 - **Surveys** *(optional)*: HoleID, Depth, Azimuth, Dip
 - **Intervals** *(any number of tables)*: HoleID, From, To, then any numeric (assays) or text (lith, alteration, weathering…) columns
 
@@ -40,7 +40,7 @@ See `example-data/` for a complete synthetic porphyry Cu–Au dataset.
 ## Privacy
 
 - Everything runs in the browser tab. There is no backend.
-- Projects live in the browser's IndexedDB on this computer (clearing site data deletes them — keep a project file as backup).
+- Projects live in the browser's IndexedDB on this computer (clearing site data deletes them, so keep a project file as backup).
 - The only network requests are optional basemap tiles, and only if you switch a basemap on.
 
 ## Support
@@ -49,7 +49,7 @@ Coreline Studio is free. If it helps you, you can [support it here](https://core
 
 ## Hosting it as a website (free)
 
-The app is static — there is no server and no database. Users' data never reaches the website: it is read, processed and saved in their own browser.
+The app is static. There is no server and no database. Users' data never reaches the website: it is read, processed and saved in their own browser.
 
 **Cloudflare Pages (recommended)**
 1. Push this folder to a GitHub repository.
@@ -57,9 +57,7 @@ The app is static — there is no server and no database. Users' data never reac
 3. Build command: `npm ci && npm run build` · Build output directory: `dist` · Node version 20+ (set `NODE_VERSION=22` under Environment variables if needed).
 4. Every push to `main` redeploys automatically. You get `https://<project>.pages.dev`; add a custom domain under *Custom domains* if you buy one.
 
-`public/_headers` adds security headers (Content-Security-Policy etc.). The only outside requests allowed are the optional basemap tiles.
-
-**GitHub Pages (alternative)** — `.github/workflows/pages.yml` builds and publishes on every push to `main` once Pages is enabled (Settings → Pages → Source: GitHub Actions).
+`public/_headers` adds security headers (Content-Security-Policy etc.). The only outside requests the app allows are the optional basemap tiles; the separate support page embeds the Ko-fi panel.
 
 ## For developers
 
@@ -83,7 +81,7 @@ src/store/     IndexedDB persistence + project files
 
 ### Why TypeScript and not Rust/WASM (yet)
 
-The compute-heavy part (`src/model/engine.ts`) is already written on flat typed arrays and runs in a Web Worker, so it uses little memory and no GPU beyond basic WebGL for drawing. It is isolated behind one function (`runModel`) so it can be swapped for a Rust → WebAssembly module later without touching the UI — worthwhile once datasets reach millions of samples or multi-million-block grids.
+The compute-heavy part (`src/model/engine.ts`) is already written on flat typed arrays and runs in a Web Worker, so it uses little memory and no GPU beyond basic WebGL for drawing. It is isolated behind one function (`runModel`) so it can be swapped for a Rust → WebAssembly module later without touching the UI. That is worthwhile once datasets reach millions of samples or multi-million-block grids.
 
 ## Ideas for next steps
 

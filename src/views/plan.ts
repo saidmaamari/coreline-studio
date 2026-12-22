@@ -364,7 +364,7 @@ export class PlanView {
       if (!base) return;
       state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
       state.emit('section');
-      toast('Section drawn — drag the square handles to change its width, the round ones to change its ends. View it in Section / Level.', 'ok', 6000);
+      toast('Section drawn. Drag the square handles to change its width, the round ones to change its ends. View it in Section / Level.', 'ok', 6000);
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.isDrawing) this.stopDraw(); });
   }

@@ -713,7 +713,7 @@ function displayMeshes(r: ModelResult, field: string): DisplayMesh[] {
 /** Small pill saying which model (if any) the views are showing. */
 export function modelBadge(): HTMLElement {
   const m = state.activeModel();
-  if (m && m.visible && m.result) return h('span', { class: 'model-badge on', title: 'Model shown in the views — change it under Models in the sidebar' }, `Model: ${m.name}`);
+  if (m && m.visible && m.result) return h('span', { class: 'model-badge on', title: 'Model shown in the views. Change it under Models in the sidebar' }, `Model: ${m.name}`);
   return h('span', { class: 'model-badge', title: 'Build or show a model under Models in the sidebar' }, 'No model shown');
 }
 

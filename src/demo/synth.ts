@@ -145,7 +145,7 @@ export function buildDemoProject(): Project {
       }
     }
   }
-  const p = emptyProject('Demo — Wadi Nahas porphyry (synthetic)');
+  const p = emptyProject('Demo: Wadi Nahas porphyry (synthetic)');
   p.crs = 'EPSG:32640';
   p.collars = collars;
   p.surveys = surveys;

@@ -28,7 +28,7 @@ export function openImport(files?: File[]) {
   const list = h('div', { class: 'import-list' });
   const drop = h('div', { class: 'dropzone' },
     h('div', { class: 'drop-title' }, 'Drop CSV / TXT / XLSX files here'),
-    h('div', { class: 'hint' }, 'Collars, surveys, assays, lithology — one file each, or one Excel workbook with a sheet per table. Files are read on this computer only.'),
+    h('div', { class: 'hint' }, 'Collars, surveys, assays, lithology: one file each, or one Excel workbook with a sheet per table. Files are read on this computer only.'),
     h('button', { class: 'btn', onclick: () => pick() }, 'Choose files…'),
     h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example CSVs'),
   );
@@ -50,7 +50,7 @@ export function openImport(files?: File[]) {
 
   const card = (it: Item, idx: number): HTMLElement => {
     const { raw, map } = it;
-    const colOpts = [{ value: '', label: '—' }, ...raw.headers.map((hd, i) => ({ value: String(i), label: hd }))];
+    const colOpts = [{ value: '', label: 'Not used' }, ...raw.headers.map((hd, i) => ({ value: String(i), label: hd }))];
     const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k, label: KIND_LABEL[k] })), map.kind, (v) => {
       const k = v as TableKind;
       map.kind = k;
@@ -166,7 +166,7 @@ export function openImport(files?: File[]) {
         for (const t of proj.tables) for (const r of t.rows) maxTo.set(r.holeId, Math.max(maxTo.get(r.holeId) ?? 0, r.to));
         for (const s of proj.surveys) maxTo.set(s.holeId, Math.max(maxTo.get(s.holeId) ?? 0, s.depth));
         for (const c of proj.collars) if (!(c.depth > 0)) c.depth = maxTo.get(c.holeId) ?? 0;
-        if (!proj.collars.length) { toast('No collars found — a collar table (hole ID + X/Y) is required', 'error', 6000); return false; }
+        if (!proj.collars.length) { toast('No collars found. A collar table (hole ID + X/Y) is required', 'error', 6000); return false; }
         await saveProject(proj);
         state.setProject(proj);
         const issues = validateProject(proj);

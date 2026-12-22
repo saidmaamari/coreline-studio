@@ -54,7 +54,7 @@ export async function parseFile(file: File): Promise<RawTable[]> {
     return out;
   }
   if (lower.endsWith('.xls')) {
-    throw new Error(`${name}: legacy .xls is not supported — please save as .xlsx or .csv`);
+    throw new Error(`${name}: legacy .xls is not supported, please save as .xlsx or .csv`);
   }
   const text = await file.text();
   return parseText(name, text);

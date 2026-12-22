@@ -262,7 +262,7 @@ export class ModelPanel {
     const kind = m.kind;
     const wrap = h('div', { class: 'model-form' });
     const rerender = () => this.render();
-    wrap.append(h('div', { class: 'model-explain' }, h('b', null, KIND_INFO[kind].title + ' — '), KIND_INFO[kind].what));
+    wrap.append(h('div', { class: 'model-explain' }, h('b', null, KIND_INFO[kind].title + ': '), KIND_INFO[kind].what));
     const fields = this.fieldsFor(kind);
     wrap.append(field(kind === 'grade' ? 'Grade to model' : 'Rock / logging field', select(fields.map((f) => ({ value: f.ref, label: `${f.table.name} · ${kind === 'grade' ? f.label : f.column}` })), s.field, (v) => {
       s.field = v;
@@ -318,7 +318,7 @@ export class ModelPanel {
       wrap.append(h('div', { class: 'progress' }, h('div', { class: 'bar', style: `width:${this.progress.pct}%` }), h('span', { class: 'msg' }, this.progress.msg)));
     }
     if (m.result && m.meta) wrap.append(this.result(m));
-    else if (!isRunning) wrap.append(h('div', { class: 'hint', style: 'margin-top:8px' }, 'Not built yet. Press Build — the defaults are a good start.'));
+    else if (!isRunning) wrap.append(h('div', { class: 'hint', style: 'margin-top:8px' }, 'Not built yet. Press Build, the defaults are a good start.'));
     return wrap;
   }
 
@@ -473,7 +473,7 @@ export class ModelPanel {
         h('button', { class: 'btn small', onclick: () => download(`block_model_${safe}.csv`, blockModelCsv(r, meta.label)) }, '⇩ Block model CSV'),
         h('button', { class: 'btn small', onclick: () => download(`${safe}.obj`, meshesObj(r), 'text/plain') }, '⇩ Solids OBJ'),
       ),
-      h('div', { class: 'disclaimer' }, 'Visual model for interpretation only — not a Mineral Resource estimate.'),
+      h('div', { class: 'disclaimer' }, 'Visual model for interpretation only, not a Mineral Resource estimate.'),
     );
     return el;
   }

@@ -57,9 +57,9 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     wrap.append(h('div', { class: 'explain-box' },
       h('p', null, h('b', null, 'What this checks. '), 'Labs insert control samples among your drill samples. Load the lab results for them and Coreline Studio checks three things:'),
       h('ul', null,
-        h('li', null, h('b', null, 'CRMs (standards) — '), 'samples with a certified grade. Each result is compared with the certificate: within 2 SD passes, 2–3 SD is a warning, beyond 3 SD fails the batch.'),
-        h('li', null, h('b', null, 'Blanks — '), 'barren material. A result above your limit (default 5× detection limit) points to contamination.'),
-        h('li', null, h('b', null, 'Duplicates — '), 'the same sample assayed twice (field, coarse or pulp). Pairs should agree within ±30 %, ±20 % and ±10 % respectively for ≥ 90 % of pairs.'),
+        h('li', null, h('b', null, 'CRMs (standards): '), 'samples with a certified grade. Each result is compared with the certificate: within 2 SD passes, 2–3 SD is a warning, beyond 3 SD fails the batch.'),
+        h('li', null, h('b', null, 'Blanks: '), 'barren material. A result above your limit (default 5× detection limit) points to contamination.'),
+        h('li', null, h('b', null, 'Duplicates: '), 'the same sample assayed twice (field, coarse or pulp). Pairs should agree within ±30 %, ±20 % and ±10 % respectively for ≥ 90 % of pairs.'),
       ),
       h('p', null, 'File format: one row per sample with SampleID, Batch, a QC type column (e.g. STD / BLANK / FDUP / PULP DUP / Primary), the CRM name for standards, the Original sample ID for duplicates, and element columns. Include the primary (original) samples so duplicates can be paired.'),
       h('div', { class: 'btn-row' },
@@ -91,9 +91,9 @@ export function renderQaqc(rerender: () => void): HTMLElement {
       h('button', { class: 'btn small danger', onclick: () => { if (confirm('Remove the QC data from this project?')) { p.qc = undefined; state.touch(); rerender(); } } }, 'Remove'),
     ),
     h('div', { class: 'qc-cards' },
-      card('CRMs', cn ? `${((cp / cn) * 100).toFixed(0)}% OK` : '—', certMissing ? 'enter certificate values ⚠' : `${cn} results · ${crms.length} CRMs`, cn > 0 && cp / cn < 0.95, 'crm'),
-      card('Blanks', bl.points.length ? `${(((bl.points.length - bl.fails) / bl.points.length) * 100).toFixed(0)}% clean` : '—', `${bl.points.length} blanks · limit ${bl.limit}`, bl.fails > 0, 'blank'),
-      card('Duplicates', dups.length ? dups.map((d) => `${Number.isFinite(d.r.withinPct) ? d.r.withinPct.toFixed(0) : '–'}%`).join(' / ') : '—', dups.map((d) => DUP_LABEL[d.t].split(' ')[0]).join(' / ') + ' within tolerance', dups.some((d) => d.r.withinPct < 90), 'dup'),
+      card('CRMs', cn ? `${((cp / cn) * 100).toFixed(0)}% OK` : 'n/a', certMissing ? 'enter certificate values ⚠' : `${cn} results · ${crms.length} CRMs`, cn > 0 && cp / cn < 0.95, 'crm'),
+      card('Blanks', bl.points.length ? `${(((bl.points.length - bl.fails) / bl.points.length) * 100).toFixed(0)}% clean` : 'n/a', `${bl.points.length} blanks · limit ${bl.limit}`, bl.fails > 0, 'blank'),
+      card('Duplicates', dups.length ? dups.map((d) => `${Number.isFinite(d.r.withinPct) ? d.r.withinPct.toFixed(0) : '–'}%`).join(' / ') : 'n/a', dups.map((d) => DUP_LABEL[d.t].split(' ')[0]).join(' / ') + ' within tolerance', dups.some((d) => d.r.withinPct < 90), 'dup'),
       card('Failed batches', String(fb.length), fb.length ? 'click to see which holes' : 'no batch failed', fb.length > 0, 'batches'),
     ),
   );
@@ -135,7 +135,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     wrap.append(fb.length
       ? h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
         h('thead', null, h('tr', null, h('th', null, 'Batch'), h('th', null, 'Problems'), h('th', null, 'Holes in this batch'))),
-        h('tbody', null, ...fb.map((b) => h('tr', null, h('td', null, b.batch), h('td', null, b.reasons.join('; ')), h('td', null, b.holes.join(', ') || '—')))),
+        h('tbody', null, ...fb.map((b) => h('tr', null, h('td', null, b.batch), h('td', null, b.reasons.join('; ')), h('td', null, b.holes.join(', ') || 'None')))),
       ))
       : h('div', { class: 'empty' }, `✓ No batch failed for ${element}.`));
   }

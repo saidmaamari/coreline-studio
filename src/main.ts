@@ -69,7 +69,7 @@ function saveBadge(): HTMLElement {
     const st = state.saveStatus;
     el.className = `save-badge project-only ${st}`;
     el.textContent = st === 'saving' ? 'Saving…' : st === 'error' ? '⚠ Not saved' : '✓ Saved';
-    el.title = st === 'error' ? 'Could not save to this browser — use Export project to keep a copy' : 'Your data, colours and models are saved automatically in this browser';
+    el.title = st === 'error' ? 'Could not save to this browser. Use Export project to keep a copy' : 'Your data, colours and models are saved automatically in this browser';
   };
   state.on('save', sync);
   sync();
@@ -81,7 +81,7 @@ function exportProject() {
   if (!p) return;
   state.snapshotInto(p);
   download(`${p.name.replace(/[^\w\- ]+/g, '').trim() || 'project'}.coreline.json`, serialiseProject(p));
-  toast('Project exported — open it later with Projects › Open project file', 'ok');
+  toast('Project exported. Open it later with Projects › Open project file', 'ok');
 }
 
 function themeButton(): HTMLButtonElement {
@@ -96,7 +96,7 @@ function themeButton(): HTMLButtonElement {
   const sync = () => {
     const p = themePref();
     b.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${paths[p]}</svg><span>${text[p]}</span>`;
-    b.title = `Theme: ${text[p]} — click to change`;
+    b.title = `Theme: ${text[p]}. Click to change`;
     b.setAttribute('aria-label', `Theme: ${text[p]}`);
   };
   b.addEventListener('click', () => { setThemePref(order[(order.indexOf(themePref()) + 1) % order.length]); sync(); });
@@ -159,7 +159,7 @@ function renderSidebar() {
     unsubHoles = state.on('selection', renderHoles);
     sidebar.append(
       section_('Colour holes', h('div', { id: 'display-host' }), true, 'Pick what colours the holes on the map, 3D, sections and logs.'),
-      section_('Secondary data', h('div', { id: 'secondary-host' }), true, 'Show a second field as an extra strip beside each hole — e.g. copper next to rock type.'),
+      section_('Secondary data', h('div', { id: 'secondary-host' }), true, 'Show a second field as an extra strip beside each hole, e.g. copper next to rock type.'),
       section_('Holes', h('div', null, holeSearch, holeList), false),
     );
   } else {
@@ -178,7 +178,7 @@ function renderDisplay() {
   const disp = document.getElementById('display-host');
   if (disp) {
     disp.replaceChildren(
-      field('Colour holes by', select([{ value: '', label: '— none —' }, ...opts], state.displayField ?? '', (v) => { state.colorBy = v || null; renderDisplay(); state.emit('style'); })),
+      field('Colour holes by', select([{ value: '', label: 'None' }, ...opts], state.displayField ?? '', (v) => { state.colorBy = v || null; renderDisplay(); state.emit('style'); })),
       state.displayField ? styleEditor(state.displayField) : h('span'),
       labelsToggle(),
     );
@@ -198,7 +198,7 @@ modelPanel.holesControls = () => {
   const choices: { v: HolesWithModel; title: string; what: string; disabled?: boolean }[] = [
     { v: 'off', title: 'Hide drill holes', what: 'Only the model is shown.' },
     { v: 'model', title: `Holes with ${modelLabel}`, what: `Holes show the same data and colours as the model. You can add a secondary strip beside them.` },
-    { v: 'other', title: 'Holes with other data only', what: `Keep the ${modelLabel} model, but colour the holes by a different field — e.g. Cu assays inside a rock-type model. ${modelLabel} is not drawn on the holes.`, disabled: !optsOther.length },
+    { v: 'other', title: 'Holes with other data only', what: `Keep the ${modelLabel} model, but colour the holes by a different field, e.g. Cu assays inside a rock-type model. ${modelLabel} is not drawn on the holes.`, disabled: !optsOther.length },
   ];
   const group = h('div', { class: 'radio-choices', role: 'radiogroup' });
   for (const c of choices) {
@@ -212,7 +212,7 @@ modelPanel.holesControls = () => {
   } else if (state.holesWithModel === 'other' && optsOther.length) {
     const cur = state.secondary && optsOther.some((o) => o.value === state.secondary) ? state.secondary : '';
     box.append(
-      field('Holes show', select(cur ? optsOther : [{ value: '', label: '— pick a field —' }, ...optsOther], cur, (v) => { state.secondary = v || null; state.emit('view'); state.emit('style'); })),
+      field('Holes show', select(cur ? optsOther : [{ value: '', label: 'Pick a field' }, ...optsOther], cur, (v) => { state.secondary = v || null; state.emit('view'); state.emit('style'); })),
     );
     if (cur) box.append(h('div', { class: 'sub-head' }, 'Hole colours'), styleEditor(cur));
     box.append(labelsToggle());
@@ -233,7 +233,7 @@ function openProjectSettings() {
       h('button', { class: 'btn small', onclick: () => { close(); openImport(); } }, '+ Add data'),
       h('button', { class: 'btn small', onclick: () => { close(); exportProject(); } }, '⇩ Export project'),
     ),
-    storageMode() === 'memory' ? h('div', { class: 'warn' }, 'Browser storage is blocked — use Export project to keep your work.') : null,
+    storageMode() === 'memory' ? h('div', { class: 'warn' }, 'Browser storage is blocked. Use Export project to keep your work.') : null,
   );
   const close = modal('Project', body, [
     { label: 'Cancel', onClick: () => {} },
@@ -371,7 +371,7 @@ async function renderWelcome() {
     h('div', { class: 'welcome-card' },
       h('div', { class: 'welcome-hero' },
         h('h1', null, 'Your drillholes, in 3D, in seconds.'),
-        h('p', null, 'Drop in collars, surveys, assays and logging. See holes on the map, in 3D and on sections, calculate intercepts, and build an indicative geology or grade model — all inside your browser.'),
+        h('p', null, 'Drop in collars, surveys, assays and logging. See holes on the map, in 3D and on sections, calculate intercepts, and build an indicative geology or grade model, all inside your browser.'),
         h('ul', { class: 'promise' },
           h('li', null, h('b', null, 'No upload. '), 'Files are read on this computer and never leave it.'),
           h('li', null, h('b', null, 'No login. '), 'Projects are kept in this browser; export a project file any time.'),
@@ -405,7 +405,7 @@ async function loadDemo() {
   const p = buildDemoProject();
   await saveProject(p);
   state.setProject(p);
-  toast('Demo project loaded — try the 3D tab and Model builder', 'ok');
+  toast('Demo project loaded. Try the 3D tab and Model builder', 'ok');
 }
 
 async function openProject(id: string) {

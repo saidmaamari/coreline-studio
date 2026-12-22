@@ -19,9 +19,9 @@ interface Grid {
 }
 
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
-  { key: 'data', label: 'My data', sub: 'Your original imported data — collars, surveys, assays and logging. Read-only unless you switch on editing.' },
+  { key: 'data', label: 'My data', sub: 'Your original imported data: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'analysis', label: 'Analysis', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
-  { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade — the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
+  { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
 ];
 
@@ -184,7 +184,7 @@ export class DataView {
         h('button', { class: 'btn small primary', disabled: !n, onclick: () => this.saveEdits() }, 'Save changes'),
       )
       : h('div', { class: 'edit-bar' },
-        h('span', null, '🔒 Read-only — your original data is protected.'),
+        h('span', null, '🔒 Read-only. Your original data is protected.'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: () => this.startEditing() }, '✎ Edit data'),
       );
@@ -296,7 +296,7 @@ export class DataView {
     logCb.addEventListener('change', () => { a.log = logCb.checked; rerender(); });
     this.body.append(h('div', { class: 'table-tools wrap analysis-controls' },
       h('label', { class: 'inline' }, 'Grade', select(nums.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` })), a.grade, (v) => { a.grade = v; a.cut = NaN; a.focus = null; rerender(); })),
-      h('label', { class: 'inline' }, 'Split by', select([{ value: '', label: '— nothing —' }, ...cats.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.column}` }))], a.group, (v) => { a.group = v; a.focus = null; rerender(); })),
+      h('label', { class: 'inline' }, 'Split by', select([{ value: '', label: 'Nothing' }, ...cats.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.column}` }))], a.group, (v) => { a.group = v; a.focus = null; rerender(); })),
       h('label', { class: 'inline' }, 'Cut-off', numInput(a.cut, (v) => { a.cut = v; rerender(); }, { style: 'width:80px' }), gf.unit),
       h('label', { class: 'inline' }, logCb, 'Log scale'),
     ));
@@ -368,12 +368,12 @@ export class DataView {
     const real = groups.filter((g) => g.group !== '(not logged)' && g.n >= 5);
     if (real.length >= 2) {
       const top = real[0];
-      out.push(card('Richest unit', `${top.group} has the highest average ${label}: ${fmt(top.mean, 3)}${unit}${avg > 0 ? ` — ${(top.mean / avg).toFixed(1)}× the project average (${fmt(avg, 3)}${unit})` : ''}.`, { label: `Focus on ${top.group}`, run: () => { this.an.focus = top.group; this.render(); } }));
+      out.push(card('Richest unit', `${top.group} has the highest average ${label}: ${fmt(top.mean, 3)}${unit}${avg > 0 ? `, ${(top.mean / avg).toFixed(1)}× the project average (${fmt(avg, 3)}${unit})` : ''}.`, { label: `Focus on ${top.group}`, run: () => { this.an.focus = top.group; this.render(); } }));
       const share = real.slice().sort((a, b) => b.metalShare - a.metalShare)[0];
       const metreShare = tm > 0 ? share.metres / tm : 0;
       out.push(card('Where the metal is', `${share.group} holds ${(share.metalShare * 100).toFixed(0)}% of all ${label} (grade × metres) from ${(metreShare * 100).toFixed(0)}% of the sampled metres.`));
       const poor = real[real.length - 1];
-      if (poor.mean < avg * 0.5) out.push(card('Poorest unit', `${poor.group} averages only ${fmt(poor.mean, 3)}${unit} — likely waste or dilution.`));
+      if (poor.mean < avg * 0.5) out.push(card('Poorest unit', `${poor.group} averages only ${fmt(poor.mean, 3)}${unit}, likely waste or dilution.`));
       let aboveTot = 0;
       for (const g of real) aboveTot += g.aboveCut * g.metres;
       if (aboveTot > 0) {
@@ -394,7 +394,7 @@ export class DataView {
         const { r } = logCorrelation(f.table, f.column, c.name);
         if (Number.isFinite(r) && (!bestR || Math.abs(r) > Math.abs(bestR.r))) bestR = { name: c.name, r };
       }
-      if (bestR && Math.abs(bestR.r) >= 0.5) out.push(card('Moves together', `${f.column} and ${bestR.name} are ${bestR.r > 0 ? 'positively' : 'negatively'} correlated (r = ${bestR.r.toFixed(2)} on log values)${bestR.r > 0.7 ? ' — they likely come in with the same event' : ''}.`));
+      if (bestR && Math.abs(bestR.r) >= 0.5) out.push(card('Moves together', `${f.column} and ${bestR.name} are ${bestR.r > 0 ? 'positively' : 'negatively'} correlated (r = ${bestR.r.toFixed(2)} on log values)${bestR.r > 0.7 ? ', so they likely come in with the same event' : ''}.`));
     }
     return out;
   }

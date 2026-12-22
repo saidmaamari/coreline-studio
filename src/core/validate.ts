@@ -21,7 +21,7 @@ export function validateProject(p: Project): ValidationIssue[] {
     if (s.azimuth < 0 || s.azimuth > 360) issues.push({ severity: 'warning', table: 'Surveys', holeId: s.holeId, message: `Azimuth out of range (${s.azimuth}) at ${s.depth} m` });
   }
   const noSurvey = p.collars.filter((c) => !survHoles.has(c.holeId) && c.azimuth === null && c.dip === null);
-  if (noSurvey.length) issues.push({ severity: 'info', table: 'Surveys', holeId: null, message: `${noSurvey.length} hole(s) have no survey or collar az/dip — drawn vertical` });
+  if (noSurvey.length) issues.push({ severity: 'info', table: 'Surveys', holeId: null, message: `${noSurvey.length} hole(s) have no survey or collar az/dip, drawn vertical` });
 
   for (const t of p.tables) {
     const missing = new Set<string>();
