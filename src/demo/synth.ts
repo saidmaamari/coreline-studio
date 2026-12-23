@@ -1,7 +1,8 @@
 // Synthetic porphyry Cu–Au drilling dataset for the demo / templates.
 // Entirely fictional, generated deterministically in the browser.
-import { desurveyHole, positionAt } from '../core/desurvey';
-import type { Collar, DemLayer, IntervalRow, IntervalTable, LinesLayer, Project, SurveyStation } from '../core/types';
+import { desurveyAll, desurveyHole, positionAt } from '../core/desurvey';
+import { dipToNormal, normalToAlphaBeta } from '../core/structures';
+import type { Collar, DemLayer, IntervalRow, IntervalTable, LinesLayer, Project, StructureRow, SurveyStation } from '../core/types';
 import { emptyProject, newId } from '../store/db';
 
 function mulberry32(seed: number) {
@@ -172,6 +173,7 @@ export function buildDemoProject(): Project {
   };
   p.tables = [tA, tL];
   p.mapLayers = demoMapLayers();
+  p.structures = demoStructures(p);
   p.style.categoryColors = {
     'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
@@ -259,4 +261,33 @@ export function demoMapLayers(): [DemLayer, LinesLayer] {
     bbox: [E0 - 560, N0 - 560, 305, E0 + 560, N0 + 560, 440],
   };
   return [dem, pit];
+}
+
+/** Demo oriented-core measurements on the angled holes: a NE-trending vein set, a steep fault set and scattered joints, logged as alpha/beta. */
+export function demoStructures(p: Project): { source: string; rows: StructureRow[] } {
+  const rnd = mulberry32(77);
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  const paths = desurveyAll(p.collars, p.surveys);
+  const rows: StructureRow[] = [];
+  const sets = [
+    { type: 'Vein', dip: 65, dd: 135, sd: 7, every: 9 },
+    { type: 'Fault', dip: 80, dd: 45, sd: 5, every: 45 },
+    { type: 'Joint', dip: 0, dd: 0, sd: 0, every: 25 },
+  ];
+  for (const c of p.collars) {
+    if (Math.abs(c.dip ?? -90) > 85) continue; // vertical holes are not oriented
+    const path = paths.get(c.holeId);
+    if (!path) continue;
+    for (const s of sets) {
+      for (let d = 10 + rnd() * s.every; d < c.depth - 2; d += s.every * (0.6 + rnd() * 0.8)) {
+        const dip = s.type === 'Joint' ? 20 + rnd() * 70 : Math.min(89, Math.max(5, s.dip + gauss() * s.sd));
+        const dd = s.type === 'Joint' ? rnd() * 360 : (s.dd + gauss() * s.sd * 1.5 + 360) % 360;
+        const p0 = positionAt(path, Math.max(0, d - 1)), p1 = positionAt(path, d + 1);
+        const ab = normalToAlphaBeta([p1.x - p0.x, p1.y - p0.y, p1.z - p0.z], dipToNormal(dip, dd));
+        if (!ab) continue;
+        rows.push({ holeId: c.holeId, depth: Math.round(d * 10) / 10, alpha: Math.round(ab.alpha), beta: Math.round(ab.beta), dip: null, dipDir: null, type: s.type });
+      }
+    }
+  }
+  return { source: 'demo_structures.csv', rows };
 }

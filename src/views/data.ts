@@ -7,8 +7,11 @@ import { desurveyedCsv } from '../io/export';
 import { state } from '../state';
 import { download, fmt, h, modal, numInput, select, toast } from '../ui/dom';
 import { renderQaqc } from './qaqc';
+import { renderStructures } from './structures';
+import { openCalcField } from '../ui/calcField';
+import { recomputeFormulas } from '../core/formula';
 
-type Section = 'data' | 'analysis' | 'intercepts' | 'qaqc';
+type Section = 'data' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
 
 interface Grid {
   headers: string[];
@@ -22,6 +25,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'data', label: 'My data', sub: 'Your original imported data: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'analysis', label: 'Analysis', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
   { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
+  { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
 ];
 
@@ -71,6 +75,7 @@ export class DataView {
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();
     if (this.section === 'qaqc') { this.body.append(renderQaqc(() => this.render())); return; }
+    if (this.section === 'structures') { this.body.append(renderStructures(() => this.render())); return; }
     this.renderData();
   }
 
@@ -166,6 +171,7 @@ export class DataView {
     this.pending.clear();
     this.deletes.clear();
     this.editing = false;
+    for (const t of p.tables) recomputeFormulas(t);
     state.dataChanged();
     toast(`Saved ${n} change${n === 1 ? '' : 's'}.${state.models.length ? ' Rebuild your models to include them.' : ''}`, 'ok', 5000);
   }
@@ -186,6 +192,7 @@ export class DataView {
       : h('div', { class: 'edit-bar' },
         h('span', null, '🔒 Read-only. Your original data is protected.'),
         h('span', { class: 'spacer' }),
+        h('button', { class: 'btn small', title: 'Make a new field from a formula, e.g. copper equivalent or a ratio', onclick: () => openCalcField(this.active) }, 'ƒ Calculated field'),
         h('button', { class: 'btn small', onclick: () => this.startEditing() }, '✎ Edit data'),
       );
     this.body.append(editBar);

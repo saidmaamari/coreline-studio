@@ -9,6 +9,7 @@ import { state, numericColor } from '../state';
 import { surfaceNets, type ModelResult } from '../model/engine';
 import { demSample, layerBounds, projectDem } from '../core/layers';
 import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
+import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
 import type { IntervalRow } from '../core/types';
 
@@ -30,6 +31,7 @@ export class ThreeView {
   private sectionGroup = new THREE.Group();
   private topo: THREE.Mesh | null = null;
   private userGroup = new THREE.Group();
+  private structGroup = new THREE.Group();
   private texCache = new Map<string, THREE.Texture>();
   private tubeMesh: THREE.Mesh | null = null;
   private segs: SegInfo[] = [];
@@ -112,9 +114,10 @@ export class ThreeView {
     state.on('style', () => { this.buildHoles(); this.buildModel(); });
     state.on('selection', () => this.buildHoles());
     state.on('focus', () => this.focusSelected());
-    state.on('view', () => this.buildHoles());
+    state.on('view', () => { this.buildHoles(); this.buildStructures(); });
     state.on('model', () => { this.hidden.clear(); this.blockCut = 0; this.autoHideHost(); this.buildModel(); });
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
+    state.on('structures', () => this.buildStructures());
     state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.renderLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
   }
@@ -192,6 +195,7 @@ export class ThreeView {
     this.buildTopo();
     this.buildUserLayers();
     this.buildHoles();
+    this.buildStructures();
     this.buildModel();
     this.buildSectionPlane();
     this.updateClipping();
@@ -403,6 +407,37 @@ export class ThreeView {
     const zs = niceStep((z1 - z0) / 5);
     for (let z = Math.ceil(z0 / zs) * zs; z <= z1; z += zs) tick(`${z.toFixed(0)} RL`, x0, y0, z, 'rl');
     tick('N ↑', (x0 + x1) / 2, y1 + pad * 0.8, z0, 'north');
+  }
+
+  /** Oriented-core structures as small discs on the holes, coloured by type. */
+  private buildStructures() {
+    this.disposeGroup(this.structGroup);
+    if (!this.structGroup.parent) this.world.add(this.structGroup);
+    if (!state.showStructures || !state.holesVisible()) { this.needsRender = true; return; }
+    const { items } = state.orientedStructures();
+    const byType = new Map<string, typeof items>();
+    for (const it of items) {
+      if (state.hiddenStructureTypes.has(it.row.type)) continue;
+      let a = byType.get(it.row.type);
+      if (!a) byType.set(it.row.type, (a = []));
+      a.push(it);
+    }
+    const disc = new THREE.CircleGeometry(this.radius * 4.5, 20);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 0, 1), nv = new THREE.Vector3(), pv = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    for (const [type, list] of byType) {
+      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(structureColor(type)), side: THREE.DoubleSide, transparent: true, opacity: 0.9, clippingPlanes: this.clipPlanes });
+      const inst = new THREE.InstancedMesh(disc, mat, list.length);
+      list.forEach((it, i) => {
+        nv.set(it.normal[0], it.normal[1], it.normal[2]).normalize();
+        q.setFromUnitVectors(up, nv);
+        pv.set(it.pos.x - this.origin.x, it.pos.y - this.origin.y, it.pos.z - this.origin.z);
+        m4.compose(pv, q, one);
+        inst.setMatrixAt(i, m4);
+      });
+      inst.renderOrder = 7;
+      this.structGroup.add(inst);
+    }
+    this.needsRender = true;
   }
 
   /** Area worth drawing terrain over: the drill holes plus a margin, or the DEM if smaller. */

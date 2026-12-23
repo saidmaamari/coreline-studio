@@ -33,7 +33,7 @@ export interface IntervalTable {
   id: string;
   name: string; // e.g. "Assays", "Lithology"
   role: 'assay' | 'lithology' | 'other';
-  columns: { name: string; kind: ColumnKind; unit?: string }[];
+  columns: { name: string; kind: ColumnKind; unit?: string; /** Calculated field: formula over other columns of this table. */ formula?: string }[];
   rows: IntervalRow[];
 }
 
@@ -59,6 +59,22 @@ export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
 /** What drill holes show while a model is on screen: nothing, the model's own field, or other data only. */
 export type HolesWithModel = 'off' | 'model' | 'other';
+
+/** One structural measurement: alpha/beta from oriented core, or a true dip/dip direction. */
+export interface StructureRow {
+  holeId: string;
+  depth: number;
+  alpha: number | null;
+  beta: number | null;
+  dip: number | null;
+  dipDir: number | null;
+  type: string;
+}
+
+export interface StructureData {
+  source: string;
+  rows: StructureRow[];
+}
 
 interface MapLayerBase {
   id: string;
@@ -128,6 +144,8 @@ export interface Project {
   models?: unknown[];
   /** QA/QC: imported control samples + CRM certificates. */
   qc?: QcData;
+  /** Oriented-core structural measurements (veins, faults, bedding...). */
+  structures?: StructureData;
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
   /** Last view settings, restored when the project opens. */

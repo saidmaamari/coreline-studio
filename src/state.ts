@@ -1,12 +1,13 @@
+import { orientAll, type OrientedStructure } from './core/structures';
 import { demSample, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData } from './core/types';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures';
 
 export interface SectionDef {
   cx: number;
@@ -82,7 +83,7 @@ class AppState {
   }
 
   emit(evt: AppEvent) {
-    if ((evt === 'model' || evt === 'view' || evt === 'layers') && this.project) this.touch();
+    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures') && this.project) this.touch();
     this.listeners.get(evt)?.forEach((fn) => {
       try {
         fn();
@@ -210,6 +211,7 @@ class AppState {
   rebuild() {
     const p = this.project;
     this.paths = p ? desurveyAll(p.collars, p.surveys) : new Map();
+    this.oriented = null;
     this.byHole = new Map();
     this.catIndex = new Map();
     if (p) for (const t of p.tables) this.byHole.set(t.id, groupByHole(t.rows));
@@ -391,6 +393,32 @@ class AppState {
     }
     d.sort((x, y) => x - y);
     return d[Math.floor(d.length / 2)] ?? 50;
+  }
+
+  /** Show structure discs / ticks on the holes (3D, sections). */
+  showStructures = true;
+  /** Structure types the user switched off. */
+  hiddenStructureTypes = new Set<string>();
+  private oriented: { items: OrientedStructure[]; skipped: number } | null = null;
+
+  /** Structural measurements converted to true dip / dip direction (cached). */
+  orientedStructures(): { items: OrientedStructure[]; skipped: number } {
+    const d = this.project?.structures;
+    if (!d) return { items: [], skipped: 0 };
+    if (!this.oriented) this.oriented = orientAll(d, this.paths);
+    return this.oriented;
+  }
+
+  setStructures(d: StructureData | undefined) {
+    if (!this.project) return;
+    this.project.structures = d;
+    this.oriented = null;
+    this.hiddenStructureTypes.clear();
+    this.emit('structures');
+  }
+
+  structureTypes(): string[] {
+    return [...new Set((this.project?.structures?.rows ?? []).map((r) => r.type))].sort();
   }
 
   /** Map layers of the open project (DEM, orthophoto, DXF). */

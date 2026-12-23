@@ -525,3 +525,33 @@ svg.chart.qc .pt.fail { fill: var(--danger); stroke: var(--bg-2); stroke-width: 
 .icon-btn.eye.off { opacity: 0.55; }
 .range-row { display: flex; align-items: center; gap: 8px; }
 .range-row input { flex: 1; }
+
+/* Structures */
+.structures .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+.structures .spacer { flex: 1; }
+.struct-grid { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 18px; align-items: start; margin-bottom: 14px; }
+@media (max-width: 900px) { .struct-grid { grid-template-columns: 1fr; } }
+.stereonet { width: 100%; max-width: 320px; display: block; }
+.sn-rim { fill: var(--bg); stroke: var(--text-2); stroke-width: 1.5; }
+.sn-grid { stroke: var(--line-2); stroke-width: 1; }
+.sn-label { fill: var(--text-2); font-size: 11px; font-weight: 600; }
+.sn-pole { stroke: rgba(0,0,0,0.45); stroke-width: 0.6; }
+.struct-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.struct-card { border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; background: var(--bg); cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
+.struct-card.dim { opacity: 0.5; }
+.struct-card-head { display: flex; align-items: center; gap: 6px; }
+.struct-card-head .hint { margin-left: auto; }
+.struct-mean { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Calculated field dialog */
+.calc-field { display: flex; flex-direction: column; gap: 10px; min-width: 0; width: 100%; }
+.calc-field > *, .calc-grid > * { min-width: 0; }
+.calc-field input, .calc-field select { max-width: 100%; box-sizing: border-box; }
+.calc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.calc-grid .span2 { grid-column: 1 / -1; }
+.formula-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; }
+.calc-field .seg { display: flex; gap: 4px; }
+.calc-field .seg button { flex: 1; padding: 6px 8px; border: 1px solid var(--line-2); background: var(--bg); color: var(--text-2); border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+.calc-field .seg button.active { border-color: var(--accent); color: var(--text); background: var(--bg-3); font-weight: 600; }
+.calc-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 3px 0; }
+.calc-row code { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }

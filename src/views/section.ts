@@ -1,3 +1,4 @@
+import { structureColor } from './structures';
 import { traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
@@ -55,6 +56,7 @@ export class SectionView {
     state.on('selection', () => this.draw());
     state.on('view', () => this.draw());
     state.on('layers', () => this.draw());
+    state.on('structures', () => this.draw());
     onThemeChange(() => this.draw());
     this.renderControls();
   }
@@ -228,6 +230,7 @@ export class SectionView {
     if (this.mode === 'section') this.drawTopo();
     this.drawCad();
     this.drawHoles();
+    this.drawStructures();
     // Title
     ctx.fillStyle = cssVar('--c-text');
     ctx.font = '600 12px system-ui';
@@ -274,6 +277,50 @@ export class SectionView {
       if (i === 0) ctx.moveTo(this.sx(u), this.sy(z)); else ctx.lineTo(this.sx(u), this.sy(z));
     }
     ctx.stroke();
+  }
+
+  /** Structures as short ticks showing the plane's trace (apparent dip on sections, strike on level plans). */
+  private drawStructures() {
+    if (!state.showStructures || !state.holesVisible()) return;
+    const { items } = state.orientedStructures();
+    if (!items.length) return;
+    const ctx = this.ctx;
+    const s = state.section;
+    const half = 11;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    for (const it of items) {
+      if (state.hiddenStructureTypes.has(it.row.type)) continue;
+      const n = it.normal;
+      let u: number, v: number, du: number, dv: number;
+      if (this.mode === 'section' && s) {
+        const a = (s.azimuth * Math.PI) / 180, sa = Math.sin(a), ca = Math.cos(a);
+        const across = (it.pos.x - s.cx) * ca - (it.pos.y - s.cy) * sa;
+        if (Math.abs(across) > s.halfWidth) continue;
+        u = (it.pos.x - s.cx) * sa + (it.pos.y - s.cy) * ca; v = it.pos.z;
+        // Trace of the plane in the section = plane normal x section normal.
+        const sn = [ca, -sa, 0];
+        const d = [n[1] * sn[2] - n[2] * sn[1], n[2] * sn[0] - n[0] * sn[2], n[0] * sn[1] - n[1] * sn[0]];
+        du = d[0] * sa + d[1] * ca; dv = d[2];
+      } else if (this.mode === 'level') {
+        if (Math.abs(it.pos.z - state.level.rl) > state.level.thickness / 2) continue;
+        u = it.pos.x; v = it.pos.y;
+        du = -n[1]; dv = n[0]; // strike direction
+      } else continue;
+      const L = Math.hypot(du, dv);
+      if (L < 1e-6) continue;
+      const kx = (du / L) * half, ky = (dv / L) * half;
+      const X = this.sx(u), Y = this.sy(v);
+      ctx.strokeStyle = structureColor(it.row.type);
+      ctx.beginPath();
+      ctx.moveTo(X - kx, Y + ky);
+      ctx.lineTo(X + kx, Y - ky);
+      ctx.stroke();
+      if (this.mode === 'level') { // small dip tick toward the dip direction
+        const tx = n[0], ty = n[1], tl = Math.hypot(tx, ty) || 1;
+        ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + (tx / tl) * 5, Y - (ty / tl) * 5); ctx.stroke();
+      }
+    }
   }
 
   /** DXF lines and 3D faces cut by the section (or level slab). */
