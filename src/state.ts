@@ -570,7 +570,7 @@ class AppState {
       if (f.kind === 'categorical') {
         const map = (p.style.categoryColors[f.ref] ??= {});
         this.categories(f.ref).forEach((c, i) => {
-          map[c] ??= defaultCategoryColor(c, i);
+          if (!Object.hasOwn(map, c)) map[c] = defaultCategoryColor(c, i); // a code such as "constructor" is not a colour
         });
       } else if (!p.style.numericRanges[f.ref]) {
         const s = numericStats(this.numericValues(f.ref));
@@ -601,7 +601,7 @@ class AppState {
     if (!f || !this.project) return null;
     if (f.kind === 'categorical') {
       const hex = this.project.style.categoryColors[ref]?.[String(value)];
-      return hex ? hexToRgb(hex) : [150, 150, 150];
+      return typeof hex === 'string' ? hexToRgb(hex) : [150, 150, 150];
     }
     const v = toNumber(value);
     if (v === null) return null;

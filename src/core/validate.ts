@@ -1,3 +1,4 @@
+import { MAX_DEPTH, inReach } from './desurvey';
 import type { Project, ValidationIssue } from './types';
 
 export function validateProject(p: Project): ValidationIssue[] {
@@ -10,6 +11,7 @@ export function validateProject(p: Project): ValidationIssue[] {
     collarIds.add(c.holeId);
     depthOf.set(c.holeId, c.depth);
     if (![c.x, c.y, c.z].every(Number.isFinite)) issues.push({ severity: 'error', table: 'Collars', holeId: c.holeId, message: 'Missing or invalid coordinates' });
+    if (!inReach(c.depth)) issues.push({ severity: 'error', table: 'Collars', holeId: c.holeId, message: `Depth ${c.depth} m is over ${MAX_DEPTH} m and is ignored` });
     if (!(c.depth > 0)) issues.push({ severity: 'warning', table: 'Collars', holeId: c.holeId, message: 'Missing total depth (EOH); using deepest interval' });
   }
 
@@ -17,6 +19,7 @@ export function validateProject(p: Project): ValidationIssue[] {
   for (const s of p.surveys) {
     survHoles.add(s.holeId);
     if (!collarIds.has(s.holeId)) issues.push({ severity: 'warning', table: 'Surveys', holeId: s.holeId, message: 'Survey for hole not in collar table' });
+    if (!inReach(s.depth)) issues.push({ severity: 'error', table: 'Surveys', holeId: s.holeId, message: `Survey at ${s.depth} m is over ${MAX_DEPTH} m and is ignored` });
     if (s.dip > 0) issues.push({ severity: 'warning', table: 'Surveys', holeId: s.holeId, message: `Upward dip (${s.dip}) at ${s.depth} m` });
     if (s.azimuth < 0 || s.azimuth > 360) issues.push({ severity: 'warning', table: 'Surveys', holeId: s.holeId, message: `Azimuth out of range (${s.azimuth}) at ${s.depth} m` });
   }
@@ -29,6 +32,7 @@ export function validateProject(p: Project): ValidationIssue[] {
     for (const r of t.rows) {
       if (!collarIds.has(r.holeId)) missing.add(r.holeId);
       if (!(r.to > r.from)) issues.push({ severity: 'error', table: t.name, holeId: r.holeId, message: `Invalid interval ${r.from}–${r.to}` });
+      if (!inReach(r.from) || !inReach(r.to)) issues.push({ severity: 'error', table: t.name, holeId: r.holeId, message: `Interval ${r.from}–${r.to} is over ${MAX_DEPTH} m and is not drawn` });
       const d = depthOf.get(r.holeId);
       if (d && d > 0 && r.to > d + 0.5) issues.push({ severity: 'warning', table: t.name, holeId: r.holeId, message: `Interval ${r.from}–${r.to} beyond EOH (${d} m)` });
       let a = byHole.get(r.holeId);

@@ -267,7 +267,7 @@ interface Grid { head: string[]; rows: { c: string[]; color?: string | null; bol
 const tableField = (l: Layout, it: LayoutTable) => it.attr ?? (() => { const m = mapFor(l, ''); return m ? shownBy(m)?.meta?.field : undefined; })();
 export function tableOf(l: Layout, it: LayoutTable): Grid | string {
   const lv = levelOf(l), want = tableField(l, it), { a, b } = pickPair(want);
-  if (it.models === 'both') {
+  if (it.models === 'both' && !it.model) {
     if (!a) return 'This table needs block models';
     if (!b) return 'This table needs a second model';
     const pick = pagePick(l, a, b);
@@ -277,8 +277,8 @@ export function tableOf(l: Layout, it: LayoutTable): Grid | string {
     if (typeof c === 'string') return 'No ground at this level';
     return both(c);
   }
-  const base = it.models === 'a' ? a : b, m = base && want ? through(base, want) : base;
-  if (!base) return 'This table needs a block model';
+  const base = it.model ? state.models.find((q) => q.id === it.model) : it.models === 'a' ? a : b, m = base && want ? through(base, want) : base;
+  if (!base) return it.model ? 'The model of this table was removed' : 'This table needs a block model';
   if (!m) return `${base.name} does not have ${(want && state.field(want)?.label) || 'this data'}`;
   const pick = pagePick(l, m), full = state.fullRange(), k = classesOf(m), r = pick && countAreas(m, pick.areas, lv ?? full, k);
   if (!pick || !r) return pick ? 'No ground at this level' : 'No ground here';

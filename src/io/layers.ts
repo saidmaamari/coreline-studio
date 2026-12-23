@@ -87,9 +87,10 @@ function planTransform(img: GeoTIFFImage, ctx: LayerContext): { fwd: XY | null; 
 async function pickImage(tiff: Awaited<ReturnType<typeof fromBlob>>, want: number): Promise<GeoTIFFImage> {
   const first = await tiff.getImage(0);
   let best = first;
-  const n = await tiff.getImageCount();
-  for (let i = 1; i < n; i++) {
-    const im = await tiff.getImage(i);
+  // Not getImageCount(): in a damaged file the list of images can loop back on itself, and counting never ends.
+  for (let i = 1; i < 32; i++) {
+    const im = await tiff.getImage(i).catch(() => null);
+    if (!im) break;
     if (im.getSamplesPerPixel() !== first.getSamplesPerPixel()) continue;
     if (im.getWidth() >= want && im.getWidth() < best.getWidth()) best = im;
   }
