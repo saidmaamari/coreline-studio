@@ -523,3 +523,5 @@ svg.chart.qc .pt.fail { fill: var(--danger); stroke: var(--bg-2); stroke-width: 
 .warn-text { color: var(--warn, #e0a030); }
 .add-layer { align-self: flex-start; }
 .icon-btn.eye.off { opacity: 0.55; }
+.range-row { display: flex; align-items: center; gap: 8px; }
+.range-row input { flex: 1; }

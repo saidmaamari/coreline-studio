@@ -1,5 +1,6 @@
 // Modelling engine: runs inside a Web Worker (falls back to main thread).
 // All maths is on typed arrays to keep memory low; no GPU needed.
+import { buildImplicit } from './implicit';
 
 export interface GridDef {
   ox: number; // centre of first block
@@ -47,6 +48,14 @@ export interface ModelRequest {
   surface: Float32Array | null; // nx*ny topography heights (mask above)
   isoLevels: number[]; // grade shells
   smooth: number; // smoothing iterations for meshes
+  /** Geology only: 'implicit' = smooth signed-distance surfaces (default), 'indicator' = classic probability model. */
+  geoMethod?: 'implicit' | 'indicator';
+  /** Geology only: hole index per sample (samples ordered down each hole), used to find contacts. */
+  hole?: Int32Array;
+  /** Implicit only: how much the contact surfaces may relax (0.02 tight to 0.3 very smooth). */
+  contactSmoothing?: number;
+  /** Implicit only: kernel support as a multiple of the max reach (bigger = smoother between holes). */
+  implicitReach?: number;
 }
 
 export interface MeshData {
@@ -317,11 +326,45 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
   const cov = (h: number) => (vario ? covTot - spherical(h, vario.nugget, vario.sill, vario.range) : 0);
   const pw = req.power;
   let lastPct = -1;
+  const implicit = req.kind === 'geology' && req.geoMethod !== 'indicator' && req.hole && req.hole.length === n
+    ? buildImplicit(pts, vals, req.hole, ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3), req.contactSmoothing ?? 0.08, progress)
+    : null;
+  const sdv = new Float64Array(Math.max(1, ncat));
+  // The implicit fields are smooth, so evaluate them on a lattice of every 2nd block and blend in between.
+  const st = implicit && total > 40000 ? 2 : 1;
+  const cnx = Math.floor((g.nx - 1) / st) + 2, cny = Math.floor((g.ny - 1) / st) + 2, cnz = Math.floor((g.nz - 1) / st) + 2;
+  let lattice: Float32Array | null = null;
+  if (implicit) {
+    lattice = new Float32Array(cnx * cny * cnz * ncat);
+    for (let kz = 0; kz < cnz; kz++) {
+      progress(45 + Math.floor((kz / cnz) * 30), 'Evaluating contact surfaces');
+      for (let ky = 0; ky < cny; ky++) for (let kx = 0; kx < cnx; kx++) {
+        T(g.ox + kx * st * g.dx - cx, g.oy + ky * st * g.dy - cy, g.oz + kz * st * g.dz - cz, q, 0);
+        implicit.evalAt(q[0], q[1], q[2], sdv);
+        const o = ((kz * cny + ky) * cnx + kx) * ncat;
+        for (let c = 0; c < ncat; c++) lattice[o + c] = sdv[c];
+      }
+    }
+  }
+  const latticeAt = (ix: number, iy: number, iz: number, out: Float64Array) => {
+    const L = lattice!;
+    const fx = ix / st, fy = iy / st, fz = iz / st;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz);
+    const tx = fx - x0, ty = fy - y0, tz = fz - z0;
+    for (let c = 0; c < ncat; c++) out[c] = 0;
+    for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const w = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty) * (dz ? tz : 1 - tz);
+      if (w === 0) continue;
+      const o = (((z0 + dz) * cny + (y0 + dy)) * cnx + (x0 + dx)) * ncat;
+      for (let c = 0; c < ncat; c++) out[c] += w * L[o + c];
+    }
+  };
+  const loopFrom = implicit ? 75 : 5, loopSpan = implicit ? 10 : 80;
 
   for (let iz = 0; iz < g.nz; iz++) {
     const z = g.oz + iz * g.dz;
-    const pct = 5 + Math.floor((iz / g.nz) * 80);
-    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : 'Classifying geology'); lastPct = pct; }
+    const pct = loopFrom + Math.floor((iz / g.nz) * loopSpan);
+    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : implicit ? 'Evaluating contact surfaces' : 'Classifying geology'); lastPct = pct; }
     for (let iy = 0; iy < g.ny; iy++) {
       const y = g.oy + iy * g.dy;
       for (let ix = 0; ix < g.nx; ix++) {
@@ -329,7 +372,7 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
         const b = (iz * g.ny + iy) * g.nx + ix;
         if (z > surfaceAt(req, ix, iy)) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
         T(x - cx, y - cy, z - cz, q, 0);
-        const f = index.knn(q[0], q[1], q[2], k, req.maxDist, idx, d2);
+        const f = index.knn(q[0], q[1], q[2], implicit ? 1 : k, req.maxDist, idx, d2);
         if (f === 0) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
         if (req.kind === 'grade') {
           let est = NaN;
@@ -365,6 +408,12 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
             }
           }
           out[b] = est;
+        } else if (implicit) {
+          const pb = b * ncat;
+          latticeAt(ix, iy, iz, sdv);
+          let best = 0, bp = -Infinity;
+          for (let c = 0; c < ncat; c++) { probs![pb + c] = sdv[c]; if (sdv[c] > bp) { bp = sdv[c]; best = c; } }
+          out[b] = best;
         } else {
           const pb = b * ncat;
           let ws = 0;

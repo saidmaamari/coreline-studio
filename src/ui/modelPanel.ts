@@ -28,8 +28,14 @@ interface Settings {
   cutoffs: number[];
   sg: number;
   smooth: number;
+  /** Geology: smooth implicit surfaces (default) or the classic indicator model. */
+  geoMethod?: 'implicit' | 'indicator';
+  /** Geology implicit: 1 tight .. 5 very smooth. */
+  contactSmooth?: number;
   composites: number; // filled after a build
 }
+
+const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
 
 const KIND_INFO: Record<Kind, { title: string; icon: string; what: string; uses: string }> = {
   grade: { title: 'Grade shells', icon: '◉', what: 'Where is the metal? 3D shells around everything above your cut-off grades.', uses: 'Uses assay numbers, e.g. Cu %, Au g/t.' },
@@ -167,6 +173,8 @@ export class ModelPanel {
       cutoffs: kind === 'grade' ? this.suggestCutoffs(f.ref) : [],
       sg: 2.7,
       smooth: 2,
+      geoMethod: 'implicit',
+      contactSmooth: 2,
       composites: 0,
     };
   }
@@ -277,6 +285,17 @@ export class ModelPanel {
 
     // Advanced
     const adv = h('details', { class: 'advanced' }, h('summary', null, 'Advanced settings'));
+    if (kind === 'geology') {
+      adv.append(field('Contacts', select([
+        { value: 'implicit', label: 'Smooth surfaces (implicit, recommended)' },
+        { value: 'indicator', label: 'Classic (indicator probabilities)' },
+      ], s.geoMethod ?? 'implicit', (v) => { s.geoMethod = v as 'implicit' | 'indicator'; this.render(); }), 'Implicit fits a smooth surface through every logged contact, like Leapfrog. Classic votes on the nearest samples.'));
+      if ((s.geoMethod ?? 'implicit') === 'implicit') {
+        const sm = h('input', { type: 'range', min: '1', max: '5', step: '1', value: String(s.contactSmooth ?? 2) }) as HTMLInputElement;
+        sm.addEventListener('change', () => { s.contactSmooth = parseInt(sm.value, 10); });
+        adv.append(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Contact smoothness'), h('div', { class: 'range-row' }, h('span', { class: 'hint' }, 'tight'), sm, h('span', { class: 'hint' }, 'smooth')), h('span', { class: 'hint' }, 'Tight follows every logged contact; smooth lets surfaces relax over noisy logging.')));
+      }
+    }
     if (kind === 'grade') adv.append(field('Estimator', select([{ value: 'ok', label: 'Ordinary kriging (auto-variogram)' }, { value: 'idw', label: 'Inverse distance (IDW)' }], s.method, (v) => { s.method = v as 'ok' | 'idw'; })));
     adv.append(
       h('div', { class: 'row2' },
@@ -342,7 +361,8 @@ export class ModelPanel {
   // ---------- Modelling ----------
   private samples(ref: string, comp: number, kind: 'numeric' | 'categorical') {
     const f = state.field(ref)!;
-    const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [];
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [];
+    let holeNo = 0;
     const cats = kind === 'categorical' ? state.categories(ref) : [];
     const ci = new Map(cats.map((c, i) => [c, i]));
     for (const c of state.project!.collars) {
@@ -351,14 +371,15 @@ export class ModelPanel {
       const rows = state.rowsFor(ref, c.holeId);
       if (!rows.length) continue;
       const comps = kind === 'numeric' ? compositeNumeric(rows, f.column, comp) : compositeCategorical(rows, f.column, comp);
+      holeNo++;
       for (const cp of comps) {
         const p = positionAt(path, (cp.from + cp.to) / 2);
         const v = kind === 'numeric' ? (cp.value as number) : ci.get(cp.value as string);
         if (v === undefined || !Number.isFinite(v)) continue;
-        xs.push(p.x); ys.push(p.y); zs.push(p.z); vs.push(v);
+        xs.push(p.x); ys.push(p.y); zs.push(p.z); vs.push(v); hs.push(holeNo);
       }
     }
-    return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats };
+    return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs) };
   }
 
   private autoFit(m: ModelEntry, silent: boolean) {
@@ -417,6 +438,9 @@ export class ModelPanel {
       surface,
       isoLevels: m.kind === 'grade' ? levels : [],
       smooth: s.smooth,
+      geoMethod: m.kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
+      hole: m.kind === 'geology' ? smp.hole : undefined,
+      contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
     };
     s.composites = smp.vals.length;
     this.progress = { id: m.id, pct: 0, msg: `Preparing ${smp.vals.length} composites · ${(nx * ny * nz).toLocaleString()} blocks of ${fmt(bs, 1)} m` };
@@ -429,7 +453,7 @@ export class ModelPanel {
       this.progress = null;
       if (!state.models.includes(m)) return; // deleted meanwhile
       m.result = res;
-      m.meta = { field: s.field, label: f.label, unit: f.unit, sg: s.sg, method: m.kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : 'Indicator (probability) model' };
+      m.meta = { field: s.field, label: f.label, unit: f.unit, sg: s.sg, method: m.kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' };
       m.name = this.modelName(m.kind, s.field, m.id);
       m.visible = true;
       state.setActiveModel(m.id);
