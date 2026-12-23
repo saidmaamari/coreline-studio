@@ -21,7 +21,7 @@ describe('project files from someone else', () => {
     const plain = JSON.parse(await serialiseProject(p).text()).project;
     const again = JSON.parse(await serialiseProject(back).text()).project;
     for (const key of Object.keys(plain)) if (key !== 'id') expect(JSON.stringify(again[key]) === JSON.stringify(plain[key]), key).toBe(true);
-  });
+  }, 30_000); // saves and opens the whole demo twice
   it('keeps code and web addresses out of colours', async () => {
     const p = await deserialiseProject(fileOf(bare({
       planned: [{ id: 'a', name: 'n', x: 0, y: 0, z: 0, depth: 1, azimuth: 0, dip: -90, type: 'RC', color: EVIL }],
