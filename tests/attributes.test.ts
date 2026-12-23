@@ -51,7 +51,7 @@ describe('models with several columns', () => {
     state.setAttr('demo-reserve', LITH);
     const back = adopt(structuredClone(packed(reserve())));
     expect([back.meta!.field, back.attrs.length]).toEqual([LITH, 5]);
-    expect(packed(reserve()).result).toBeNull();
+    expect(packed(reserve()).result === reserve().result).toBe(true); // the same blocks, not a copy; for the version that knew one column
     const a = reserve().attrs[0], old = adopt({ id: 'x', kind: 'grade', name: 'Old', visible: true, result: a.result, meta: a.meta, settings: null, summary: '' } as unknown as Entry);
     expect(old.attrs).toHaveLength(1);
     expect(old.meta!.field).toBe(CU);

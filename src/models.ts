@@ -28,8 +28,26 @@ export function adopt(m: ModelEntry): ModelEntry {
   return m;
 }
 
-/** What is written to storage: every column once, and which one was on screen. */
-export const packed = (m: ModelEntry): ModelEntry => ({ ...m, shown: m.meta?.field, result: null, meta: null });
+/** Open a model from storage. When the one-column version built it again after this one had saved it, that column is the newer one. */
+export function reopen(m: ModelEntry): ModelEntry {
+  if (m.attrs?.length && m.result && m.meta && !m.attrs.some((a) => a.result === m.result)) {
+    const own: ModelAttr = { kind: m.kind, result: m.result, meta: m.meta }, same = (a: ModelAttr) => a.meta.field === own.meta.field;
+    m.attrs = m.attrs.some(same) ? m.attrs.map((a) => (same(a) ? own : a)) : [...m.attrs, own];
+  }
+  return adopt(m);
+}
+
+/**
+ * What is written to storage: every column, and which one was on screen. One column measured in the holes is also put
+ * where the one-column version looks for it, so going back to that version keeps the model. It is the same object, so
+ * browser storage holds its blocks only once.
+ */
+export function packed(m: ModelEntry): ModelEntry {
+  const a = m.attrs.find((x) => x.meta.field === m.meta?.field && !isModelOnly(x.meta.field)) ?? m.attrs.find((x) => !isModelOnly(x.meta.field));
+  return { ...m, shown: m.meta?.field, kind: a?.kind ?? m.kind, result: a?.result ?? null, meta: a?.meta ?? null };
+}
+/** For project files, where a column written twice would take twice the space. */
+export const slim = (m: ModelEntry): ModelEntry => (m.attrs?.length ? { ...m, result: null, meta: null } : m);
 
 /** Set by the store: material classes of a grade column. */
 let classesFor: (ref: string) => { breaks: number[]; names: string[] } = () => ({ breaks: [], names: [] });
