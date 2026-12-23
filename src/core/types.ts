@@ -40,6 +40,8 @@ export interface IntervalTable {
 export interface ProjectStyle {
   categoryColors: Record<string, Record<string, string>>; // column -> value -> #hex
   numericRanges: Record<string, NumericStyle>;
+  /** Structure type -> colour picked by the user. */
+  structureColors?: Record<string, string>;
 }
 
 export interface NumericStyle {
@@ -185,7 +187,7 @@ export interface Project {
   areas?: Area[];
   planned?: PlannedHole[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number }; compare?: CompareSetup; showHoles?: boolean };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number }; compare?: CompareSetup; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
   created: number;
   updated: number;
 }

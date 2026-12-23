@@ -301,7 +301,7 @@ export class SectionView {
 
   /** Structures as short ticks showing the plane's trace (apparent dip on sections, strike on level plans). */
   private drawStructures() {
-    if (!state.showStructures || !state.holesVisible()) return;
+    if (!state.showStructures) return;
     const { items } = state.orientedStructures();
     if (!items.length) return;
     const ctx = this.ctx;

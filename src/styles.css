@@ -678,3 +678,7 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 .brand { white-space: nowrap; }
 @media (max-width: 1240px) { .privacy { display: none; } }
 @media (max-width: 640px) { .topbar { overflow-x: auto; } .rung.bench { font-size: 10px; } }
+.type-list { margin: 0 0 4px 22px; }
+.type-list > summary { cursor: pointer; color: var(--text-2); font-size: 12px; padding: 2px 0 4px; }
+.type-list .item-row { gap: 8px; }
+.type-list input[type='color'] { width: 26px; height: 20px; flex: none; }

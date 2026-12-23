@@ -258,6 +258,8 @@ class AppState {
     this.displayField = prefer?.ref ?? null;
     this.secondary = null;
     this.showHoles = true;
+    this.showStructures = false;
+    this.hiddenStructureTypes.clear();
     this.selectedPlanned = null;
     this.tool = 'model';
     this.compare = { a: null, b: null, area: '*', tonnes: false };
@@ -275,6 +277,8 @@ class AppState {
       if (ui.tool !== undefined) this.tool = ui.tool;
       if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
       this.showHoles = ui.showHoles ?? true;
+      this.showStructures = ui.showStructures ?? false;
+      this.hiddenStructureTypes = new Set(ui.hiddenStructures ?? []);
     }
     const e = this.extent();
     const g0 = this.gradeModels()[0]?.result?.grid;
@@ -326,7 +330,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.slice, compare: this.compare, showHoles: this.showHoles };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.slice, compare: this.compare, showHoles: this.showHoles, showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
@@ -477,7 +481,7 @@ class AppState {
   }
 
   /** Show structure discs / ticks on the holes (3D, sections). */
-  showStructures = true;
+  showStructures = false;
   /** Structure types the user switched off. */
   hiddenStructureTypes = new Set<string>();
   private oriented: { items: OrientedStructure[]; skipped: number } | null = null;

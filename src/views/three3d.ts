@@ -438,7 +438,7 @@ export class ThreeView {
   private buildStructures() {
     this.disposeGroup(this.structGroup);
     if (!this.structGroup.parent) this.world.add(this.structGroup);
-    if (!state.showStructures || !state.holesVisible()) { this.needsRender = true; return; }
+    if (!state.showStructures) { this.needsRender = true; return; }
     const { items } = state.orientedStructures();
     const byType = new Map<string, typeof items>();
     for (const it of items) {

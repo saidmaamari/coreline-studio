@@ -11,7 +11,7 @@ const PALETTE = ['#ffd166', '#ef476f', '#8ecae6', '#06d6a0', '#c77dff', '#f4a261
 
 /** Colour for a structure type (shared by 3D, sections and the stereonet). */
 export function structureColor(type: string): string {
-  const k = KNOWN[type.toLowerCase()];
+  const k = state.project?.style.structureColors?.[type] ?? KNOWN[type.toLowerCase()];
   if (k) return k;
   const i = state.structureTypes().indexOf(type);
   return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];

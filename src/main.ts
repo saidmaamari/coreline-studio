@@ -23,6 +23,7 @@ import { classEditor } from './ui/classEditor';
 import { Ladder } from './ui/ladder';
 import { comparePanel, layoutPanel, placeHole, planPanel, type ToolHost } from './ui/toolPanels';
 import { CompareView } from './views/compareView';
+import { structureColor } from './views/structures';
 import { SheetView } from './views/sheetView';
 import { newId } from './store/db';
 
@@ -250,7 +251,7 @@ function renderSidebar() {
   unsubHoles = state.on('selection', renderHoles);
   const sub = (title: string, body: Node, open = false) => h('details', { class: 'side-sub', open }, h('summary', null, title), h('div', { class: 'side-sub-body' }, body));
   sidebar.append(
-    section_('Holes', h('div', null, h('div', { id: 'holes-host' }), sub('Hole colours', h('div', { id: 'display-host' }), !state.gradeModels().some((m) => m.visible)), sub('Second strip', h('div', { id: 'secondary-host' })), sub('Find a hole', h('div', null, holeSearch, holeList)))),
+    section_('Holes', h('div', null, h('div', { id: 'holes-host' }), h('div', { id: 'structures-host' }), sub('Hole colours', h('div', { id: 'display-host' }), !state.gradeModels().some((m) => m.visible)), sub('Second strip', h('div', { id: 'secondary-host' })), sub('Find a hole', h('div', null, holeSearch, holeList)))),
     section_('Models', h('div', { id: 'models-host' })),
     section_('Design and surfaces', layersPanel()),
     section_('Areas', h('div', { id: 'areas-host' }), state.areas.length > 0),
@@ -258,7 +259,31 @@ function renderSidebar() {
   );
   renderDisplay();
   renderMine();
+  renderStructuresPanel();
   renderMaterials();
+}
+
+let structuresOpen = false;
+/** Structures measured in core: one switch for all, then a tick and a colour for each type. */
+function renderStructuresPanel() {
+  const el = document.getElementById('structures-host'), p = state.project;
+  if (!el || !p) return;
+  const types = state.structureTypes();
+  if (!types.length) { el.replaceChildren(); return; }
+  const rows = p.structures?.rows ?? [];
+  const box = (label: string, on: boolean, fn: (v: boolean) => void, n: number) => { const c = h('input', { type: 'checkbox', checked: on }); c.addEventListener('change', () => fn(c.checked)); return h('label', { class: 'tick' }, c, h('span', { class: 'tick-name' }, label), h('span', { class: 'hint' }, String(n))); };
+  const list = h('details', { class: 'type-list', open: structuresOpen }, h('summary', null, 'Types and colours'),
+    ...types.map((t) => {
+      const col = h('input', { type: 'color', value: structureColor(t), title: 'Colour', 'aria-label': `Colour of ${t}` });
+      col.addEventListener('input', () => { (p.style.structureColors ??= {})[t] = col.value; state.emit('structures'); });
+      return h('div', { class: 'item-row' }, col, box(t, !state.hiddenStructureTypes.has(t), (v) => {
+        if (v) { state.hiddenStructureTypes.delete(t); state.showStructures = true; } else state.hiddenStructureTypes.add(t);
+        state.emit('structures');
+      }, rows.filter((r) => r.type === t).length));
+    }),
+    h('div', { class: 'hint' }, 'Discs in 3D and ticks on sections, tilted as measured in the core.'));
+  list.addEventListener('toggle', () => { structuresOpen = list.open; });
+  el.replaceChildren(box('Structures', state.showStructures, (v) => { state.showStructures = v; if (v) structuresOpen = true; state.emit('structures'); }, rows.length), list);
 }
 
 /** Tick boxes for holes, models and areas: what is ticked is what the views show. */
@@ -587,6 +612,7 @@ state.on('model', () => {
 });
 state.on('view', () => { renderDisplay(); renderMine(); renderLegendAll(); if (state.tool === 'model') modelPanel.render(); });
 state.on('mine', () => { renderMine(); renderTool(); });
+state.on('structures', () => { if (!(document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'color')) renderStructuresPanel(); });
 state.on('level', () => { if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {
   if (state.selectedHole && state.activeView === 'data') data.render();
