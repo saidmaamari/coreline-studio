@@ -160,15 +160,10 @@ class AppState {
     return this.secondary && this.secondary !== this.colorBy ? this.secondary : null;
   }
 
-  /** Holes are drawn when no model is shown, or when the user asked to see them with it. */
-  holesVisible(): boolean {
-    return this.model ? this.holesWithModel === 'model' || this.holesShowOther : this.showHoles;
-  }
+  /** Holes and models are separate layers: showing one never hides the other. */
+  holesVisible(): boolean { return this.showHoles; }
 
-  setHolesShown(on: boolean) {
-    if (this.model) this.setHolesWithModel(on ? 'model' : 'off');
-    else { this.showHoles = on; this.emit('view'); this.emit('style'); }
-  }
+  setHolesShown(on: boolean) { this.showHoles = on; this.emit('view'); this.emit('style'); }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
   setHolesWithModel(v: HolesWithModel) {
@@ -240,6 +235,18 @@ class AppState {
     this.picked = null;
     this.touch();
     this.emit('level');
+  }
+
+  /** Back to the plain picture: every level, no block model, all holes and layers shown. */
+  resetView() {
+    this.cut.on = false;
+    this.hiddenClasses.clear();
+    this.showHoles = this.showAreas = this.showPlanned = true;
+    for (const l of this.mapLayers) { l.visible = true; if (l.kind === 'lines') l.hiddenGroups = []; }
+    this.setTargets([]);
+    this.clearSlice();
+    this.showModel(null);
+    for (const e of ['view', 'layers', 'mine', 'style'] as const) this.emit(e);
   }
 
   classShown(ref: FieldRef, key: number | string): boolean { return !this.hiddenClasses.has(`${ref}|${key}`); }

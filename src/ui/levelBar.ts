@@ -21,6 +21,15 @@ export class LevelBar {
   /** Metres moved by the arrows; null = one flitch (or one bench when a whole bench is picked). */
   private step: number | null = null;
   onSettings: () => void = () => {};
+  /** The cut is only seen in 3D, so the shell goes there. */
+  onCut: () => void = () => {};
+
+  private setCut(on: boolean) {
+    if (on && !state.picked) { const b = state.benching, f = flitchHeight(b), lo = flitchFloor(b, state.level.rl); state.setSlice(lo, lo + f); }
+    state.cut.on = on;
+    state.emit('level');
+    if (on) this.onCut();
+  }
 
   constructor() {
     this.read.append(
@@ -97,15 +106,12 @@ export class LevelBar {
       ...bench.flitches.map((x) => chip(state.levelName(x.lo, x.hi), x.lo, x.hi, `${r2(x.lo)} to ${r2(x.hi)} m.`))) : null;
     const step = numInput(this.step ?? (s ? s.hi - s.lo : f), (v) => { this.step = v > 0 ? v : null; this.render(); }, { min: '0.1', 'aria-label': 'Metres per step' });
     const arrow = (dir: 1 | -1) => tip(h('button', { class: 'lv-btn', onclick: () => this.move(dir) }, icon(dir > 0 ? 'up' : 'down', 18)), dir > 0 ? 'Up' : 'Down', `Move ${dir > 0 ? 'up' : 'down'} by the metres set here. Shortcut: Page ${dir > 0 ? 'Up' : 'Down'}.`, 'above');
-    const cut = state.cut, cutBtn = tip(h('button', { class: `lv-btn cut ${cut.on && s ? 'on' : ''}`, 'aria-pressed': String(cut.on && !!s), onclick: () => {
-      if (!state.picked) { toast('Pick a bench first, then cut the 3D view to it.', 'info'); return; }
-      cut.on = !cut.on; state.emit('level');
-    } }, icon('slice', 18)), 'Cut 3D to this level', 'Hides everything in 3D above and below the picked level. Set how much extra ground to keep.', 'above');
-    const extra = (k: 'above' | 'below', name: IconAxis) => tip(h('label', { class: 'lv-extra' }, icon(name, 14), numInput(cut[k], (v) => { cut[k] = Math.max(0, v); state.emit('level'); }, { min: '0', 'aria-label': `Metres kept ${k}` }), 'm'), k === 'above' ? 'Keep above' : 'Keep below', `Metres of ground left ${k} the level.`, 'above');
+    const cut = state.cut, cutBtn = tip(h('button', { class: `lv-btn cut ${cut.on && s ? 'on' : ''}`, 'aria-pressed': String(cut.on && !!s), onclick: () => this.setCut(!(cut.on && s)) }, icon('slice', 18)), 'Cut 3D to this level', 'Shows only the ground from the metres above to the metres below the level you are on. Click again to see everything.', 'above');
+    const extra = (k: 'above' | 'below', name: IconAxis) => tip(h('label', { class: `lv-num ${cut.on && s ? '' : 'idle'}` }, h('span', { class: 'lv-word' }, k === 'above' ? 'Above' : 'Below'), h('span', { class: 'lv-mark' }, icon(name, 12)), numInput(cut[k], (v) => { cut[k] = Math.max(0, v); this.setCut(true); }, { min: '0', 'aria-label': `Metres kept ${k}` }), 'm'), k === 'above' ? 'Metres above' : 'Metres below', `Ground kept ${k} the level you are on. Typing a number starts the cut.`, 'above');
     this.host.replaceChildren(
       h('div', { class: 'lv-group' }, tip(h('span', { class: 'lv-ico' }, icon('level', 18)), 'Level', 'The bench and flitch every view is on.', 'above'), sel, ...(chips ? [chips] : [])),
-      h('div', { class: 'lv-group' }, arrow(-1), h('label', { class: 'lv-step' }, step, 'm'), arrow(1)),
-      h('div', { class: 'lv-group' }, cutBtn, ...(cut.on && s ? [extra('above', 'up'), extra('below', 'down')] : [])),
+      h('div', { class: 'lv-group' }, arrow(-1), h('label', { class: 'lv-num' }, step, 'm'), arrow(1)),
+      h('div', { class: 'lv-group' }, cutBtn, extra('above', 'up'), extra('below', 'down')),
       h('span', { class: `lv-now ${s && !this.isNamed(s) ? 'odd' : ''}` }, s ? `RL ${r2(s.lo)} to ${r2(s.hi)} m` : ''),
     );
     this.right.replaceChildren(tip(h('button', { class: 'lv-crs', onclick: () => this.onSettings() }, p.crs ? crsOptions().find((o) => o.value === p.crs)?.label.replace(/ \(EPSG.*/, '') ?? p.crs : 'Local grid'), 'Coordinate system', 'Click to change it in the project settings.', 'above'));

@@ -24,6 +24,7 @@ import { icon, type IconName } from './ui/icons';
 import { LayerTree } from './ui/layerTree';
 import { LevelBar } from './ui/levelBar';
 import { menu } from './ui/menu';
+import { showModes, type Mode } from './ui/modes';
 import { Ribbon } from './ui/ribbon';
 import { looks, openSettings } from './ui/settings';
 import { tip } from './ui/tip';
@@ -204,7 +205,7 @@ const ribbon = new Ribbon([
     ] },
     { label: 'Show', tools: [
       { id: 'fit', label: 'Fit', what: 'Bring everything back into view.', icon: 'fit', run: () => { if (view() === '3d') three.fit(); else if (view() === 'section') section.fit(); else { setView('map'); setTimeout(() => plan.fit(), 60); } } },
-      { id: 'corridor', label: 'Section only', what: 'In 3D, hide everything outside the section corridor.', icon: 'corridor', run: () => { setView('3d'); three.setCorridor(!three.corridor); ribbon.sync(); }, on: () => three.corridor, off: () => (state.section ? null : 'Draw a section first.') },
+      { id: 'corridor', label: 'Section only', what: 'In 3D, hide everything outside the section corridor.', icon: 'corridor', run: () => { setView('3d'); three.setCorridor(!three.corridor); ribbon.sync(); syncModes(); }, on: () => three.corridor, off: () => (state.section ? null : 'Draw a section first.') },
       { id: 'names', label: 'Hole names', what: 'Show or hide the name at each collar.', icon: 'label', run: () => { state.showLabels = !state.showLabels; state.emit('style'); }, on: () => state.showLabels },
     ] },
     { label: 'Background', tools: [
@@ -245,6 +246,8 @@ app.append(header, ribbon.strip, // The left panel owns its full height; the tab
 layout.tabs.classList.add('project-only');
 levelBar.el.classList.add('project-only');
 levelBar.onSettings = () => settings('project');
+levelBar.onCut = () => { if (!layout.shown && state.activeView !== '3d') setView('3d'); };
+plan.onStopPlacing = () => host.setPlacing(false);
 plan.onDrawing = () => ribbon.sync();
 section.onDraw = () => { setView('map'); setTimeout(() => plan.startDraw(), 60); };
 looks.names = looks.names;
@@ -253,6 +256,28 @@ for (const v of VIEWS) {
   viewHost.append(v.el);
   tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, icon(v.icon, 20), v.label));
 }
+
+const modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Switched on now' });
+tabBar.append(modes);
+let modesDue = 0;
+/** Everything that changes the picture, each with a way out. */
+function syncModes() {
+  cancelAnimationFrame(modesDue);
+  modesDue = requestAnimationFrame(() => {
+    const out: Mode[] = [], m = state.activeModel(), s = state.picked;
+    if (state.tool && !wide(state.activeView)) out.push({ label: TOOL_NAMES[state.tool], out: 'Close this tool', leave: () => setTool(null) });
+    if (m?.visible && m.result) out.push({ label: m.name, out: 'Hide this block model', leave: () => state.showModel(null) });
+    if (s) out.push({ label: `Level ${s.lo} to ${s.hi} m`, out: 'Show all levels', leave: () => state.clearSlice() });
+    if (s && state.cut.on) out.push({ label: '3D cut', out: 'Stop cutting the 3D view', leave: () => { state.cut.on = false; state.emit('level'); } });
+    if (three.corridor) out.push({ label: 'Section only', out: 'Show everything in 3D again', leave: () => { three.setCorridor(false); ribbon.sync(); syncModes(); } });
+    if (!state.showHoles) out.push({ label: 'Drill holes hidden', action: 'Show', out: 'Show the drill holes', leave: () => state.setHolesShown(true) });
+    const off = state.mapLayers.filter((l) => !l.visible);
+    if (off.length) out.push({ label: off.length === 1 ? `${off[0].name} hidden` : `${off.length} layers hidden`, action: 'Show', out: 'Show these layers', leave: () => off.forEach((l) => state.updateMapLayer(l.id, { visible: true })) });
+    if (m?.visible && [...state.hiddenClasses].some((k) => k.startsWith(`${m.meta?.field}|`))) out.push({ label: 'Some materials hidden', action: 'Show', out: 'Show every material', leave: () => { state.hiddenClasses.clear(); state.touch(); state.emit('style'); } });
+    showModes(modes, out, () => { setTool(null); three.setCorridor(false); state.resetView(); if (state.activeView === '3d') three.viewPreset('iso'); else if (state.activeView === 'map') plan.fit(); });
+  });
+}
+for (const e of ['project', 'model', 'level', 'view', 'style', 'layers', 'tool', 'section'] as const) state.on(e, syncModes);
 
 /** Data and Hole log use the full width, so the tool panel steps aside there. */
 const wide = (key: string) => key === 'data' || key === 'log';
@@ -270,7 +295,7 @@ function setView(key: string) {
     b.setAttribute('aria-selected', String(x === v));
     b.classList.toggle('hidden', !!x.tool && x.tool !== state.tool);
   });
-  syncShell();
+  syncShell(); syncModes();
   requestAnimationFrame(() => { v.activate(); ribbon.sync(); });
   try { localStorage.setItem('dhs.view', v.key); } catch { /* storage may be blocked */ }
 }
@@ -287,8 +312,8 @@ function setTool(t: ToolKey | null) {
   if (t === 'plan') {
     placing = true;
     // Show what the holes are being planned against.
-    if (!state.model) { const m = state.models.find((x) => x.imported); if (m) state.showModel(m.id); }
-  }
+    if (!state.model) { const m = state.models.find((x) => x.imported); if (m) { state.showModel(m.id); lent = m.id; } }
+  } else if (lent) { const id = lent; lent = null; if (state.activeModelId === id) state.showModel(null); } // put the picture back as it was
   plan.onPlace = t === 'plan' && placing ? placeHole : null;
   plan.syncCursor();
   if (t !== was) state.touch();
@@ -302,6 +327,8 @@ function setTool(t: ToolKey | null) {
 }
 
 let placing = false;
+/** Model that Place holes switched on by itself. */
+let lent: string | null = null;
 const host: ToolHost = {
   drawOutline: async () => {
     setView('map');
@@ -496,7 +523,7 @@ state.on('selection', () => {
 });
 
 // In the Section view with nothing selected, Delete means the section you are looking at.
-bindDeleteKeys(() => (state.targets.length ? state.targets : state.activeView === 'section' && section.shown === 'section' && state.section ? [{ kind: 'section' }] : []), () => layout.shown || plan.drawing || plan.outlining);
+bindDeleteKeys(() => (state.targets.length ? state.targets : state.activeView === 'section' && section.shown === 'section' && state.section ? [{ kind: 'section' }] : []), () => layout.shown || plan.drawing || plan.outlining, () => { if (state.tool === 'plan' && placing) host.setPlacing(false); else if (state.tool) setTool(null); });
 
 // Global drag & drop: drop files anywhere to import
 document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });

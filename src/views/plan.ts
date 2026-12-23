@@ -384,13 +384,18 @@ export class PlanView {
     }
   }
 
-  private say(t: string | null) {
+  /** Leave the placing mode; set by the shell. */
+  onStopPlacing: () => void = () => {};
+  /** Message over the map, always with a button to get out. With nothing to say it falls back to the placing hint. */
+  private say(t: string | null, ...out: [string, () => void][]) {
+    if (!t && !this.poly && !this.isDrawing && this.onPlace && state.tool === 'plan') { t = 'Click the map to place holes.'; out = [['Done', () => this.onStopPlacing()]]; }
     this.banner.classList.toggle('hidden', !t);
-    this.banner.textContent = t ?? '';
+    this.banner.replaceChildren(t ?? '', ...out.map(([label, fn]) => h('button', { class: 'btn small', onclick: fn }, label)));
   }
 
   /** Crosshair while a click would do something. */
   syncCursor() {
+    if (!this.poly && !this.isDrawing) this.say(null);
     this.mapEl.classList.toggle('placing', !!this.poly || (!!this.onPlace && state.tool === 'plan'));
   }
 
@@ -406,7 +411,7 @@ export class PlanView {
     map.doubleClickZoom.disable();
     return new Promise((done) => {
       this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done };
-      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner, Esc cancels.');
+      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
       this.syncCursor();
     });
   }
@@ -564,7 +569,7 @@ export class PlanView {
     if (this.isDrawing) { this.stopDraw(); return; }
     this.finishOutline(true);
     this.isDrawing = true;
-    this.say('Press and drag across the map to draw the section line. Esc cancels.');
+    this.say('Press and drag across the map to draw the section line.', ['Cancel', () => this.stopDraw()]);
     this.onDrawing();
     this.mapEl.style.cursor = 'crosshair';
     this.map.dragging.disable();

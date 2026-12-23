@@ -121,14 +121,14 @@ export const removeTarget = (t: Target | null) => removeTargets(t ? [t] : []);
 
 export const isTyping = (el: HTMLElement) => el.isContentEditable || !!el.closest?.('textarea, select, input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])');
 
-/** Delete, Backspace, Escape and Ctrl/Cmd+Z, except while typing or in a dialog. `busy`: something else owns the keys. */
-export function bindDeleteKeys(targets: () => Target[], busy: () => boolean) {
+/** Delete, Backspace, Escape and Ctrl/Cmd+Z, except while typing or in a dialog. `busy`: something else owns the keys. `back`: Escape with nothing selected. */
+export function bindDeleteKeys(targets: () => Target[], busy: () => boolean, back: () => void = () => {}) {
   document.addEventListener('keydown', (e) => {
     if (!state.project || isTyping(e.target as HTMLElement) || document.querySelector('.modal-wrap, .menu') || busy()) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       if (!e.repeat) removeTargets(targets());
-    } else if (e.key === 'Escape' && state.targets.length) state.setTargets([]);
+    } else if (e.key === 'Escape') { if (state.targets.length) state.setTargets([]); else back(); }
     else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undoLast(); }
   });
 }

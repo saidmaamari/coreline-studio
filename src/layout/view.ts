@@ -347,14 +347,15 @@ export class LayoutView {
     const m = this.insideMap();
     this.stage.classList.toggle('in-map', !!m);
     this.stage.querySelector('.map-banner')?.remove();
-    const say = m ? 'Drag to move the ground inside this map, scroll to change its scale. Esc when done.' : this.placing ? `Click where the ${NAMES[this.placing.type].toLowerCase()} should go, or drag a box for its size. Esc cancels.` : '';
-    if (say) this.stage.append(h('div', { class: 'map-banner' }, say));
+    const say = m ? 'Drag to move the ground inside this map, scroll to change its scale.' : this.placing ? `Click where the ${NAMES[this.placing.type].toLowerCase()} should go, or drag a box for its size.` : '';
+    if (say) this.stage.append(h('div', { class: 'map-banner' }, say, h('button', { class: 'btn small', onclick: () => { if (this.placing) this.setPlacing(null); else { this.inside = null; this.marks(); this.renderSide(); } } }, m ? 'Done' : 'Cancel')));
   }
 
   // ---------- Mouse ----------
   private dragging = false;
   private down(e: PointerEvent) {
     if (e.button !== 0 || !this.page || e.metaKey || e.ctrlKey) return;
+    if ((e.target as HTMLElement).closest('.map-banner')) return;
     const t = e.target as HTMLElement, id = t.closest<HTMLElement>('.lay-item')?.dataset.id ?? null, side = t.dataset.side as (typeof SIDES)[number] | undefined;
     if (this.placing) {
       const s = this.stage.getBoundingClientRect(), mm = (x: number, y: number): [number, number] => [(x - s.left - this.ox) / this.k, (y - s.top - this.oy) / this.k];

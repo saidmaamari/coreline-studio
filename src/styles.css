@@ -555,7 +555,8 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 
 /* Map additions */
 .map-wrap { flex: 1; position: relative; display: flex; min-height: 0; }
-.map-banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 600; max-width: calc(100% - 32px); background: var(--tip-bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 14px; font-weight: 600; box-shadow: 0 6px 18px var(--shadow); white-space: pre-wrap; text-align: center; pointer-events: none; }
+.map-banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 600; max-width: calc(100% - 32px); background: var(--tip-bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 14px; font-weight: 600; box-shadow: 0 6px 18px var(--shadow); white-space: pre-wrap; text-align: center; pointer-events: none; display: flex; align-items: center; gap: 12px; }
+.map-banner .btn { pointer-events: auto; }
 .block-image { image-rendering: pixelated; }
 .leaflet-host.placing, .leaflet-host.placing .leaflet-interactive { cursor: crosshair; }
 .planned-hole { cursor: grab; }
@@ -700,7 +701,7 @@ button.caret { cursor: pointer; } button.caret:hover { color: var(--text); }
 .under { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12px; min-width: 0; }
 .under:empty { display: none; }
 .lv { display: flex; align-items: center; gap: 10px; }
-.lv-group { display: flex; align-items: center; gap: 5px; padding-left: 10px; border-left: 1px solid var(--line-2); }
+.lv-group { display: flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--line-2); }
 .lv-group select { font-weight: 650; padding: 4px 6px; }
 .lv-ico { color: var(--text-2); }
 .flitches { display: flex; gap: 2px; padding: 2px; background: var(--bg-3); border-radius: 7px; animation: chips 0.16s ease-out; }
@@ -708,11 +709,15 @@ button.caret { cursor: pointer; } button.caret:hover { color: var(--text); }
 .flitch { border: none; border-radius: 5px; background: none; padding: 3px 10px; cursor: pointer; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .flitch:hover { background: var(--hover); color: var(--text); }
 .flitch.on { background: var(--accent); color: #1b1505; }
-.lv-btn { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-3); cursor: pointer; }
+.lv-btn { display: grid; place-items: center; padding: 0; width: 28px; height: 28px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-3); cursor: pointer; }
 .lv-btn:hover { background: var(--hover); }
 .lv-btn.on { background: color-mix(in srgb, var(--text) 16%, transparent); border-color: var(--text-2); }
-.lv-step, .lv-extra { display: inline-flex; align-items: center; gap: 4px; color: var(--text-3); font-size: 12px; }
-.lv-step input, .lv-extra input { width: 50px !important; padding: 4px 5px; text-align: center; }
+.lv-num { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); color: var(--text-3); font-size: 12px; cursor: text; }
+.lv-num:focus-within { border-color: var(--accent-2); }
+.lv-num input[type='number'] { width: 28px; padding: 0; border: none; background: none; outline: none; text-align: center; color: var(--text); font-weight: 600; appearance: textfield; -moz-appearance: textfield; }
+.lv-num input::-webkit-inner-spin-button, .lv-num input::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+.lv-num.idle input[type='number'] { color: var(--text-3); font-weight: 500; }
+.lv-mark { display: none; }
 .lv-now { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .lv-crs { border: none; background: none; color: var(--text-3); cursor: pointer; font-size: 12px; }
 .lv-crs:hover { color: var(--text); text-decoration: underline; }
@@ -815,5 +820,14 @@ body.in-layout .sidebar, body.in-layout .main { display: none; }
 .work { container-type: inline-size; container-name: work; }
 .under { max-width: 170px; overflow: hidden; }
 @container work (max-width: 1420px) { .lv-right { display: none; } .lv-now:not(.odd) { display: none; } }
-@container work (max-width: 1240px) { .level-bar { gap: 8px; padding: 0 8px; } .lv { gap: 6px; } .lv-group { padding-left: 6px; } .xyz { gap: 6px; } .ax b { min-width: 68px; } .lv-step input, .lv-extra input { width: 40px !important; } }
+@container work (max-width: 1240px) { .level-bar { gap: 8px; padding: 0 8px; } .lv { gap: 6px; } .lv-group { padding-left: 6px; } .xyz { gap: 6px; } .ax b { min-width: 68px; } .lv-num { padding: 0 6px; gap: 3px; } .lv-word { display: none; } .lv-mark { display: block; } }
 @container work (max-width: 1060px) { .under { display: none; } .ax { gap: 3px; } .xyz { font-size: 11px; } .ax b { min-width: 60px; } .flitch { padding: 3px 7px; } .lv-ico { display: none; } }
+
+/* What is switched on, beside the view tabs */
+.modes { display: flex; align-items: center; gap: 6px; margin-left: auto; padding-left: 16px; }
+.mode-chip { display: inline-flex; align-items: center; gap: 7px; height: 23px; padding: 0 9px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-3); color: var(--text-2); font-size: 11.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.mode-chip span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.mode-chip b { color: var(--accent-2); }
+.mode-chip:hover { background: var(--hover); color: var(--text); }
+.mode-reset { position: sticky; right: -8px; align-self: stretch; border: none; background: var(--bg-2); box-shadow: -8px 0 8px var(--bg-2); color: var(--accent-2); font-weight: 650; font-size: 12px; white-space: nowrap; cursor: pointer; padding: 4px 10px 4px 4px; }
+.mode-reset:hover { text-decoration: underline; }
