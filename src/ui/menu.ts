@@ -3,19 +3,26 @@ import { h } from './dom';
 import { icon, type IconName } from './icons';
 
 export interface MenuItem { label: string; hint?: string; icon?: IconName; on?: boolean; run: () => void }
+let shut: (() => void) | null = null;
+/** Close the open list, with its listeners. */
+export function closeMenu() { shut?.(); }
+
 export function menu(anchor: HTMLElement, items: MenuItem[]): void {
-  document.querySelector('.menu')?.remove();
-  const close = () => { el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
+  closeMenu();
+  const close = () => { shut = null; anchor.setAttribute('aria-expanded', 'false'); el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
   const el = h('div', { class: 'menu', role: 'menu' }, ...items.map((m) =>
     h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, 26) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
   const out = (e: Event) => { if (!el.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); }
+    if (e.key === 'Tab') { close(); anchor.focus(); return; }
     const b = [...el.querySelectorAll('button')], i = b.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); b[(i + 1) % b.length].focus(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); b[(i - 1 + b.length) % b.length].focus(); }
   };
   document.body.append(el);
+  shut = close;
+  anchor.setAttribute('aria-haspopup', 'menu'); anchor.setAttribute('aria-expanded', 'true');
   const r = anchor.getBoundingClientRect(), t = el.getBoundingClientRect();
   el.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left))}px`;
   el.style.top = `${r.bottom + 6 + t.height > innerHeight ? Math.max(8, r.top - t.height - 6) : r.bottom + 6}px`;
@@ -32,17 +39,18 @@ export function tickList(groups: { label: string; items: Tick[] }[], on: Set<str
   say();
   btn.addEventListener('click', () => {
     if (document.querySelector('.menu.ticks')) return;
-    document.querySelector('.menu')?.remove();
+    closeMenu();
     const el = h('div', { class: 'menu ticks' }, ...groups.filter((g) => g.items.length).flatMap((g) => [h('div', { class: 'menu-label' }, g.label), ...g.items.map((t) => {
       const c = h('input', { type: 'checkbox', checked: on.has(t.value), disabled: !!t.disabled });
       c.addEventListener('change', () => { if (c.checked) on.add(t.value); else on.delete(t.value); say(); });
       return h('label', { class: `menu-item ${t.disabled ? 'off' : ''}` }, c, h('span', null, h('b', null, t.label)), t.hint ? h('small', null, t.hint) : null);
     })]));
     const before = [...on].join('|');
-    const close = () => { el.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); if ([...on].join('|') !== before) change(); };
+    const close = () => { shut = null; el.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); if ([...on].join('|') !== before) change(); };
     const out = (e: Event) => { if (!el.contains(e.target as Node)) { if (btn.contains(e.target as Node)) btn.addEventListener('click', (q) => q.stopImmediatePropagation(), { once: true, capture: true }); close(); } };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Tab') { close(); btn.focus(); return; } if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } };
     document.body.append(el);
+    shut = close;
     btn.setAttribute('aria-expanded', 'true');
     const r = btn.getBoundingClientRect(), t = el.getBoundingClientRect();
     el.style.width = `${Math.max(210, r.width)}px`;

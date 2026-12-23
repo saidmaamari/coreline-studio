@@ -5,7 +5,7 @@ initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
 import { state, type ModelEntry } from './state';
-import { ask, clear, download, h, modal, pickFiles, toast } from './ui/dom';
+import { ask, clear, download, dropQuestions, h, modal, pickFiles, toast } from './ui/dom';
 import { heroArt } from './ui/hero';
 import { bindDeleteKeys } from './ui/remove';
 import { openImport, pickTables } from './ui/importer';
@@ -262,15 +262,17 @@ section.onDraw = () => { setView('map'); setTimeout(() => plan.startDraw(), 60);
 looks.names = looks.names;
 
 // The layer panel can be put away for more room; on a small screen it starts that way.
+const small = () => innerWidth <= 900;
 const layersBtn = tip(h('button', { class: 'icon-btn panel-toggle', onclick: () => showLayers(document.body.classList.contains('layers-off')) }, icon('panel', 20)), 'Layers', 'Show or hide the layer panel.');
 function showLayers(on: boolean, keep = true) {
+  if (on && small() && state.project && toolOnScreen()) setTool(null); // one panel at a time on a small screen
   document.body.classList.toggle('layers-off', !on);
   layersBtn.setAttribute('aria-pressed', String(on));
   if (keep) { try { localStorage.setItem('cs.layers', on ? '1' : '0'); } catch { /* storage may be blocked */ } }
   if (state.project && !layout.shown) requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
 }
 tabBar.append(layersBtn);
-{ let kept: string | null = null; try { kept = localStorage.getItem('cs.layers'); } catch { /* storage may be blocked */ } showLayers(kept ? kept === '1' : innerWidth > 900, false); }
+{ let kept: string | null = null; try { kept = localStorage.getItem('cs.layers'); } catch { /* storage may be blocked */ } showLayers(kept ? kept === '1' : !small(), false); }
 
 for (const v of VIEWS) {
   viewHost.append(v.el);
@@ -331,6 +333,7 @@ function syncShell() {
 function setTool(t: ToolKey | null) {
   const was = state.tool;
   state.tool = t;
+  if (t && small()) showLayers(false, false);
   if (t === 'plan') {
     placing = true;
     // Show what the holes are being planned against.
@@ -536,7 +539,9 @@ function logoSvg(): SVGSVGElement {
 }
 
 // ---------- Wiring ----------
+let asking: Project | null = null;
 state.on('project', () => {
+  if (state.project !== asking) { asking = state.project; dropQuestions(); }
   const has = !!state.project;
   document.body.classList.toggle('has-project', has);
   projectTitle.textContent = state.project?.name ?? '';
@@ -579,6 +584,7 @@ document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.include
 document.addEventListener('drop', (e) => {
   if (!e.dataTransfer?.files.length || (e.target as HTMLElement).closest('.dropzone')) return;
   e.preventDefault();
+  if (document.querySelector('.modal-wrap')) return; // finish the open window first
   const files = [...e.dataTransfer.files];
   const layerFiles = files.filter((f) => isLayerFile(f.name));
   if (layerFiles.length) { void importLayerFiles(layerFiles); if (layerFiles.length === files.length) return; }

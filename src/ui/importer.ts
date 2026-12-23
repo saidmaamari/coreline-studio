@@ -86,7 +86,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
       return h('label', { class: `field small ${map.fields[fk] === undefined && !optional ? 'missing' : ''}` }, h('span', { class: 'field-label' }, FIELD_LABEL[fk] + (optional ? '' : ' *')), s);
     }));
     let dataCols: HTMLElement | null = null;
-    if (['assay', 'lithology', 'interval', 'collar'].includes(map.kind)) {
+    if (['assay', 'lithology', 'interval', 'collar'].includes(map.kind) && raw.headers.length > Object.values(map.fields).filter((v) => v !== undefined).length) {
       const used = new Set(Object.entries(map.fields).filter(([, v]) => v !== undefined).map(([, v]) => v as number));
       dataCols = h('div', { class: 'data-cols' }, h('span', { class: 'field-label' }, map.kind === 'collar' ? 'Extra columns to keep' : 'Data columns'),
         ...raw.headers.map((hd, i) => {
@@ -98,7 +98,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
         }),
       );
     }
-    const nameIn = h('input', { type: 'text', value: map.name, style: 'width:160px' });
+    const nameIn = h('input', { type: 'text', value: map.name, style: 'width:160px', 'aria-label': 'Table name' });
     nameIn.addEventListener('input', () => { map.name = nameIn.value; });
     const preview = h('div', { class: 'preview' }, h('table', { class: 'grid mini' },
       h('thead', null, h('tr', null, ...raw.headers.map((x) => h('th', null, x)))),

@@ -8,7 +8,7 @@ import { r2 } from '../compare';
 import { hasDepth } from '../core/mine';
 import { areaFilter } from '../ui/areaFilter';
 import { state } from '../state';
-import { ask, download, fmt, h, modal, numInput, select, toast } from '../ui/dom';
+import { ask, download, fluid, fmt, h, keepFocus, modal, numInput, select, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
 import { renderStructures } from './structures';
@@ -73,7 +73,9 @@ export class DataView {
   open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
   get page_(): Section { return this.section; }
 
-  render() {
+  render() { keepFocus(this.top, () => this.draw()); }
+
+  private draw() {
     const p = state.project;
     this.top.replaceChildren();
     this.tabs.replaceChildren();
@@ -165,7 +167,7 @@ export class DataView {
     modal('Edit your original data?', h('div', null,
       h('p', null, 'Editing changes the data stored in this project (collars, surveys, assays, logging). Your imported files on disk are not touched.'),
       h('p', null, 'Changes are only applied when you press ', h('b', null, 'Save changes'), '. You can discard them at any time before that.'),
-      h('p', { class: 'hint' }, 'Tip: use Export project first if you want a backup copy.'),
+      h('p', { class: 'hint' }, 'Tip: use Save to file first if you want a backup copy.'),
     ), [
       { label: 'Cancel', onClick: () => {} },
       { label: 'Yes, turn on editing', primary: true, onClick: () => { this.editing = true; this.render(); } },
@@ -223,7 +225,7 @@ export class DataView {
     const per = 200;
     const pages = Math.max(1, Math.ceil(rows.length / per));
     this.page = Math.min(this.page, pages - 1);
-    const search = h('input', { type: 'search', placeholder: 'Filter by hole ID…', value: this.filter });
+    const search = h('input', { type: 'search', placeholder: 'Filter by hole ID…', 'aria-label': 'Filter by hole ID', value: this.filter });
     search.addEventListener('input', () => { this.filter = search.value; this.page = 0; this.render(); const s2 = this.body.querySelector('input[type=search]') as HTMLInputElement | null; s2?.focus(); s2?.setSelectionRange(s2.value.length, s2.value.length); });
     const name = this.active === 'collars' ? 'collars' : this.active === 'surveys' ? 'surveys' : p.tables.find((t) => t.id === this.active)?.name ?? 'table';
     const tools = h('div', { class: 'table-tools' },
@@ -247,6 +249,7 @@ export class DataView {
     }
     const slice = rows.slice(this.page * per, (this.page + 1) * per);
     const key = this.active;
+    const right = g.headers.map((_, i) => g.numeric[i] || (slice.some((r) => typeof r.cells[i] === 'number') && slice.every((r) => r.cells[i] === null || typeof r.cells[i] === 'number')));
     const body = h('tbody');
     for (const r of slice) {
       const delKey = `${key}:${r.idx}`;
@@ -257,7 +260,7 @@ export class DataView {
         r.cells.forEach((c, ci) => {
           const pk = `${key}:${r.idx}:${ci}`;
           const val = this.pending.has(pk) ? this.pending.get(pk)! : c;
-          const inp = h('input', { class: `cell-input ${this.pending.has(pk) ? 'changed' : ''} ${g.numeric[ci] ? 'num' : ''}`, value: val === null ? '' : String(val), disabled: deleted });
+          const inp = h('input', { class: `cell-input ${this.pending.has(pk) ? 'changed' : ''} ${right[ci] ? 'num' : ''}`, value: val === null ? '' : String(val), disabled: deleted });
           inp.addEventListener('change', () => {
             const raw = inp.value.trim();
             let v: CellValue = raw === '' ? null : raw;
@@ -281,7 +284,6 @@ export class DataView {
       }
       body.append(tr);
     }
-    const right = g.headers.map((_, i) => g.numeric[i] || (!this.editing && slice.some((r) => typeof r.cells[i] === 'number') && slice.every((r) => r.cells[i] === null || typeof r.cells[i] === 'number')));
     const table = h('table', { class: `grid ${this.editing ? 'editing' : ''}` },
       h('thead', null, h('tr', null, this.editing ? h('th', null, '') : null, ...g.headers.map((x, i) => h('th', { class: right[i] ? 'num' : '' }, x)))),
       body,
@@ -295,7 +297,7 @@ export class DataView {
     const counts = { error: 0, warning: 0, info: 0 };
     for (const i of issues) counts[i.severity]++;
     this.body.append(
-      h('div', { class: 'issue-summary' }, h('span', { class: 'pill error' }, `${counts.error} errors`), h('span', { class: 'pill warning' }, `${counts.warning} warnings`), h('span', { class: 'pill info' }, `${counts.info} notes`)),
+      h('div', { class: 'issue-summary' }, h('span', { class: `pill ${counts.error ? 'error' : ''}` }, `${counts.error} errors`), h('span', { class: `pill ${counts.warning ? 'warning' : ''}` }, `${counts.warning} warnings`), h('span', { class: `pill ${counts.info ? 'info' : ''}` }, `${counts.info} notes`)),
       issues.length === 0 ? h('div', { class: 'empty' }, 'No problems found.') :
         h('div', { class: 'table-scroll' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, h('th', null, 'Severity'), h('th', null, 'Table'), h('th', null, 'Hole'), h('th', null, 'Issue'))),
           h('tbody', null, ...issues.slice(0, 2000).map((i) => { const tr = h('tr', null, h('td', null, h('span', { class: `pill ${i.severity}` }, i.severity)), h('td', null, i.table), h('td', null, i.holeId ?? ''), h('td', null, i.message)); if (i.holeId) tr.addEventListener('click', () => state.select(i.holeId)); return tr; })))),
@@ -338,7 +340,7 @@ export class DataView {
     const focusVals = samples.filter((s) => !a.focus || (s.group ?? '(not logged)') === a.focus).map((s) => s.value);
     grid.append(h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, `Distribution of ${gf.label}${a.focus ? ` in ${a.focus}` : ''}`, a.focus ? h('button', { class: 'btn link', onclick: () => { a.focus = null; rerender(); } }, 'show all') : null),
-      histogramSvg(focusVals, a.log, a.cut, a.grade),
+      fluid((w) => histogramSvg(focusVals, a.log, a.cut, a.grade, w)),
       h('div', { class: 'hint' }, `${focusVals.length} samples · median ${fmt(numericStats(focusVals).p50, 3)}${unit} · dashed line = cut-off ${a.cut}${unit}`),
     ));
     // Group table
@@ -475,8 +477,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
   return e;
 }
 
-function histogramSvg(values: number[], log: boolean, cut: number, ref: string): SVGSVGElement {
-  const W = 520, H = 180, pad = 26;
+function histogramSvg(values: number[], log: boolean, cut: number, ref: string, W: number): SVGSVGElement {
+  const H = Math.max(120, Math.min(200, W * 0.42)), pad = 26;
   const { edges, counts } = histogram(values, 30, log);
   const max = Math.max(1, ...counts);
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Histogram' });

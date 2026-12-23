@@ -2,7 +2,7 @@ import { blankCheck, buildQc, crmCheck, DUP_LABEL, dupCheck, failedBatches, type
 import { demoQcCsv, DEMO_CRMS } from '../demo/synth';
 import { parseFile, parseText } from '../io/parse';
 import { state } from '../state';
-import { ask, download, fmt, h, numInput, select, toast } from '../ui/dom';
+import { ask, download, fluid, fmt, h, numInput, select, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 
 let element = '';
@@ -112,7 +112,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
         ),
         !(ct.sd > 0) ? h('div', { class: 'warn' }, 'Type the certified value and standard deviation from the CRM certificate to check these results.') :
           h('div', { class: 'hint' }, `Mean ${fmt(r.mean, 3)} · bias ${Number.isFinite(r.biasPct) ? r.biasPct.toFixed(1) : '–'}% · ${r.pass} pass · ${r.warn} warning · ${r.fail} fail`),
-        controlChart(r.points.map((pt) => ({ y: pt.value, status: pt.status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), ct.sd > 0 ? ct.value : null, ct.sd > 0 ? ct.sd : null),
+        fluid((w) => controlChart(w, r.points.map((pt) => ({ y: pt.value, status: pt.status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), ct.sd > 0 ? ct.value : null, ct.sd > 0 ? ct.sd : null)),
       ));
     }
     if (!crms.length) wrap.append(h('div', { class: 'empty' }, 'No CRM (standard) rows found in the QC file.'));
@@ -121,7 +121,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
       h('div', { class: 'panel-head' }, h('b', null, `Blanks · ${element}`), h('span', { class: 'spacer' }),
         h('label', { class: 'inline' }, 'Fail above', numInput(bl.limit, (v) => { qc.blankLimit[element] = v; state.touch(); rerender(); }, { style: 'width:80px' }))),
       h('div', { class: 'hint' }, `${bl.fails} of ${bl.points.length} blanks above the limit. Default limit = 5 × the smallest reported value (≈ detection limit).`),
-      controlChart(bl.points.map((pt) => ({ y: pt.value, status: (pt.fail ? 'fail' : 'pass') as Status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), null, null, bl.limit),
+      fluid((w) => controlChart(w, bl.points.map((pt) => ({ y: pt.value, status: (pt.fail ? 'fail' : 'pass') as Status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), null, null, bl.limit)),
     ));
   } else if (sub === 'dup') {
     if (!dups.length) wrap.append(h('div', { class: 'empty' }, 'No duplicate rows found (or their original samples are missing from the file).'));
@@ -134,7 +134,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     }
   } else {
     wrap.append(fb.length
-      ? h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
+      ? h('div', { class: 'table-scroll short' }, h('table', { class: 'grid' },
         h('thead', null, h('tr', null, h('th', null, 'Batch'), h('th', null, 'Problems'), h('th', null, 'Holes in this batch'))),
         h('tbody', null, ...fb.map((b) => h('tr', null, h('td', null, b.batch), h('td', null, b.reasons.join('; ')), h('td', null, b.holes.join(', ') || 'None')))),
       ))
@@ -143,8 +143,8 @@ export function renderQaqc(rerender: () => void): HTMLElement {
   return wrap;
 }
 
-function controlChart(points: { y: number; status: Status; label: string }[], center: number | null, sd: number | null, limit?: number): SVGSVGElement {
-  const W = 720, H = 200, pl = 48, pb = 18;
+function controlChart(W: number, points: { y: number; status: Status; label: string }[], center: number | null, sd: number | null, limit?: number): SVGSVGElement {
+  const H = 220, pl = 64, pb = 18;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart qc' });
   if (!points.length) return svg;
   const ys = points.map((p) => p.y);

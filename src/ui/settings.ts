@@ -51,7 +51,9 @@ export function openSettings(done: () => void, start: Page = 'project') {
       h('div', { class: 'hint', style: 'margin-top:8px' }, 'These two are for this browser, not for the project.')) },
   };
   const nav = h('div', { class: 'set-nav', role: 'tablist' }), host = h('div', { class: 'set-page' });
-  const go = (k: Page) => { nav.replaceChildren(...(Object.keys(pages) as Page[]).map((q) => h('button', { class: q === k ? 'active' : '', role: 'tab', 'aria-selected': String(q === k), onclick: () => go(q) }, pages[q].label))); host.replaceChildren(pages[k].el); };
+  const tabs = (Object.keys(pages) as Page[]).map((q) => ({ q, b: h('button', { role: 'tab', onclick: () => go(q) }, pages[q].label) }));
+  nav.append(...tabs.map((t) => t.b));
+  const go = (k: Page) => { for (const { q, b } of tabs) { b.classList.toggle('active', q === k); b.setAttribute('aria-selected', String(q === k)); } host.replaceChildren(pages[k].el); };
   preview(); go(start);
   const putBack = () => { setThemePref(theme0); looks.names = names0; };
   modal('Project settings', h('div', { class: 'set-body' }, nav, host), [

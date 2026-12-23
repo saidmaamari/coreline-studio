@@ -454,6 +454,7 @@ export class SectionView {
       }
     }
     const labels: { x: number; y: number; txt: string }[] = [];
+    const names: { x: number; y: number; txt: string; sel: boolean; alpha: number }[] = [];
     // Distance of each hole from the section plane: far holes are drawn first and faded,
     // so holes on the line stand out and neighbours projected from the corridor read as "behind".
     const halfW = this.mode === 'section' && state.section ? state.section.halfWidth : 1;
@@ -557,9 +558,7 @@ export class SectionView {
       // Label
       const lab = this.mode === 'level' ? (() => { const [u, v] = this.project(c.x, c.y, c.z); return [this.sx(u), this.sy(v)] as [number, number]; })() : first;
       if (lab && state.showLabels) {
-        ctx.font = sel ? '700 11px system-ui' : '10px system-ui';
-        ctx.fillStyle = sel ? cssVar('--c-hl') : cssVar('--c-text');
-        ctx.fillText(c.holeId, lab[0] + 4, lab[1] - 6);
+        names.push({ txt: c.holeId, x: lab[0] + 4, y: lab[1] - 6, sel, alpha: ctx.globalAlpha });
       }
       if (this.mode === 'level') {
         const [u, v] = this.project(c.x, c.y, c.z);
@@ -569,6 +568,19 @@ export class SectionView {
         ctx.arc(this.sx(u), this.sy(v), 2.5, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+    // Names after every hole, so no dot covers them; one that would cover another waits. The selected hole goes first.
+    const put: { x: number; y: number; w: number }[] = [];
+    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = cssVar('--bg-3d');
+    for (const q of names.sort((m, k) => Number(k.sel) - Number(m.sel) || k.alpha - m.alpha)) {
+      ctx.font = q.sel ? '700 12px system-ui' : '11px system-ui';
+      const w = ctx.measureText(q.txt).width;
+      if (put.some((r) => Math.abs(r.y - q.y) < 12 && q.x < r.x + r.w + 3 && r.x < q.x + w + 3)) continue;
+      put.push({ x: q.x, y: q.y, w });
+      ctx.globalAlpha = q.alpha;
+      ctx.strokeText(q.txt, q.x, q.y);
+      ctx.fillStyle = cssVar(q.sel ? '--c-hl' : '--c-text');
+      ctx.fillText(q.txt, q.x, q.y);
     }
     ctx.globalAlpha = 1;
     // Intercept annotations last so they sit on top

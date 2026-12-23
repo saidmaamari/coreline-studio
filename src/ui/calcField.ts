@@ -3,7 +3,7 @@ import { applyFormula, compileFormula, cuEqGoldFactor } from '../core/formula';
 import { toNumber } from '../core/intervals';
 import { fieldRef, type IntervalTable } from '../core/types';
 import { state } from '../state';
-import { ask, field, h, modal, numInput, select, toast } from './dom';
+import { ask, field, h, keepFocus, modal, numInput, select, toast } from './dom';
 import { icon } from './icons';
 
 type Preset = 'cueq' | 'ratio' | 'custom';
@@ -105,7 +105,7 @@ export function openCalcField(initialTable?: string): void {
             render();
           } }, icon('trash', 14))))) : null,
     ];
-    body.replaceChildren(...kids.filter((k): k is Node => k !== null));
+    keepFocus(body, () => body.replaceChildren(...kids.filter((k): k is Node => k !== null)));
     check();
   };
   render();

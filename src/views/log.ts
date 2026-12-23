@@ -19,6 +19,7 @@ export class LogView {
   private hits: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
   private picker: HTMLSelectElement;
   private empty: HTMLElement;
+  private none: HTMLElement;
   /** Set by the shell. */
   onDrawArea: () => void = () => {};
 
@@ -34,13 +35,17 @@ export class LogView {
       const i = state.selectedHole ? ids.indexOf(state.selectedHole) : -1;
       state.select(ids[(i + d + ids.length) % ids.length]);
     };
+    this.none = h('div', { class: 'empty-state hidden' }, h('div', { class: 'box' }, icon('log', 48),
+      h('h3', null, 'No holes to show'),
+      h('div', null, 'No hole fits the choice of holes and area.'),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => { if (state.inTeam) state.setInTeam(null); if (state.inArea) state.setInArea(null); } }, 'Show all holes'))));
     this.empty = h('div', { class: 'empty-state' }, h('div', { class: 'box' }, icon('log', 48),
       h('h3', null, 'Pick a hole to see its log'),
       h('div', null, 'Every column of the hole, drawn down its length. Choose one from the list above, or click a hole on the map, in 3D or on a section.'),
       h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => step(1) }, 'Open the first hole'))));
     this.el = h('div', { class: 'view log-view' },
-      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, icon('left', 12), 'Previous'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next', icon('right', 12)), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
-      h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.tip), this.side));
+      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, icon('left', 12), 'Previous'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next', icon('right', 12)), h('span', { class: 'spacer' }), h('span', { class: 'hint mouse-hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
+      h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.none, this.tip), this.side));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     state.on('selection', () => { this.resetDepth(); this.draw(); });
     state.on('project', () => { this.resetDepth(); this.draw(); });
@@ -111,7 +116,8 @@ export class LogView {
     this.hits = [];
     this.renderSide();
     const id = state.selectedHole;
-    this.empty.classList.toggle('hidden', !!id && !!state.project);
+    const bare = !this.ids().length;
+    this.empty.classList.toggle('hidden', bare || (!!id && !!state.project)); this.none.classList.toggle('hidden', !bare || !!id);
     if (!id || !state.project) return;
     const top = 46, bottom = H - 10;
     const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);

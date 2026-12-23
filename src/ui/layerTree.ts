@@ -68,20 +68,21 @@ export class LayerTree {
 
   render(keepProps = false) {
     if (!state.project) { this.tree.replaceChildren(); this.props.replaceChildren(); return; }
+    const box = document.activeElement instanceof HTMLInputElement && document.activeElement.type === 'checkbox';
     const focus = (document.activeElement as HTMLElement)?.closest?.('.tree') ? (document.activeElement as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id : null;
     const top = this.tree.scrollTop;
     // A model that has just come on screen becomes the selected layer.
     const live = state.activeModel(), id = live?.visible && live.result ? live.id : null;
-    if (id !== this.shown) { if (id) this.sel = id; else if (this.sel === this.shown) this.sel = 'drill'; this.shown = id; }
+    if (id !== this.shown) { if (id) { this.sel = id; if (state.target && !state.isTarget('model', id)) state.setTarget(null); } else if (this.sel === this.shown) this.sel = 'drill'; this.shown = id; }
     this.nodes.clear();
     this.tree.replaceChildren(...this.build().map((n) => this.row(n, 0)));
     this.tree.scrollTop = top;
-    if (focus) this.tree.querySelector<HTMLElement>(`[data-id="${CSS.escape(focus)}"] > .tree-row > .tree-name`)?.focus({ preventScroll: true });
+    if (focus) this.tree.querySelector<HTMLElement>(`[data-id="${CSS.escape(focus)}"] > .tree-row > ${box ? 'input[type=checkbox]' : '.tree-name'}`)?.focus({ preventScroll: true });
     if (!keepProps) this.renderProps();
   }
 
   private renderProps() {
-    const lit = [...this.nodes.values()].find((q) => q.target && this.isSel(q)), n = lit ?? (this.sel ? this.nodes.get(this.sel) : null), top = this.props.scrollTop;
+    const t = state.target, lit = t ? [...this.nodes.values()].find((q) => q.target?.kind === t.kind && ('id' in t ? 'id' in q.target && q.target.id === t.id : true)) : undefined, n = lit ?? (this.sel ? this.nodes.get(this.sel) : null), top = this.props.scrollTop;
     this.props.classList.toggle('hidden', !n?.props);
     this.props.replaceChildren(...(n?.props ? [h('div', { class: 'props-head' }, n.icon ? icon(n.icon, 18) : null, h('b', null, n.name)), n.props()] : []));
     this.props.scrollTop = top;
@@ -136,7 +137,7 @@ export class LayerTree {
     const exp: Node_[] = n.exp ? [holesOf('exp')] : [], gc: Node_[] = [];
     const display: Node_[] = [
       { id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
-      { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.emit('view'); state.emit('style'); }, props: () => this.stripProps() }];
+      { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.setTarget(null); state.emit('view'); state.emit('style'); }, props: () => this.stripProps() }];
     const types = state.structureTypes();
     if (types.length) exp.push({ id: 'struct', name: 'Structures', target: { kind: 'structures' }, remove: () => removeTarget({ kind: 'structures' }), icon: 'disc', on: state.showStructures, count: String(p.structures?.rows.length ?? 0), what: 'Discs in 3D and ticks on sections, tilted as measured in the core',
       set: (v) => { state.showStructures = v; if (v) this.open.add('struct'); state.emit('structures'); },

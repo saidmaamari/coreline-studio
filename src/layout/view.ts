@@ -4,7 +4,7 @@ import { state } from '../state';
 import { newId } from '../store/db';
 import { download, field, h, modal, numInput, pickFiles, select, toast } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
-import { menu } from '../ui/menu';
+import { closeMenu, menu } from '../ui/menu';
 import { bindPointer, boxTakes } from '../ui/move';
 import { clearOffers, isTyping } from '../ui/remove';
 import { jpegPdf } from '../io/mineExport';
@@ -126,7 +126,7 @@ export class LayoutView {
   private rename(id: string) {
     const l = this.list.find((q) => q.id === id);
     if (!l) return;
-    document.querySelector('.menu')?.remove();
+    closeMenu();
     const i = h('input', { type: 'text', value: l.name });
     modal('Rename layout', field('Name', i), [{ label: 'Cancel', onClick: () => {} }, { label: 'Save', primary: true, onClick: () => { l.name = i.value.trim() || l.name; state.touch(); this.renderTabs(); } }]);
     i.focus(); i.select();
@@ -345,7 +345,9 @@ export class LayoutView {
       const on = this.sel.has(id), one = on && this.sel.size === 1 && this.inside !== id;
       b.el.classList.toggle('sel', on); b.el.classList.toggle('inside', this.inside === id);
       b.el.querySelectorAll('.lay-h').forEach((x) => x.remove());
-      if (one) b.el.append(...SIDES.map((s) => h('i', { class: `lay-h ${s}`, 'data-side': s })));
+      const slim = b.el.offsetHeight < 40, thin = b.el.offsetWidth < 40; // no side handles where they would cover the item
+      b.el.classList.toggle('small', slim || thin);
+      if (one) b.el.append(...SIDES.filter((s) => !(slim && (s === 'e' || s === 'w')) && !(thin && (s === 'n' || s === 's'))).map((s) => h('i', { class: `lay-h ${s}`, 'data-side': s })));
     }
     const m = this.insideMap();
     this.stage.classList.toggle('in-map', !!m);

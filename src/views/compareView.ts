@@ -77,7 +77,7 @@ export class CompareView {
     const g = c.unit || 'grade';
     return h('div', { class: 'compare-table' },
       h('table', { class: 'grid' },
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, `${c.field}, ${c.span}`)), ...[`${shortName(c.a.name)}, ${unit}`, ...(graded ? [g] : []), `${shortName(c.b.name)}, ${unit}`, ...(graded ? [g] : []), `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, `${c.field}, ${c.span}`)), ...[`${shortName(c.a.name, 26)}, ${unit}`, ...(graded ? [g] : []), `${shortName(c.b.name, 26)}, ${unit}`, ...(graded ? [g] : []), `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
         h('tbody', null, ...c.rows.map((r) => row(r)), row(c.ore, true),
           Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, c.fair ? 'Left out: air, or not in both models, m³' : 'No blocks (air or not estimated), m³'), num(int(ma)), graded && num(''), num(int(mb)), graded && num(''), num(''), num('')) : null)),
       h('div', { class: 'table-foot' },
