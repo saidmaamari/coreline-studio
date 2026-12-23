@@ -3,7 +3,7 @@ import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } fro
 
 initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
-import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
+import { deleteProject, deserialiseProject, listProjects, loadProject, newId, serialiseProject, type ProjectSummary } from './store/db';
 import { state, type ModelEntry } from './state';
 import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
 import { bindDeleteKeys } from './ui/remove';
@@ -77,13 +77,20 @@ function supportButton(): HTMLElement {
 
 function saveBadge(): HTMLElement {
   const el = h('span', { class: 'save-badge project-only', role: 'status', 'aria-live': 'polite' });
+  let warned = false; // once per run of failures, not on every edit
   const sync = () => {
     const st = state.saveStatus;
     el.className = `save-badge project-only ${st}`;
     el.textContent = st === 'saving' ? 'Saving…' : st === 'error' ? '⚠ Not saved' : '✓ Saved';
-    el.title = st === 'error' ? 'Could not save to this browser. Use Save to file to keep a copy' : 'Your data, colours and models are saved automatically in this browser';
+    el.title = st === 'error' ? `${state.saveProblem ?? 'Could not save to this browser.'} Use Save to file to keep a copy` : 'Your data, colours and models are saved automatically in this browser';
   };
-  state.on('save', sync);
+  state.on('save', () => {
+    sync();
+    if (state.saveStatus === 'saved') warned = false;
+    if (state.saveStatus !== 'error' || warned) return;
+    warned = true;
+    toast(`Not saved. ${state.saveProblem} Your latest work will be lost when you close this tab, so save it to a file.`, 'error', 20000, { label: 'Save to file', run: exportProject });
+  });
   sync();
   return el;
 }
@@ -410,7 +417,7 @@ function renderLegendAll() {
 // ---------- Welcome / projects ----------
 async function renderWelcome() {
   clear(welcome);
-  const list = await listProjects();
+  const list = await savedProjects();
   welcome.append(
     h('div', { class: 'welcome-card' },
       h('div', { class: 'welcome-hero' },
@@ -432,8 +439,8 @@ async function renderWelcome() {
       list.length ? h('div', { class: 'recent' }, h('h3', null, 'Recent projects on this computer'), ...list.slice(0, 8).map((s) =>
         h('div', { class: 'recent-row' },
           h('button', { class: 'link', onclick: () => void openProject(s.id) }, s.name),
-          h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleDateString()}`),
-          h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); void renderWelcome(); } } }, '🗑'),
+          h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleDateString()}${s.unsaved ? ' · not saved' : ''}`),
+          h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await removeProject(s.id); void renderWelcome(); } } }, '🗑'),
         ))) : null,
     ),
   );
@@ -447,7 +454,7 @@ function welcomeFooter(): HTMLElement {
 
 async function loadDemo() {
   const p = await buildDemo();
-  await saveProject(p);
+  await state.save(p);
   state.setProject(p);
   toast('Demo loaded: a reserve model from exploration, and a grade control model from the mine. Open Compare to see them together', 'ok');
 }
@@ -467,12 +474,23 @@ async function renewDemo(old: Project): Promise<Project> {
   const others = ((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve' && m.id !== 'demo-gc');
   for (const m of others) { m.visible = false; m.role = undefined; if (m.name === 'Grade control model') m.name = 'My earlier model'; }
   p.models = [...(p.models ?? []), ...others];
-  await saveProject(p);
+  await state.save(p);
   return p;
 }
 
+async function savedProjects(): Promise<ProjectSummary[]> {
+  try { return await listProjects(); } catch (e) { console.error(e); toast('Could not read the projects saved in this browser. Reload the page to try again.', 'error', 8000); return []; }
+}
+
+async function removeProject(id: string) {
+  try { await deleteProject(id); } catch (e) { console.error(e); toast('Could not delete this project', 'error'); return; }
+  if (state.project?.id === id) state.setProject(null);
+  else if (state.saveStatus === 'error') state.touch(); // there may be room now
+}
+
 async function openProject(id: string) {
-  const p = await loadProject(id);
+  let p: Project | null;
+  try { p = await loadProject(id); } catch (e) { console.error(e); toast('Could not read this project. Reload the page to try again.', 'error', 8000); return; }
   if (!p) { toast('Project not found', 'error'); return; }
   if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo now has both teams: exploration with the reserve model, and grade control with its own holes and model', 'ok', 8000); return; }
   state.setProject(p);
@@ -483,7 +501,7 @@ async function openProjectFile() {
   if (!f) return;
   try {
     const p = await deserialiseProject(f);
-    await saveProject(p);
+    await state.save(p);
     state.setProject(p);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not open file', 'error');
@@ -491,12 +509,12 @@ async function openProjectFile() {
 }
 
 async function showProjects() {
-  const list = await listProjects();
+  const list = await savedProjects();
   const body = h('div', { class: 'proj-list' },
     ...list.map((s) => h('div', { class: 'recent-row' },
       h('button', { class: 'link', onclick: () => { void openProject(s.id); close(); } }, s.name),
-      h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleString()}`),
-      h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); close(); if (state.project?.id === s.id) state.setProject(null); void showProjects(); } } }, '🗑'),
+      h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleString()}${s.unsaved ? ' · not saved' : ''}`),
+      h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await removeProject(s.id); close(); void showProjects(); } } }, '🗑'),
     )),
     list.length ? null : h('div', { class: 'hint' }, 'No saved projects yet.'),
   );
@@ -566,7 +584,7 @@ document.addEventListener('drop', (e) => {
   if (layerFiles.length) { void importLayerFiles(layerFiles); if (layerFiles.length === files.length) return; }
   const rest = files.filter((f) => !isLayerFile(f.name));
   if (rest.length === 1 && rest[0].name.endsWith('.json')) {
-    void deserialiseProject(rest[0]).then(async (p) => { await saveProject(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
+    void deserialiseProject(rest[0]).then(async (p) => { await state.save(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
   } else openImport(rest);
 });
 
@@ -574,4 +592,4 @@ try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.k
 document.body.classList.remove('has-project');
 void renderWelcome();
 // Reopen the most recent project
-void listProjects().then((l) => { if (l.length && !state.project) void openProject(l[0].id); });
+void savedProjects().then((l) => { if (l.length && !state.project) void openProject(l[0].id); });

@@ -740,7 +740,7 @@ button.caret { cursor: pointer; } button.caret:hover { color: var(--text); }
 .lp-bench div { display: flex; flex-direction: column; } .lp-bench span { padding: 3px 10px; background: var(--bg-3); font-size: 12px; font-variant-numeric: tabular-nums; } .lp-bench span + span { border-top: 1px dashed var(--line-2); }
 
 @media (max-width: 1500px) { .privacy { display: none; } }
-@media (max-width: 1180px) { .brand-name, .save-badge, .theme-btn span, .support-btn span { display: none; } .theme-btn { min-width: 0; } }
+@media (max-width: 1180px) { .brand-name, .save-badge:not(.error), .theme-btn span, .support-btn span { display: none; } .theme-btn { min-width: 0; } }
 @media (max-width: 900px) {
   .topbar { flex-wrap: wrap; height: auto; padding-top: 6px; row-gap: 4px; }
   .ribbon-tabs { order: 9; width: 100%; height: 36px; margin: 0; overflow-x: auto; }
