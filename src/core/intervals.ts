@@ -1,16 +1,28 @@
 import { inReach, positionAt } from './desurvey';
 import type { CellValue, HolePath, Intercept, IntervalRow, IntervalTable, Sample3D } from './types';
 
+/**
+ * Number written as text. A comma is a thousands separator only where it can be one (1,250 or 12,500.5);
+ * otherwise it is a decimal comma (0,45). `decimalComma`: the file is known to use decimal commas.
+ */
+export function parseNumber(s: string, decimalComma = false): number | null {
+  let t = s.trim();
+  if (/^[-+]?\d{1,3}(\.\d{3})+,\d+$/.test(t)) t = t.replace(/\./g, '').replace(',', '.'); // 1.250,5
+  else if (!decimalComma && /^[-+]?\d{1,3}(,\d{3})+(\.\d*)?$/.test(t) && !/^[-+]?0/.test(t)) t = t.replace(/,/g, '');
+  else if (/^[-+]?\d*,\d+(e[-+]?\d+)?$/i.test(t)) t = t.replace(',', '.');
+  if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function toNumber(v: CellValue | undefined): number | null {
   if (v === null || v === undefined) return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   const s = String(v).trim();
   if (s === '') return null;
-  // Below detection limit like "<0.01" -> half detection limit
-  const bdl = /^<\s*([0-9.]+)$/.exec(s);
-  if (bdl) return parseFloat(bdl[1]) / 2;
-  const n = Number(s.replace(/,/g, ''));
-  return Number.isFinite(n) ? n : null;
+  // Below detection, "<0.01": half the limit. Above the lab's range, ">10": the limit itself, the least it can be.
+  const n = parseNumber(s.replace(/^[<>]\s*/, ''));
+  return n !== null && s[0] === '<' ? n / 2 : n;
 }
 
 export function groupByHole(rows: IntervalRow[]): Map<string, IntervalRow[]> {
@@ -128,6 +140,10 @@ interface Seg {
   v: number | null;
 }
 
+/**
+ * Runs of ore. Ground without a result counts as zero grade and as dilution. A run is only carried on over
+ * dilution while its average stays at or above the cut-off, so poor ground never costs a run that stands alone.
+ */
 function aggregate(segs: Seg[], p: { cutoff: number; minLength: number; maxDilution: number }): Omit<Intercept, 'holeId' | 'includes'>[] {
   const res: Omit<Intercept, 'holeId' | 'includes'>[] = [];
   let i = 0;
@@ -137,36 +153,22 @@ function aggregate(segs: Seg[], p: { cutoff: number; minLength: number; maxDilut
       continue;
     }
     // Start of a run.
-    let lastGood = i;
-    let dil = 0;
-    let j = i + 1;
-    while (j < segs.length) {
-      const s = segs[j];
-      const gap = s.from - segs[j - 1].to;
-      if (gap > 0.01) dil += gap; // unsampled gap counts as dilution
-      if (s.v !== null && s.v >= p.cutoff) {
-        lastGood = j;
-        dil = 0;
-      } else {
-        dil += s.to - s.from;
-      }
-      if (dil > p.maxDilution) break;
-      j++;
-    }
-    // Trim trailing dilution: run is i..lastGood
-    let len = 0;
-    let gm = 0;
-    for (let k = i; k <= lastGood; k++) {
-      const l = segs[k].to - segs[k].from;
-      len += l;
-      gm += l * (segs[k].v ?? 0);
-    }
     const from = segs[i].from;
-    const to = segs[lastGood].to;
-    const grade = len > 0 ? gm / len : 0;
-    if (to - from >= p.minLength - 1e-9 && grade >= p.cutoff) {
-      res.push({ from, to, length: to - from, grade, gramMetres: grade * (to - from) });
+    let lastGood = i, dil = 0, end = from, sum = 0, metal = 0, to = segs[i].to;
+    for (let j = i; j < segs.length; j++) {
+      const s = segs[j], start = Math.max(s.from, end); // overlapping results are not counted twice
+      if (start - end > 0.01) dil += start - end;
+      if (dil > p.maxDilution + 1e-9) break;
+      const l = Math.max(0, s.to - start);
+      end = Math.max(end, s.to);
+      if (s.v !== null) sum += l * s.v;
+      if (s.v !== null && s.v >= p.cutoff) {
+        dil = 0;
+        if (sum >= p.cutoff * (end - from) - 1e-9) { lastGood = j; metal = sum; to = end; }
+      } else dil += l;
+      if (dil > p.maxDilution + 1e-9) break;
     }
+    if (to - from >= p.minLength - 1e-9 && to > from) res.push({ from, to, length: to - from, grade: metal / (to - from), gramMetres: metal });
     i = lastGood + 1;
   }
   return res;

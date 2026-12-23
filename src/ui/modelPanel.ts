@@ -64,7 +64,14 @@ const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
 /** Fewer samples than this cannot carry a model. */
 const LEAST = 5;
 /** Way of estimating. Models built with an older one say so. */
-const METHOD = 'v2';
+const METHOD = 'v3';
+
+/** One number that changes when any of the values, their places or their order do. */
+function fingerprint(...lists: ArrayLike<number>[]): number {
+  let k = 7;
+  for (const l of lists) for (let i = 0; i < l.length; i++) k = (k * 31 + Math.round((l[i] || 0) * 1e4)) % 4294967291;
+  return k;
+}
 
 export class ModelPanel {
   readonly el: HTMLElement;
@@ -139,26 +146,35 @@ export class ModelPanel {
   }
   private per(p: Plan, ref: string): Settings {
     const s = (p.per[ref] ??= this.defaults(ref, p.team));
-    if (s.v !== 2) { // settings from before directions were tested hole against hole: keep only what the user chose
+    if ((s.v ?? 1) < 2) { // settings from before directions were tested hole against hole: keep only what the user chose
       const d = this.defaults(ref, p.team), a = s.anisoSet ? JSON.stringify(this.shape(ref, s, p)) === JSON.stringify(s.aniso) : true;
       if (a) s.anisoSet = false;
       if (s.neighbours === 16) s.neighbours = d.neighbours;
       if (s.maxDist === Math.round(Math.max(20, state.holeSpacing() * 1.6))) s.maxDist = d.maxDist;
-      s.perHole ??= d.perHole; s.v = 2;
+      s.perHole ??= d.perHole;
+    }
+    if ((s.v ?? 1) < 3) { // rock codes used to be composited to the usual logged length, which wiped out thin units
+      if (this.kindOf(ref) === 'geology' && s.composite === Math.max(1, Math.round(this.usualLength(ref, p.team)))) s.composite = this.defaults(ref, p.team).composite;
+      s.v = 3;
     }
     return s;
   }
   private kindOf(ref: string): Kind { return state.field(ref)?.kind === 'categorical' ? 'geology' : 'grade'; }
 
-  private defaults(ref: string, team: Plan['team'] = 'all'): Settings {
+  /** Median length of the intervals of a column. */
+  private usualLength(ref: string, team: Plan['team']): number {
     const f = state.field(ref), lens: number[] = [];
     for (const r of f?.table.rows ?? []) { if (team !== 'all' && state.teamOf(r.holeId) !== team) continue; if (lens.push(r.to - r.from) >= 5000) break; }
     lens.sort((a, b) => a - b);
-    const med = lens[Math.floor(lens.length / 2)] ?? 2;
+    return lens[Math.floor(lens.length / 2)] ?? 2;
+  }
+
+  private defaults(ref: string, team: Plan['team'] = 'all'): Settings {
+    const med = Math.max(1, Math.round(this.usualLength(ref, team)));
     return {
       method: 'ok',
-      composite: Math.max(1, Math.round(med)),
-      v: 2,
+      composite: this.kindOf(ref) === 'geology' ? Math.min(2, med) : med, // logged units can be long, but the thin ones between them must survive
+      v: 3,
       neighbours: 12,
       perHole: 3,
       maxDist: Math.round(Math.max(15, state.holeSpacing(team === 'all' ? undefined : team) * 1.1)),
@@ -387,17 +403,23 @@ export class ModelPanel {
   /** The one block grid every column of the model is estimated on. */
   private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
     const imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, reach = -Infinity;
     for (const { smp, s } of all) {
       const pad = s.maxDist; // room for all the ground within reach, so no side is cut flat
       for (let i = 0; i < smp.xs.length; i++) {
         const [x, y] = ref ? toGrid(ref, smp.xs[i], smp.ys[i]) : [smp.xs[i], smp.ys[i]];
         minX = Math.min(minX, x - pad); maxX = Math.max(maxX, x + pad);
         minY = Math.min(minY, y - pad); maxY = Math.max(maxY, y + pad);
-        minZ = Math.min(minZ, smp.zs[i] - pad);
+        minZ = Math.min(minZ, smp.zs[i] - pad); reach = Math.max(reach, smp.zs[i] + pad);
       }
     }
-    const maxZ = state.extent()!.maxZ + 2;
+    // Up to the highest ground within reach, which may be above every collar.
+    let ground = -Infinity;
+    for (let j = 0; j <= 60; j++) for (let i = 0; i <= 60; i++) {
+      const x = minX + ((maxX - minX) * i) / 60, y = minY + ((maxY - minY) * j) / 60, z = state.topoAt(...(ref ? fromGrid(ref, x, y) : [x, y] as [number, number]));
+      if (z > ground) ground = z;
+    }
+    const maxZ = Math.max(state.extent()!.maxZ + 2, Math.min(reach, ground + 2));
     let grid: GridDef;
     if (ref) {
       // The imported model's blocks, carried on past its edge where these holes reach further.
@@ -437,8 +459,8 @@ export class ModelPanel {
     const made: ModelAttr[] = [], t0 = performance.now();
     try {
       for (const [n, { ref, f, s, kind, smp }] of all.entries()) {
-        const { composites: _c, made: _m, aniso, ...how } = s, sum = smp.vals.reduce((a, v, i) => a + v * ((i % 97) + 1), 0);
-        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, sum, surface.reduce((a, v) => a + v, 0)]), had = m.attrs.find((a) => a.meta.field === ref);
+        const { composites: _c, made: _m, aniso, ...how } = s;
+        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, fingerprint(smp.vals, smp.xs, smp.ys, smp.zs, smp.hole, surface)]), had = m.attrs.find((a) => a.meta.field === ref);
         if (had && s.made === sign && all.length > 1) { made.push(had); continue; } // nothing changed for this column
         const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '', sorted = Array.from(smp.vals).sort((a, b) => a - b);
         const req: ModelRequest = {

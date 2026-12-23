@@ -20,7 +20,7 @@ export function solidsOf(l: LinesLayer): Solid[] {
 
 function describe(name: string, color: string, t: Float64Array): Solid {
   const ids = new Map<string, number>(), box: Solid['box'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const at = (i: number) => { const k = `${Math.round(t[i] * MM)},${Math.round(t[i + 1] * MM)},${Math.round(t[i + 2] * MM)}`; let v = ids.get(k); if (v === undefined) ids.set(k, (v = ids.size)); return v; };
+  const at = (i: number, p = t) => { const k = `${Math.round(p[i] * MM)},${Math.round(p[i + 1] * MM)},${Math.round(p[i + 2] * MM)}`; let v = ids.get(k); if (v === undefined) ids.set(k, (v = ids.size)); return v; };
   const edges = new Map<string, number>(), keep: number[] = [];
   for (let i = 0; i < t.length; i += 9) {
     const v = [at(i), at(i + 3), at(i + 6)];
@@ -33,7 +33,22 @@ function describe(name: string, color: string, t: Float64Array): Solid {
   for (let i = 0; i < tris.length; i++) { const d = i % 3; box[d] = Math.min(box[d], tris[i]); box[d + 3] = Math.max(box[d + 3], tris[i]); }
   let closed = keep.length > 3;
   for (const n of edges.values()) if (n % 2) { closed = false; break; }
-  return { name, color, tris, closed, volume: closed ? enclosed(tris) : 0, box };
+  return { name, color, tris, closed, volume: closed ? exact(tris, at) ?? enclosed(tris) : 0, box };
+}
+
+/** Exact volume of one closed body whose faces all look the same way; null when they do not, or when there are several bodies. */
+function exact(t: Float64Array, id: (i: number, p: Float64Array) => number): number | null {
+  const way = new Map<string, number>(), up = new Map<number, number>();
+  const root = (a: number): number => { let r = a; while ((up.get(r) ?? r) !== r) r = up.get(r)!; up.set(a, r); return r; };
+  let six = 0;
+  for (let i = 0; i < t.length; i += 9) {
+    const v = [id(i, t), id(i + 3, t), id(i + 6, t)];
+    for (const [a, b] of [[v[0], v[1]], [v[1], v[2]], [v[2], v[0]]]) { const k = a < b ? `${a},${b}` : `${b},${a}`; way.set(k, (way.get(k) ?? 0) + (a < b ? 1 : -1)); up.set(root(a), root(b)); }
+    const [ax, ay, az, bx, by, bz, cx, cy, cz] = Array.from(t.subarray(i, i + 9), (q, k) => q - t[k % 3]); // from a near origin: mine coordinates are large
+    six += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+  }
+  for (const n of way.values()) if (n) return null;
+  return new Set([...up.keys()].map(root)).size === 1 ? Math.abs(six) / 6 : null;
 }
 
 /** Volume by even-odd columns of 1/200 of its width, which holds whatever way round the faces were drawn. */

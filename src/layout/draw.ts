@@ -1,6 +1,6 @@
 // Draws the things on a layout page. Always black on white, in both themes. Each item draws inside its own box, in millimetres.
 import { change, chosenAreas, classesOf, compareNow, countAreas, int, levelText, mainClass, meanGrade, pickPair, r2, shortName, spanText, windowOf, type Comparison, type Pick } from '../compare';
-import { areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
+import { densityPerClass, areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
 import { through } from '../models';
 import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
 import { state, type ModelEntry } from '../state';
@@ -283,10 +283,10 @@ export function tableOf(l: Layout, it: LayoutTable): Grid | string {
   const pick = pagePick(l, m), full = state.fullRange(), k = classesOf(m), r = pick && countAreas(m, pick.areas, lv ?? full, k);
   if (!pick || !r) return pick ? 'No ground at this level' : 'No ground here';
   const graded = m.kind === 'grade', t = it.tonnes && mergeTotals(r.classes).massVolume > 0;
-  const total = r.classes.reduce((s, q) => s + q.volume, 0), dens = (q: (typeof r.classes)[number]) => (q.massVolume > 0 ? q.mass / q.massVolume : 0);
-  const cells = (name: string, q: (typeof r.classes)[number]) => [name, int(q.volume), ...(t ? [int(q.volume * dens(q))] : []), ...(graded ? [fmt(meanGrade(q))] : []), total ? `${((q.volume / total) * 100).toFixed(1)}%` : ''];
-  const rows: Grid['rows'] = k.order.map((i) => ({ c: cells(k.names[i], r.classes[i]), color: k.colors[i] }));
-  rows.push({ c: cells(k.total, mergeTotals(r.classes.slice(k.from))), bold: true });
+  const total = r.classes.reduce((s, q) => s + q.volume, 0), dens = densityPerClass(r), tonnes = r.classes.map((q, i) => q.volume * (dens[i] ?? 0));
+  const cells = (name: string, q: (typeof r.classes)[number], w: number) => [name, int(q.volume), ...(t ? [int(w)] : []), ...(graded ? [fmt(meanGrade(q))] : []), total ? `${((q.volume / total) * 100).toFixed(1)}%` : ''];
+  const rows: Grid['rows'] = k.order.map((i) => ({ c: cells(k.names[i], r.classes[i], tonnes[i]), color: k.colors[i] }));
+  rows.push({ c: cells(k.total, mergeTotals(r.classes.slice(k.from)), tonnes.slice(k.from).reduce((s, q) => s + q, 0)), bold: true });
   return { head: [m.name, 'Volume, m³', ...(t ? ['Tonnes'] : []), ...(graded ? [m.meta!.unit || 'Grade'] : []), 'Share'], rows, w: [1.7, 1.2, ...(t ? [1.2] : []), ...(graded ? [0.7] : []), 0.8], note: `${m.meta!.label}. ${pick.label}, ${spanText(pick.areas, lv, full)}.${graded ? ' Grades weighted by volume.' : ''}${t ? ' Density from the model.' : ''}` };
 }
 function both(c: Comparison): Grid {

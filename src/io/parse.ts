@@ -1,4 +1,5 @@
 import Papa from 'papaparse';
+import { parseNumber } from '../core/intervals';
 import type { CellValue } from '../core/types';
 
 export interface RawTable {
@@ -7,19 +8,22 @@ export interface RawTable {
   rows: CellValue[][];
 }
 
-function cleanCell(v: unknown): CellValue {
+const MISSING = new Set([-99, -999, -9999]);
+
+function cleanCell(v: unknown, decimalComma = false): CellValue {
   if (v === null || v === undefined) return null;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v === 'number') return Number.isFinite(v) && !MISSING.has(v) ? v : null;
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   const s = String(v).trim();
-  if (s === '' || /^(na|n\/a|null|nan|-|--|-9999|-999|-99)$/i.test(s)) return null;
-  const n = Number(s.replace(/,/g, ''));
-  if (Number.isFinite(n) && /^[-+]?[0-9.,]+(e[-+]?\d+)?$/i.test(s)) return n;
-  return s;
+  if (s === '' || /^(na|n\/a|null|nan|-|--)$/i.test(s)) return null;
+  if (/^(0\d+|\d+e\d+)$/i.test(s)) return s; // names like 001 or 1E5 keep their spelling; read as numbers where a number is asked for
+  const n = parseNumber(s, decimalComma);
+  if (n !== null) return MISSING.has(n) ? null : n;
+  return decimalComma && /^[<>]\s*\d*,\d+$/.test(s) ? s.replace(',', '.') : s;
 }
 
-function fromMatrix(source: string, matrix: unknown[][]): RawTable | null {
+function fromMatrix(source: string, matrix: unknown[][], decimalComma = false): RawTable | null {
   // Find header row: first row with >= 2 non-empty text cells
   let h = 0;
   while (h < Math.min(matrix.length, 20)) {
@@ -33,7 +37,7 @@ function fromMatrix(source: string, matrix: unknown[][]): RawTable | null {
   const rows: CellValue[][] = [];
   for (let i = h + 1; i < matrix.length; i++) {
     const r = matrix[i] ?? [];
-    const cells = headers.map((_, j) => cleanCell(r[j]));
+    const cells = headers.map((_, j) => cleanCell(r[j], decimalComma));
     if (cells.every((c) => c === null)) continue;
     rows.push(cells);
   }
@@ -62,7 +66,10 @@ export async function parseFile(file: File): Promise<RawTable[]> {
 
 export function parseText(source: string, text: string): RawTable[] {
   const res = Papa.parse<string[]>(text.replace(/^\uFEFF/, ''), { skipEmptyLines: 'greedy', delimiter: '' });
-  const t = fromMatrix(source, res.data as unknown[][]);
+  // Files split by semicolons or tabs come from places that write 0,45. Not when the same file also writes 0.45.
+  const cells = (res.data as unknown[][]).flat().map((c) => String(c).trim().replace(/^[<>]\s*/, ''));
+  const comma = res.meta.delimiter !== ',' && !cells.some((c) => /^[-+]?\d*\.\d+$/.test(c)) && cells.some((c) => /^[-+]?\d+,\d+$/.test(c)) && (res.meta.delimiter === ';' || cells.some((c) => /^[-+]?\d+,(\d{1,2}|\d{4,})$/.test(c)));
+  const t = fromMatrix(source, res.data as unknown[][], comma);
   return t ? [t] : [];
 }
 

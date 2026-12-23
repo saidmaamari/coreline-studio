@@ -2,6 +2,7 @@ import { importLayerFiles, isLayerFile } from './layersPanel';
 import { crsOptions } from '../core/crs';
 import { validateProject } from '../core/validate';
 import { addIntervals } from '../core/merge';
+import { recomputeFormulas } from '../core/formula';
 import type { ColumnKind, Project, Team } from '../core/types';
 import { autoMap, buildCollars, buildIntervalTable, buildSurveys, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
@@ -171,7 +172,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
         const theirs = new Set(proj.collars.filter((c) => (c.team ?? 'exp') !== team).map((c) => c.holeId));
         const clash = usable.filter((it) => it.map.kind === 'collar').flatMap((it) => buildCollars(it.raw, it.map).collars).filter((c) => theirs.has(c.holeId));
         if (clash.length) { toast(`${clash[0].holeId}${clash.length > 1 ? ` and ${clash.length - 1} more` : ''} already exist as ${team === 'gc' ? 'exploration' : 'grade control'} holes. Choose the right team, or rename them in the file.`, 'error', 9000); return false; }
-        for (const it of usable) {
+        for (const it of [...usable].sort((a, b) => Number(b.map.kind === 'collar') - Number(a.map.kind === 'collar'))) { // collars first: surveys may need them
           if (it.map.kind === 'collar') {
             const { collars, dipFlipped } = buildCollars(it.raw, it.map);
             if (team === 'gc') for (const c of collars) c.team = 'gc';
@@ -179,7 +180,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
             proj.collars = [...proj.collars.filter((c) => !ids.has(c.holeId)), ...collars];
             if (dipFlipped) notes.push('Collar dips were positive-down; converted to negative-down.');
           } else if (it.map.kind === 'survey') {
-            const { surveys, dipFlipped } = buildSurveys(it.raw, it.map);
+            const { surveys, dipFlipped } = buildSurveys(it.raw, it.map, proj.collars);
             const ids = new Set(surveys.map((s) => s.holeId));
             proj.surveys = [...proj.surveys.filter((s) => !ids.has(s.holeId)), ...surveys];
             if (dipFlipped) notes.push('Survey dips were positive-down; converted to negative-down.');
@@ -189,6 +190,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
             for (const c of m.changed) notes.push(`Changed ${c} to match your other data.`);
           }
         }
+        for (const t of proj.tables) recomputeFormulas(t); // new holes and changed samples get their calculated fields too
         // Holes without a collar depth: use deepest interval
         const maxTo = new Map<string, number>();
         for (const t of proj.tables) for (const r of t.rows) maxTo.set(r.holeId, Math.max(maxTo.get(r.holeId) ?? 0, r.to));

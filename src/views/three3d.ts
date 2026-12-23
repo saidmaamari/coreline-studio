@@ -750,7 +750,7 @@ export class ThreeView {
     if (kind === 'east') dir = new THREE.Vector3(1, 0, 0.05);
     if (kind === 'section' && state.section) {
       const a = (state.section.azimuth * Math.PI) / 180;
-      dir = new THREE.Vector3(-Math.cos(a), Math.sin(a), 0.05);
+      dir = new THREE.Vector3(Math.cos(a), -Math.sin(a), 0.05) /* A on the left, as on the section itself */;
       target.set(state.section.cx - this.origin.x, state.section.cy - this.origin.y, cz);
     }
     dir.normalize();
@@ -846,7 +846,7 @@ export class ThreeView {
     const ext = state.extent(), q = at(k);
     const pad = ext ? Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY) : 0;
     if (!(k > 0) || !ext || q.x < ext.minX - pad || q.x > ext.maxX + pad || q.y < ext.minY - pad || q.y > ext.maxY + pad) { cursor.set(null); return; }
-    cursor.set(q);
+    cursor.set(state.picked ? { ...q, z: state.picked.lo } : q);
   }
 
   private downAt: { x: number; y: number } | null = null;

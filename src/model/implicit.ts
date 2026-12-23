@@ -151,7 +151,7 @@ export function buildImplicit(
   // 3. Sparse kernel matrix (CSR) among centres. Keep it within a memory budget by shrinking the support if needed.
   progress(12, 'Building the implicit system');
   const budget = 3e6;
-  for (let tries = 0; tries < 6; tries++) {
+  for (let tries = 0; tries < 14; tries++) {
     const probe = new Buckets(C, radius);
     let cnt = 0;
     const sampleN = Math.min(m, 300);
@@ -180,14 +180,15 @@ export function buildImplicit(
     }
   };
   // 4. Solve one right-hand side per unit with Jacobi-preconditioned conjugate gradients.
+  // Far from data every field falls back to its mean. One mean for all units, so the commonest unit does not take over there.
   const weights: Float64Array[] = [], means: number[] = [];
+  let mean = 0;
+  for (const d of sd) for (let j = 0; j < m; j++) mean += d[j];
+  mean /= Math.max(1, m * ncat);
   let iterations = 0;
   const r = new Float64Array(m), z = new Float64Array(m), p = new Float64Array(m), Ap = new Float64Array(m);
   for (let c = 0; c < ncat; c++) {
     progress(15 + Math.floor((c / ncat) * 30), `Solving the ${c + 1}/${ncat} unit surfaces`);
-    let mean = 0;
-    for (let j = 0; j < m; j++) mean += sd[c][j];
-    mean /= Math.max(1, m);
     means.push(mean);
     const x = new Float64Array(m);
     let bnorm = 0;

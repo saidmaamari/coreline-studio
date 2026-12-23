@@ -66,9 +66,11 @@ export function buildQc(t: RawTable, existing?: QcData): QcData {
   }
   const blankLimit: Record<string, number> = { ...(existing?.blankLimit ?? {}) };
   for (const e of elementNames) if (!(e in blankLimit)) {
-    // default: 5 × the smallest reported positive value (≈ detection limit)
-    let dl = Infinity;
-    for (const s of samples) { const v = s.values[e]; if (v !== null && v > 0 && v < dl) dl = v; }
+    // default: 5 × the detection limit: the smallest "<x" in the file, else the smallest reported positive value
+    let dl = Infinity, least = Infinity;
+    const j = t.headers.indexOf(e);
+    for (const r of t.rows) { const v = toNumber(r[j]); if (v === null || v <= 0) continue; if (/^\s*</.test(String(r[j]))) dl = Math.min(dl, v * 2); else least = Math.min(least, v); }
+    if (!Number.isFinite(dl)) dl = least;
     blankLimit[e] = Number.isFinite(dl) ? +(dl * 5).toPrecision(3) : 0;
   }
   return { source: t.source, elements: elementNames, samples, originals, certs, blankLimit };
@@ -78,7 +80,7 @@ export type Status = 'pass' | 'warn' | 'fail';
 
 export interface CrmPoint { seq: number; sampleId: string; batch: string | null; value: number; z: number; status: Status }
 
-export function crmCheck(qc: QcData, name: string, element: string): { cert: CrmCert | null; points: CrmPoint[]; mean: number; biasPct: number; pass: number; warn: number; fail: number } {
+export function crmCheck(qc: QcData, name: string, element: string): { cert: CrmCert | null; points: CrmPoint[]; mean: number; biasPct: number; /** Results that a certificate could be held against. */ checked: number; pass: number; warn: number; fail: number } {
   const cert = qc.certs.find((c) => c.name === name && c.element === element) ?? null;
   const points: CrmPoint[] = [];
   qc.samples.forEach((s, seq) => {
@@ -92,7 +94,8 @@ export function crmCheck(qc: QcData, name: string, element: string): { cert: Crm
   });
   const mean = points.length ? points.reduce((a, p) => a + p.value, 0) / points.length : NaN;
   const biasPct = cert && Number.isFinite(cert.value) && cert.value !== 0 ? ((mean - cert.value) / cert.value) * 100 : NaN;
-  return { cert, points, mean, biasPct, pass: points.filter((p) => p.status === 'pass').length, warn: points.filter((p) => p.status === 'warn').length, fail: points.filter((p) => p.status === 'fail').length };
+  const checked = points.filter((p) => Number.isFinite(p.z)).length;
+  return { cert, points, mean, biasPct, checked, pass: points.filter((p) => p.status === 'pass').length, warn: points.filter((p) => p.status === 'warn').length, fail: points.filter((p) => p.status === 'fail').length };
 }
 
 export function blankCheck(qc: QcData, element: string): { limit: number; points: { seq: number; sampleId: string; batch: string | null; value: number; fail: boolean }[]; fails: number } {

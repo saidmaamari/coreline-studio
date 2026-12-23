@@ -17,6 +17,7 @@ import { r2 } from '../compare';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
+import { GroundImage } from './groundImage';
 import type { GridDef } from '../model/engine';
 
 export type Basemap = 'none' | 'imagery' | 'osm';
@@ -166,7 +167,7 @@ export class PlanView {
       if (l.kind === 'dem' || l.kind === 'image') {
         const b = l.kind === 'dem' ? [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy] : [l.minX, l.minY, l.maxX, l.maxY];
         const url = l.kind === 'dem' ? this.demUrl(l) : l.dataUrl;
-        L.imageOverlay(url, L.latLngBounds(this.toLL(b[0], b[1]), this.toLL(b[2], b[3])), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
+        new GroundImage(url, this.corners(b), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
       } else this.drawLines(l);
     }
   }
@@ -206,6 +207,9 @@ export class PlanView {
     this.tiles?.addTo(this.map).bringToBack();
     this.mapEl.classList.toggle('no-basemap', b === 'none');
   }
+
+  /** North-west, north-east and south-west corners of a box of ground. */
+  private corners(b: number[]): [L.LatLng, L.LatLng, L.LatLng] { return [this.toLL(b[0], b[3]), this.toLL(b[2], b[3]), this.toLL(b[0], b[1])]; }
 
   toLL(x: number, y: number): L.LatLng {
     if (this.proj) {
@@ -301,14 +305,16 @@ export class PlanView {
           // Coloured intervals, merged where colour is unchanged
           const rows = state.rowsFor(ref, c.holeId);
           let run: L.LatLng[] = [];
-          let runCol = '';
+          let runCol = '', end = -Infinity;
           const flush = () => { if (run.length > 1 && runCol) L.polyline(run, { renderer: this.renderer, color: runCol, weight: 5, opacity: 0.95, interactive: false, lineCap: 'butt' }).addTo(this.layer); };
           for (const r of rows) {
             const col = state.colorOf(ref, r.values[f.column]);
             const hex = col ? rgbToHex(col) : '';
             const a = positionAt(path, r.from), b = positionAt(path, r.to);
-            if (hex !== runCol) { flush(); run = [this.toLL(a.x, a.y)]; runCol = hex; }
-            run.push(this.toLL(b.x, b.y));
+            if (hex !== runCol || r.from > end + 0.01) { // ground nobody sampled stays bare
+              flush(); run = [this.toLL(a.x, a.y)]; runCol = hex;
+            }
+            run.push(this.toLL(b.x, b.y)); end = r.to;
           }
           flush();
         }
@@ -361,7 +367,7 @@ export class PlanView {
     const im = levelImage(m, state.mapRl, this.blockLines);
     if (!im) return;
     const b = im.bounds;
-    L.imageOverlay(im.url, L.latLngBounds(this.toLL(b[0], b[1]), this.toLL(b[2], b[3])), { pane: 'blocks', opacity: 0.88, interactive: false, className: this.blockLines ? '' : 'block-image' }).addTo(this.blockLayer);
+    new GroundImage(im.url, this.corners(b), { pane: 'blocks', opacity: 0.88, interactive: false, className: this.blockLines ? '' : 'block-image' }).addTo(this.blockLayer);
   }
 
   private drawAreas() {
