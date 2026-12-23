@@ -2,7 +2,8 @@
 import type { LinesLayer, MapLayer } from '../core/types';
 import { projectDem } from '../core/layers';
 import { polyArea } from '../core/mine';
-import { state, type ModelEntry } from '../state';
+import { removeTarget } from './remove';
+import { state, type ModelEntry, type Target } from '../state';
 import { structureColor } from '../views/structures';
 import { classEditor } from './classEditor';
 import { field, h, modal, select } from './dom';
@@ -14,12 +15,16 @@ import { tip } from './tip';
 interface Node_ {
   id: string; name: string; icon?: IconName; on: boolean; set: (v: boolean) => void;
   colour?: { get: string; set: (v: string) => void };
+  /** Always on, so no tick box. */
+  fixed?: boolean;
   count?: string; kids?: Node_[]; dim?: boolean;
   rename?: (n: string) => void; remove?: () => void; what?: string;
   props?: () => HTMLElement;
+  /** What Delete removes while this row is selected. */
+  target?: Target;
 }
 export interface TreeHost {
-  importDrill(): void; importBlocks(): void; importLayers(): void; drawArea(): void; buildModel(): void;
+  importTable(): void; importDxf(): void; importTif(): void; drawArea(): void; buildModel(): void;
   modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
 }
@@ -36,13 +41,13 @@ export class LayerTree {
 
   constructor(private host: TreeHost) {
     const add = tip(h('button', { class: 'icon-btn add', onclick: () => menu(add, [
-      { label: 'Drill data', hint: 'Collars, surveys, assays, logging', icon: 'importData', run: () => host.importDrill() },
-      { label: 'Block model', hint: 'Reserve or resource model, CSV', icon: 'blocks', run: () => host.importBlocks() },
-      { label: 'Mine design or surface', hint: 'DXF, elevation or photo', icon: 'design', run: () => host.importLayers() },
-      { label: 'Area', hint: 'Draw an outline on the map', icon: 'area', run: () => host.drawArea() },
-    ]) }, icon('plus', 18)), 'Add a layer', 'Drill data, block model, mine design, surface or area.');
+      { label: 'CSV or Excel file', hint: '.csv  .txt  .tsv  .xlsx', icon: 'csv', run: () => host.importTable() },
+      { label: 'DXF file', hint: '.dxf', icon: 'lines', run: () => host.importDxf() },
+      { label: 'GeoTIFF file', hint: '.tif  .tiff', icon: 'dem', run: () => host.importTif() },
+      { label: 'Draw an outline', hint: 'On the map', icon: 'area', run: () => host.drawArea() },
+    ]) }, icon('plus', 18)), 'Add a layer', 'Open a file, or draw one. You name it.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
-    for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'selection'] as const) state.on(e, () => this.later());
+    for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target'] as const) state.on(e, () => this.later());
     this.tree.addEventListener('keydown', (e) => this.keys(e));
   }
 
@@ -90,16 +95,19 @@ export class LayerTree {
       col.addEventListener('change', () => { col!.blur(); this.later(); });
     }
     const act = (i: IconName, label: string, fn: () => void) => h('button', { class: 'icon-btn row-act', title: label, 'aria-label': `${label} ${n.name}`, tabindex: -1, onclick: (e: Event) => { e.stopPropagation(); fn(); } }, icon(i, 14));
-    return h('div', { class: `tree-item d${depth} ${n.dim ? 'dim' : ''}`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(n.id === this.sel), ...(kids.length ? { 'aria-expanded': String(open) } : {}) },
-      h('div', { class: `tree-row ${n.id === this.sel && n.props ? 'sel' : ''}` },
+    return h('div', { class: `tree-item d${depth} ${n.dim ? 'dim' : ''}`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(this.isSel(n)), ...(kids.length ? { 'aria-expanded': String(open) } : {}) },
+      h('div', { class: `tree-row ${this.isSel(n) ? 'sel' : ''}` },
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
-        cb, col, n.icon ? icon(n.icon, 18) : null,
-        h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
+        n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 18) : null,
+        h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,
         n.count ? h('span', { class: 'tree-count' }, n.count) : null),
       kids.length && open ? h('div', { role: 'group' }, ...kids.map((k) => this.row(k, depth + 1))) : null);
   }
+
+  /** The row of the thing that is selected anywhere; otherwise the row whose settings are open. */
+  private isSel(n: Node_): boolean { const t = n.target; return t && state.target ? state.isTarget(t.kind, 'id' in t ? t.id : undefined) : n.id === this.sel && !(state.target && state.target.kind !== 'hole'); }
 
   private keys(e: KeyboardEvent) {
     const all = [...this.tree.querySelectorAll<HTMLElement>('.tree-name')], i = all.indexOf(document.activeElement as HTMLElement);
@@ -122,24 +130,25 @@ export class LayerTree {
       { id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
       { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.emit('view'); state.emit('style'); }, props: () => this.stripProps() }];
     const types = state.structureTypes();
-    if (types.length) holes.push({ id: 'struct', name: 'Structures', icon: 'disc', on: state.showStructures, count: String(p.structures?.rows.length ?? 0), what: 'Discs in 3D and ticks on sections, tilted as measured in the core',
+    if (types.length) holes.push({ id: 'struct', name: 'Structures', target: { kind: 'structures' }, remove: () => removeTarget({ kind: 'structures' }), icon: 'disc', on: state.showStructures, count: String(p.structures?.rows.length ?? 0), what: 'Discs in 3D and ticks on sections, tilted as measured in the core',
       set: (v) => { state.showStructures = v; if (v) this.open.add('struct'); state.emit('structures'); },
       kids: types.map((t) => ({ id: `struct:${t}`, name: t, on: state.showStructures && !state.hiddenStructureTypes.has(t), count: String(p.structures!.rows.filter((r) => r.type === t).length),
         colour: { get: structureColor(t), set: (v: string) => { (styl.structureColors ??= {})[t] = v; state.emit('structures'); } },
         set: (v: boolean) => { if (v) { if (!state.showStructures) for (const q of types) state.hiddenStructureTypes.add(q); state.hiddenStructureTypes.delete(t); state.showStructures = true; } else state.hiddenStructureTypes.add(t); state.emit('structures'); } })) });
-    if (state.planned.length) holes.push({ id: 'planned', name: 'Planned holes', icon: 'drill', on: state.showPlanned, set: (v) => { state.showPlanned = v; state.emit('mine'); }, count: String(state.planned.length) });
+    if (state.section) holes.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
+    if (state.planned.length) holes.push({ id: 'planned', name: 'Planned holes', target: { kind: 'allPlanned' }, remove: () => removeTarget({ kind: 'allPlanned' }), icon: 'drill', on: state.showPlanned, set: (v) => { state.showPlanned = v; state.emit('mine'); }, count: String(state.planned.length) });
     const models = state.models.filter((m) => m.result && m.meta).map((m) => this.modelNode(m));
     const surf: Node_[] = p.mapLayers?.map((l) => this.layerNode(l)) ?? [];
     if (!projectDem(p.mapLayers)) surf.unshift({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
     const areas: Node_[] = state.areas.map((a, i) => ({ id: `area:${a.id}`, name: a.name, icon: 'area', on: state.showAreas, set: (v) => { state.showAreas = v; state.emit('mine'); }, count: state.digName(i),
-      rename: (n) => { a.name = n; state.emit('mine'); }, remove: () => { p.areas = state.areas.filter((x) => x !== a); if (state.compare.area === a.id) state.compare.area = '*'; state.emit('mine'); },
+      rename: (n) => { a.name = n; state.emit('mine'); }, target: { kind: 'area', id: a.id }, remove: () => removeTarget({ kind: 'area', id: a.id }),
       props: () => h('div', null, h('div', { class: 'hint' }, `${Math.round(polyArea(a.outline)).toLocaleString('en-US')} m², dig block ${state.digName(i)}`)) }));
     const each = (list: Node_[]) => (v: boolean) => list.forEach((k) => { if (k.on !== v) k.set(v); });
     const main = holes.filter((k) => k.id === 'drill' || k.id === 'planned');
     const out: Node_[] = [
       { id: 'holes', name: 'Holes', on: main.some((k) => k.on), set: each(main), kids: holes },
       { id: 'models', name: 'Block models', on: models.some((k) => k.on), set: (v) => state.showModel(v ? (state.activeModel()?.result ? state.activeModelId : state.models.find((m) => m.result)?.id ?? null) : null), kids: models },
-      { id: 'surfaces', name: 'Design and surfaces', on: false, set: each(surf), kids: surf },
+      { id: 'surfaces', name: 'Lines and surfaces', on: false, set: each(surf), kids: surf },
       { id: 'areas', name: 'Areas and dig blocks', on: state.showAreas, set: (v) => { state.showAreas = v; state.emit('mine'); }, kids: areas },
     ];
     return out.filter((n) => n.kids!.length);
@@ -159,16 +168,16 @@ export class LayerTree {
     if (shown) this.open.add(m.id);
     return { id: m.id, name: m.name, icon: m.imported ? 'blocks' : 'model', on: shown, kids, what: m.note ?? m.summary,
       set: (v) => { if (v) this.sel = m.id; state.showModel(v ? m.id : null); },
-      rename: (n) => { m.name = n; state.emit('model'); }, remove: () => { if (confirm(`Remove "${m.name}" from this project?`)) state.removeModel(m.id); },
+      rename: (n) => { m.name = n; state.emit('model'); }, target: { kind: 'model', id: m.id }, remove: () => removeTarget({ kind: 'model', id: m.id }),
       props: () => this.modelProps(m) };
   }
 
   private layerNode(l: MapLayer): Node_ {
     const kids: Node_[] = l.kind === 'lines' && l.groupNames.length > 1 ? l.groupNames.map((g, i) => ({ id: `${l.id}:${i}`, name: g, on: l.visible && !l.hiddenGroups?.includes(i), colour: this.lineColour(l, i),
       set: (v: boolean) => { const off = new Set(l.hiddenGroups ?? (l.visible ? [] : l.groupNames.map((_, k) => k))); if (v) off.delete(i); else off.add(i); state.updateMapLayer(l.id, { hiddenGroups: [...off], ...(v ? { visible: true } : {}) }); } })) : [];
-    return { id: l.id, name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : 'design', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
+    return { id: l.id, name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : 'lines', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
       colour: l.kind === 'lines' && l.groupNames.length === 1 ? this.lineColour(l, 0) : undefined,
-      rename: (n) => state.updateMapLayer(l.id, { name: n }), remove: () => { if (confirm(`Remove "${l.name}" from this project?`)) state.removeMapLayer(l.id); },
+      rename: (n) => state.updateMapLayer(l.id, { name: n }), target: { kind: 'layer', id: l.id }, remove: () => removeTarget({ kind: 'layer', id: l.id }),
       props: () => {
         const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(l.opacity) });
         op.addEventListener('change', () => state.updateMapLayer(l.id, { opacity: parseFloat(op.value) }));

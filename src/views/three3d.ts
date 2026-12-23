@@ -61,7 +61,7 @@ export class ThreeView {
   constructor() {
     this.host = h('div', { class: 'three-host' });
     this.infoEl = h('div', { class: 'pick-info hidden' });
-    this.cube = viewCube((v) => this.viewPreset(v));
+    this.cube = viewCube((v) => this.viewPreset(v), (dx, dy) => this.spin(dx, dy));
     state.on('section', () => { if (!state.section) this.clipCorridor = false; });
     const nav = (name: IconName, label: string, what: string, fn: () => void) => tip(h('button', { class: 'nav-btn', onclick: fn }, icon(name, 18)), label, what, 'left');
     this.el = h('div', { class: 'view three-view' },
@@ -804,6 +804,17 @@ export class ThreeView {
   }
 
   fit() { this.viewPreset('fit'); }
+
+  /** Turn the model by a drag on the cube: its near side follows the pointer. */
+  private spin(dx: number, dy: number) {
+    if (!this.controls) return;
+    this.tween = null;
+    const t = this.controls.target, o = this.camera.position.clone().sub(t), r = o.length(), k = 0.015;
+    const turn = Math.atan2(o.y, o.x) - dx * k, tilt = Math.min(Math.PI - 0.001, Math.max(0.001, Math.acos(o.z / r) - dy * k));
+    this.camera.position.set(t.x + r * Math.sin(tilt) * Math.cos(turn), t.y + r * Math.sin(tilt) * Math.sin(turn), t.z + r * Math.cos(tilt));
+    this.controls.update();
+    this.needsRender = true;
+  }
 
   zoom(f: number) {
     if (!this.controls) return;

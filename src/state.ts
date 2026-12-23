@@ -8,7 +8,7 @@ import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target';
 
 export interface SectionDef {
   cx: number;
@@ -57,7 +57,11 @@ export interface FieldInfo {
   label: string;
 }
 
+/** The last thing clicked: what the Delete key removes. */
+export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'area' | 'planned' | 'layer' | 'model'; id: string };
+
 class AppState {
+  target: Target | null = null;
   project: Project | null = null;
   paths = new Map<string, HolePath>();
   byHole = new Map<string, Map<string, IntervalRow[]>>(); // tableId -> hole -> rows
@@ -263,7 +267,11 @@ class AppState {
   /** Classes (waste first) of a numeric field, set up with sensible names and cut-offs the first time. */
   materials(ref: FieldRef): { breaks: number[]; colors: string[]; names: string[] } {
     const st = (this.project!.style.numericRanges[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
-    if (st.mode !== 'classes' || !st.breaks?.length || st.colors?.length !== st.breaks.length + 1) {
+    if (st.mode !== 'classes' && st.breaks?.length && st.colors?.length === st.breaks.length + 1) {
+      st.mode = 'classes'; // cut-offs set earlier are kept
+      this.touch();
+      queueMicrotask(() => this.emit('style'));
+    } else if (!st.breaks?.length || st.colors?.length !== st.breaks.length + 1) {
       const v = this.numericValues(ref).sort((x, y) => x - y);
       const nice = (n: number) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(n, 1e-9)))); return +(Math.round((n / p) * 2) / 2 * p).toPrecision(3); };
       const q = (pp: number) => nice(v[Math.floor(pp * (v.length - 1))] ?? pp);
@@ -298,6 +306,7 @@ class AppState {
     this.models = [];
     this.activeModelId = null;
     this.selectedHole = null;
+    this.target = null;
     this.section = null; // no section until the user draws one
     this.rebuild();
     const fields = this.fields();
@@ -610,7 +619,11 @@ class AppState {
   }
 
   /** Select a hole; with focus=true the map and 3D view also move to it. */
+  setTarget(t: Target | null) { this.target = t; this.emit('target'); }
+  isTarget(kind: Target['kind'], id?: string): boolean { const t = this.target; return t?.kind === kind && (id === undefined || ('id' in t && t.id === id)); }
+
   select(holeId: string | null, focus = false) {
+    this.setTarget(holeId ? { kind: 'hole', id: holeId } : null);
     this.selectedHole = holeId;
     this.emit('selection');
     if (focus && holeId) this.emit('focus');

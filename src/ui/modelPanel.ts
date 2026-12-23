@@ -4,6 +4,7 @@ import { compositeCategorical, compositeNumeric, numericStats } from '../core/in
 import { positionAt } from '../core/desurvey';
 import { autoAnisotropy, type Aniso, type GridDef, type ModelRequest, type ModelResult } from '../model/engine';
 import { runModelAsync } from '../model/client';
+import { removeTarget } from './remove';
 import { state, type ModelEntry } from '../state';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
@@ -186,9 +187,8 @@ export class ModelPanel {
       class: 'tab-icon', title: 'Delete this model', 'aria-label': 'Delete model',
       onclick: (e: Event) => {
         e.stopPropagation();
-        if (m.result && !confirm(`Delete the model "${m.name}"?`)) return;
         if (this.running?.id === m.id) this.cancelRun();
-        state.removeModel(m.id);
+        if (m.result) removeTarget({ kind: 'model', id: m.id }); else state.removeModel(m.id);
       },
     }, '✕');
     return h('div', {

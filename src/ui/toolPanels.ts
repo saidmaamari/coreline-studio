@@ -1,8 +1,9 @@
 // Panels of the Plan, Compare and Layout tools.
 import { holeName, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
-import { compareNow, int, levelText, pickPair } from '../compare';
+import { compareNow, int, levelText, pickPair, shortName } from '../compare';
 import { digPlanDxf, jpegPdf, plannedCsv } from '../io/mineExport';
+import { removeTarget } from './remove';
 import { state } from '../state';
 import { newId } from '../store/db';
 import { defaultTitle, digBlocks, paperMm, sheet, sheetCanvas } from '../views/sheetView';
@@ -83,7 +84,7 @@ export function saveDigPlan() {
   if (!state.picked) { toast('Pick a bench or flitch in the bar below first, so the dig plan has a level.', 'info', 5000); return; }
   const d = digBlocks(c), un = c.unit ? ` ${c.unit}` : '';
   const lab = (n: string, q: { volume: number; grade: number | null }) => `${n} ${q.grade === null ? 'none' : `${q.grade.toFixed(2)}${un}`} ${Math.round(q.volume)} m3`;
-  download(`dig plan ${[state.project?.settings?.digPrefix, state.levelName(c.lo, c.hi)].filter(Boolean).join(' ')}.dxf`, digPlanDxf(d.map((q) => ({ number: q.number, outline: q.outline, label: q.label, lines: [lab(c.b.imported ? 'MODEL2' : 'GC', q.b), lab(c.a.imported ? 'RES' : 'MODEL1', q.a)] })), c.lo, textH || Math.max(0.5, Math.round((state.benching.height / 5) * 2) / 2)), 'application/dxf');
+  download(`dig plan ${[state.project?.settings?.digPrefix, state.levelName(c.lo, c.hi)].filter(Boolean).join(' ')}.dxf`, digPlanDxf(d.map((q) => ({ number: q.number, outline: q.outline, label: q.label, lines: [lab(shortName(c.b.name), q.b), lab(shortName(c.a.name), q.a)] })), c.lo, textH || Math.max(0.5, Math.round((state.benching.height / 5) * 2) / 2)), 'application/dxf');
 }
 
 export function planPanel(host: ToolHost): HTMLElement {
@@ -110,7 +111,7 @@ export function planPanel(host: ToolHost): HTMLElement {
       sel ? h('div', { class: 'row2' }, field('Easting', numInput(sel.x, (x) => { sel.x = x; state.emit('mine'); })), field('Northing', numInput(sel.y, (x) => { sel.y = x; state.emit('mine'); }))) : null,
       h('div', { class: 'row3' }, field('Depth, m', numInput(v('depth'), (x) => { if (x > 0) set('depth', x); })), field('Dip', numInput(v('dip'), (x) => set('dip', -Math.min(90, Math.abs(x)))), undefined), field('Azimuth', numInput(v('azimuth'), (x) => set('azimuth', ((x % 360) + 360) % 360)))),
       h('div', { class: 'row2' }, field('Type', select(['RC', 'Blast hole', 'Diamond'].map((t) => ({ value: t, label: t })), v('type'), (t) => set('type', t))), field('Colour', colour)),
-      sel ? h('button', { class: 'btn small danger', onclick: () => { state.project!.planned = list.filter((p) => p !== sel); state.selectedPlanned = null; state.emit('mine'); } }, 'Delete this hole')
+      sel ? h('button', { class: 'btn small danger', onclick: () => removeTarget({ kind: 'planned', id: sel.id }) }, 'Delete this hole')
         : field('Collar level', select([{ value: 'bench', label: state.picked ? `Top of the picked level (${fmt(state.picked.hi, 1)} m)` : 'Top of the level, once you pick one' }, { value: 'topo', label: 'Topography' }], plan.level, (x) => { plan.level = x as 'bench' | 'topo'; })),
     ),
     h('div', { class: 'form-card' },
@@ -121,7 +122,7 @@ export function planPanel(host: ToolHost): HTMLElement {
     h('div', { class: 'facts' }, h('span', null, 'Holes planned'), h('b', null, String(list.length)), h('span', null, 'Total metres'), h('b', null, `${fmt(total, 1)} m`)),
     field('Dip in the exported files', select([{ value: 'negative', label: 'Down is negative (-90)' }, { value: 'positive', label: 'Down is positive (90)' }], plan.dipDown, (x) => { plan.dipDown = x as 'negative' | 'positive'; })),
     h('button', { class: 'btn primary', disabled: !list.length, onclick: exportPlanned }, 'Export collar and survey CSV'),
-    list.length ? h('button', { class: 'btn link', onclick: () => { if (confirm(`Remove all ${list.length} planned holes?`)) { state.project!.planned = []; state.selectedPlanned = null; state.emit('mine'); } } }, 'Remove all planned holes') : null,
+    list.length ? h('button', { class: 'btn link', onclick: () => removeTarget({ kind: 'allPlanned' }) }, 'Remove all planned holes') : null,
   );
   return el;
 }
@@ -140,7 +141,7 @@ export function comparePanel(host: ToolHost): HTMLElement {
   if (a) el.append(field('First model', select(state.gradeModels().map(opt), a.id, (v) => { state.compare.a = v; if (state.compare.b === v) state.compare.b = null; state.emit('mine'); })));
   if (b) el.append(field('Second model', select(others.map(opt), b.id, (v) => { state.compare.b = v; state.emit('mine'); })));
   if (typeof c === 'string') {
-    el.append(h('div', { class: 'btn-col' }, a ? null : h('button', { class: 'btn', onclick: () => host.importModel() }, 'Import block model'), h('button', { class: 'btn primary', onclick: () => host.go('model') }, 'Build a grade model')));
+    el.append(h('div', { class: 'btn-col' }, a ? null : h('button', { class: 'btn', onclick: () => host.importModel() }, 'Import a CSV'), h('button', { class: 'btn primary', onclick: () => host.go('model') }, 'Build a grade model')));
     return el;
   }
   el.append(areaPicker(host));

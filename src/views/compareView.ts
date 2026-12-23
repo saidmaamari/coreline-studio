@@ -1,6 +1,6 @@
 // Compare screen: the two models side by side at one level, and the volumes underneath.
 import type { Pt } from '../core/mine';
-import { change, compareNow, int, levelText, signed, windowOf, type Comparison, type Problem, type Row } from '../compare';
+import { change, compareNow, int, levelText, shortName, signed, windowOf, type Comparison, type Problem, type Row } from '../compare';
 import { state, type ModelEntry } from '../state';
 import { download, fmt, h } from '../ui/dom';
 import { cssVar, onThemeChange } from '../ui/theme';
@@ -43,8 +43,8 @@ export class CompareView {
 
   private empty(p: Problem): HTMLElement {
     const box = (title: string, text: string, ...btn: Node[]) => h('div', { class: 'empty-state' }, h('div', { class: 'box' }, h('h3', null, title), h('div', null, text), h('div', { class: 'btn-row' }, ...btn)));
-    const imp = h('button', { class: 'btn', onclick: () => this.actions.importModel() }, 'Import block model'), build = h('button', { class: 'btn primary', onclick: () => this.actions.buildModel() }, 'Build a grade model');
-    if (p === 'no-model') return box('Two models to compare', 'Import the reserve model, then build a grade model from your holes. They appear here side by side.', imp, build);
+    const imp = h('button', { class: 'btn', onclick: () => this.actions.importModel() }, 'Import a CSV'), build = h('button', { class: 'btn primary', onclick: () => this.actions.buildModel() }, 'Build a grade model');
+    if (p === 'no-model') return box('Two models to compare', 'Import a block model as CSV, then build a grade model from your holes. They appear here side by side.', imp, build);
     if (p === 'one-model') return box('One more model needed', `"${state.gradeModels()[0].name}" is ready. Build a grade model from your holes, or import a second block model.`, build, imp);
     if (p === 'other-field') return box('These models hold different grades', 'Both models must come from the same grade column, for example copper against copper.', build);
     return box('The models do not overlap', 'They cover different places. Check the coordinates of the imported model.', imp);
@@ -61,7 +61,7 @@ export class CompareView {
     const g = c.unit || 'grade';
     return h('div', { class: 'compare-table' },
       h('table', { class: 'grid' },
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, levelText(c.lo, c.hi))), ...[`${c.a.imported ? 'Reserve' : 'First'}, ${unit}`, g, `${c.b.imported ? 'Second' : 'GC'}, ${unit}`, g, `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, levelText(c.lo, c.hi))), ...[`${shortName(c.a.name)}, ${unit}`, g, `${shortName(c.b.name)}, ${unit}`, g, `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
         h('tbody', null, ...c.rows.map((r) => row(r)), row(c.ore, true),
           Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, 'No blocks (air or not estimated), m³'), num(int(ma)), num(''), num(int(mb)), num(''), num(''), num('')) : null)),
       h('div', { class: 'table-foot' },

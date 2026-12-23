@@ -10,6 +10,9 @@ export interface Comparison {
 }
 export type Problem = 'no-model' | 'one-model' | 'other-field' | 'no-overlap';
 
+/** A model's own name, cut to fit a table heading. */
+export const shortName = (n: string, max = 16) => (n.length > max ? `${n.slice(0, max - 1).trimEnd()}…` : n);
+
 /** Models to compare: the user's choice, else the imported model against the newest one built from the same grade. */
 export function pickPair(): { a: ModelEntry | null; b: ModelEntry | null; others: ModelEntry[] } {
   const all = state.gradeModels();

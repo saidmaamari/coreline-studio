@@ -12,12 +12,27 @@ const FACES: { v: CubeView; t: string; css: string; name: string }[] = [
   { v: 'west', t: 'W', css: 'rotateZ(90deg) rotateX(-90deg)', name: 'Look east, from the west side' },
 ];
 
-export function viewCube(go: (v: CubeView) => void): { el: HTMLElement; turn: (e: ArrayLike<number>) => void } {
+export function viewCube(go: (v: CubeView) => void, spin: (dx: number, dy: number) => void): { el: HTMLElement; turn: (e: ArrayLike<number>) => void } {
   const R = 27;
   const body = h('div', { class: 'cube-body' },
     h('div', { class: 'cube-ring', style: `transform: translateZ(${-R}px)`, 'aria-hidden': 'true' }, ...(['N', 'E', 'S', 'W'] as const).map((d, i) => h('span', { class: `d${i}` }, d))),
-    ...FACES.map((f) => tip(h('button', { class: `cube-face ${f.v}`, style: `transform: ${f.css} translateZ(${R}px)`, onclick: () => go(f.v) }, f.t), f.name, 'Drag the view to turn it freely.', 'left')));
+    ...FACES.map((f) => tip(h('button', { class: `cube-face ${f.v}`, style: `transform: ${f.css} translateZ(${R}px)`, onclick: () => go(f.v) }, f.t), f.name, 'Hold and drag the cube to turn the model.', 'left')));
   const el = h('div', { class: 'view-cube' }, body);
+  // Hold and drag turns the model; a plain click still goes to that side.
+  let last: { x: number; y: number } | null = null, moved = false;
+  el.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; last = { x: e.clientX, y: e.clientY }; moved = false; });
+  el.addEventListener('pointermove', (e) => {
+    if (!last) return;
+    if (!(e.buttons & 1)) { last = null; el.classList.remove('turning'); return; }
+    const dx = e.clientX - last.x, dy = e.clientY - last.y;
+    if (!moved) { if (Math.hypot(dx, dy) < 4) return; moved = true; el.setPointerCapture(e.pointerId); el.classList.add('turning'); }
+    last = { x: e.clientX, y: e.clientY };
+    spin(dx, dy);
+  });
+  const end = () => { last = null; el.classList.remove('turning'); };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('click', (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
   return {
     el,
     /** e: elements of the camera's world-to-view matrix (column-major). CSS has y pointing down, so rows and columns of y flip sign. */

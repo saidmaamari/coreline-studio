@@ -60,6 +60,7 @@ export class PlanView {
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
     state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); });
     state.on('selection', () => this.draw());
+    state.on('target', () => { this.drawSection(); this.drawAreas(); });
     state.on('focus', () => {
       const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
@@ -334,10 +335,13 @@ export class PlanView {
     this.areaLayer.clearLayers();
     if (!this.map || !state.showAreas) return;
     state.areas.forEach((a, i) => {
-      const on = state.compare.area === a.id;
-      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar('--c-area'), weight: on ? 3.5 : 2, fill: true, fillOpacity: on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
+      const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.setTarget({ kind: 'area', id: a.id }); };
+      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: on ? 3.5 : 2, fill: true, fillOpacity: on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      // A wide unseen edge makes the outline easy to click without covering the holes inside it.
+      L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
       const [x, y] = labelPoint(a.outline);
-      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'area-label', html: `<span>${esc(a.name)}<small>${esc(state.digName(i))}</small></span>`, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(this.areaLayer);
+      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'area-label', html: `<span>${esc(a.name)}<small>${esc(state.digName(i))}</small></span>`, iconSize: [0, 0] }), keyboard: false, bubblingMouseEvents: true }).on('click', pick).addTo(this.areaLayer);
     });
   }
 
@@ -353,7 +357,7 @@ export class PlanView {
         draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · ${p.depth} m · dip ${p.dip} · azimuth ${p.azimuth}`,
         icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${p.color}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       });
-      m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.selectedPlanned = sel ? null : p.id; state.emit('mine'); });
+      m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.selectedPlanned = sel ? null : p.id; state.setTarget(sel ? null : { kind: 'planned', id: p.id }); state.emit('mine'); });
       m.on('drag', () => {
         const [x, y] = this.toXY(m.getLatLng());
         this.say(`${p.name}   E ${x.toFixed(1)}   N ${y.toFixed(1)}`);
@@ -363,6 +367,7 @@ export class PlanView {
         const [x, y] = this.toXY(m.getLatLng());
         p.x = Math.round(x * 100) / 100; p.y = Math.round(y * 100) / 100;
         state.selectedPlanned = p.id;
+        state.setTarget({ kind: 'planned', id: p.id });
         this.say(null);
         state.emit('mine');
       });
@@ -392,7 +397,7 @@ export class PlanView {
     map.doubleClickZoom.disable();
     return new Promise((done) => {
       this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done };
-      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Esc cancels.');
+      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner, Esc cancels.');
       this.syncCursor();
     });
   }
@@ -409,6 +414,18 @@ export class PlanView {
     L.circleMarker(ll, { pane: 'areas', radius: d.pts.length === 1 ? 7 : 4, color: cssVar('--c-area'), fillColor: cssVar('--bg-2'), fillOpacity: 1, weight: 2, interactive: false }).addTo(d.dots);
     d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
   }
+
+  /** Take back the last corner. */
+  private dropCorner() {
+    const d = this.poly, last = d?.dots.getLayers().pop();
+    if (!d || !last) return;
+    d.pts.pop();
+    d.dots.removeLayer(last);
+    d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
+  }
+
+  /** A click means something else while drawing or placing. */
+  busy(): boolean { return this.isDrawing || !!this.poly || (state.tool === 'plan' && !!this.onPlace); }
 
   private finishOutline(cancel: boolean) {
     const d = this.poly;
@@ -429,14 +446,16 @@ export class PlanView {
     this.sectionLayer.clearLayers();
     const s = state.section;
     if (!s) return;
-    const col = cssVar('--c-section');
+    const on = state.isTarget('section'), col = cssVar(on ? '--c-hl' : '--c-section');
+    const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.setTarget({ kind: 'section' }); };
     const poly = L.polygon(this.sectionCorners(s), { renderer: this.renderer, color: col, weight: 1, dashArray: '4 4', fillOpacity: 0.07, interactive: false }).addTo(this.sectionLayer);
     const [p1, p2] = this.sectionEnds(s);
-    const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: 2, interactive: false }).addTo(this.sectionLayer);
+    const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: on ? 3.5 : 2, interactive: false }).addTo(this.sectionLayer);
+    const grab = L.polyline(line.getLatLngs() as L.LatLng[], { renderer: this.renderer, weight: 14, opacity: 0.001 }).on('click', pick).addTo(this.sectionLayer).bringToBack();
     const lab = (x: number, y: number, t: string) => L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'section-label', html: t, iconSize: [0, 0], iconAnchor: [-8, 18] }), interactive: false, keyboard: false }).addTo(this.sectionLayer);
     const labA = lab(p1[0], p1[1], 'A');
     const labB = lab(p2[0], p2[1], "A'");
-    const handle = (kind: 'end' | 'side' | 'move', title: string) => L.marker([0, 0], { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle ${kind === 'end' ? '' : kind}`, iconSize: kind === 'side' ? [12, 12] : [14, 14] }) }).addTo(this.sectionLayer);
+    const handle = (kind: 'end' | 'side' | 'move', title: string) => L.marker([0, 0], { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle ${kind === 'end' ? '' : kind}`, iconSize: kind === 'side' ? [12, 12] : [14, 14] }) }).on('click', pick).addTo(this.sectionLayer);
     const hA = handle('end', 'Drag to move this end (changes length and direction)');
     const hB = handle('end', 'Drag to move this end (changes length and direction)');
     const hW1 = handle('side', 'Drag to make the section corridor wider or narrower');
@@ -448,6 +467,7 @@ export class PlanView {
       const vx = Math.cos(ang), vy = -Math.sin(ang);
       poly.setLatLngs(this.sectionCorners(cur));
       line.setLatLngs([this.toLL(a[0], a[1]), this.toLL(b[0], b[1])]);
+      grab.setLatLngs([this.toLL(a[0], a[1]), this.toLL(b[0], b[1])]);
       labA.setLatLng(this.toLL(a[0], a[1]));
       labB.setLatLng(this.toLL(b[0], b[1]));
       const set = (m: L.Marker, x: number, y: number) => { if (m !== skip) m.setLatLng(this.toLL(x, y)); };
@@ -470,7 +490,7 @@ export class PlanView {
         state.section = fn(x, y);
         place(state.section!, m);
       });
-      m.on('dragend', () => state.emit('section'));
+      m.on('dragend', () => { state.target = { kind: 'section' }; state.emit('section'); state.emit('target'); });
     };
     onDrag(hA, (x, y) => fromEnds([x, y], this.sectionEnds(state.section!)[1]));
     onDrag(hB, (x, y) => fromEnds(this.sectionEnds(state.section!)[0], [x, y]));
@@ -510,6 +530,8 @@ export class PlanView {
   private preview: L.Polyline | null = null;
 
   get drawing(): boolean { return this.isDrawing; }
+
+  get outlining(): boolean { return !!this.poly; }
 
   startDraw() {
     if (!this.map) return;
@@ -552,13 +574,16 @@ export class PlanView {
       const base = state.section ?? state.defaultSection();
       if (!base) return;
       state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
+      state.target = { kind: 'section' };
       state.emit('section');
-      toast('Section drawn. Drag the square handles to change its width, the round ones to change its ends. Open it with the Section tab.', 'ok', 6000);
+      state.emit('target');
+      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab.', 'ok', 6000);
     });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (this.isDrawing) return;
       if (this.poly) { this.addCorner(e.latlng); return; }
       if (state.tool === 'plan' && this.onPlace) { const [x, y] = this.toXY(e.latlng); this.onPlace(Math.round(x * 100) / 100, Math.round(y * 100) / 100); }
+      else if (state.target) { if (state.selectedPlanned) { state.selectedPlanned = null; state.emit('mine'); } state.select(null); }
     });
     map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= 3) this.finishOutline(false); });
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
@@ -568,6 +593,7 @@ export class PlanView {
     this.keysBound = true;
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { if (this.isDrawing) this.stopDraw(); if (this.poly) this.finishOutline(true); }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && this.poly) this.dropCorner();
       if (e.key === 'Enter' && this.poly) { e.preventDefault(); this.finishOutline(false); }
     });
   }

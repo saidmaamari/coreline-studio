@@ -6,7 +6,8 @@ import { buildDemoProject } from './demo/synth';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
 import { state } from './state';
 import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
-import { openImport } from './ui/importer';
+import { bindDeleteKeys } from './ui/remove';
+import { openImport, pickTables } from './ui/importer';
 import { importLayerFiles, isLayerFile, pickLayerFiles } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
@@ -118,7 +119,7 @@ const settings = (page?: 'project' | 'levels' | 'defaults' | 'look') => openSett
 
 // ---------- Ribbon ----------
 const view = () => state.activeView;
-const needHoles = () => (state.project?.collars.length ? null : 'Import drill data first.');
+const needHoles = () => (state.project?.collars.length ? null : 'Import your drill holes first.');
 const needModel = () => (state.models.some((m) => m.result) ? null : 'Build or import a block model first.');
 const showData = (p: DataPage) => { setView('data'); data.open(p); ribbon.sync(); };
 const dataTool = (id: DataPage, label: string, what: string, ico: IconName) => ({ id: `data-${id}`, label, what, icon: ico, run: () => showData(id), on: () => view() === 'data' && data.page_ === id, off: needHoles });
@@ -130,10 +131,10 @@ const digTool = { id: 'dxf', label: 'Dig plan DXF', what: 'Dig blocks for the su
 
 const ribbon = new Ribbon([
   { id: 'project', label: 'Project', groups: [
-    { label: 'Bring in', tools: [
-      { id: 'drill', label: 'Drill data', what: 'Collars, surveys, assays and logging, from CSV or Excel.', icon: 'importData', run: () => openImport() },
-      { id: 'blocks', label: 'Block model', what: 'Your reserve or resource model, from a CSV export.', icon: 'blocks', run: () => void openBlockImport() },
-      { id: 'design', label: 'Design, surface', what: 'Pit design and lines (DXF), drone elevation or photo (GeoTIFF).', icon: 'design', run: () => void pickLayerFiles() },
+    { label: 'Import', tools: [
+      { id: 'table', label: 'CSV, Excel', what: 'Open .csv, .txt, .tsv or .xlsx files, then choose what each one is and which columns to use.', icon: 'csv', run: () => void pickTables() },
+      { id: 'dxf-in', label: 'DXF', what: 'Open lines, polylines and faces from .dxf files.', icon: 'lines', run: () => void pickLayerFiles('.dxf') },
+      { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'dem', run: () => void pickLayerFiles('.tif,.tiff') },
     ] },
     { label: 'File', tools: [
       { id: 'save', label: 'Save to file', what: 'Everything in one file you can open on any computer. Your work is also saved in this browser as you go.', icon: 'save', run: () => exportProject() },
@@ -159,7 +160,7 @@ const ribbon = new Ribbon([
   { id: 'model', label: 'Model', groups: [
     { label: 'Create', tools: [
       { id: 'build', label: 'Build model', what: 'Estimate a grade or geology block model from your holes.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
-      { id: 'blocks2', label: 'Import blocks', what: 'Bring in your reserve or resource model from a CSV export.', icon: 'blocks', run: () => void openBlockImport() },
+      { id: 'blocks2', label: 'Import CSV', what: 'Open a block model exported as .csv, with block centres.', icon: 'csv', run: () => void openBlockImport() },
     ] },
     { label: 'Check', tools: [compareTool] },
   ] },
@@ -217,7 +218,7 @@ const header = h('header', { class: 'topbar' },
 );
 
 const tree = new LayerTree({
-  importDrill: () => openImport(), importBlocks: () => void openBlockImport(), importLayers: () => void pickLayerFiles(),
+  importTable: () => void pickTables(true), importDxf: () => void pickLayerFiles('.dxf'), importTif: () => void pickLayerFiles('.tif,.tiff'),
   drawArea: () => void host.drawArea(), buildModel: () => setTool('model'),
   modelLook: (p) => three.modelLook(p),
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
@@ -457,6 +458,9 @@ state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model
 state.on('selection', () => {
   if (state.selectedHole && state.activeView === 'data') data.render();
 });
+
+// In the Section view with nothing selected, Delete means the section you are looking at.
+bindDeleteKeys(() => state.target ?? (state.activeView === 'section' && section.shown === 'section' && state.section ? { kind: 'section' } : null), () => plan.drawing || plan.outlining);
 
 // Global drag & drop: drop files anywhere to import
 document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });

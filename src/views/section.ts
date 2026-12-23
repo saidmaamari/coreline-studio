@@ -5,6 +5,7 @@ import { cssVar, onThemeChange } from '../ui/theme';
 import { positionAt } from '../core/desurvey';
 import { hexToRgb, rgbToHex } from '../core/color';
 import { blockColour } from './blockDraw';
+import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
 import { tip } from '../ui/tip';
@@ -89,7 +90,7 @@ export class SectionView {
         h('button', { class: 'btn small', title: `Step section ${spacing} m back`, onclick: () => step(-1) }, '◀'),
         h('button', { class: 'btn small', title: `Step section ${spacing} m forward`, onclick: () => step(1) }, '▶'),
       );
-      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => { state.section = null; state.emit('section'); } }, '✕ Clear'));
+      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, '✕ Clear'));
     } else if (this.mode === 'level' && state.project) {
       c.append(h('span', { class: 'hint' }, 'Pick the level in the bar below.'));
     } else return;

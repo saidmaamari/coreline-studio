@@ -1,4 +1,4 @@
-// Own icon set: 24 px, one stroke weight, with one accent part (class "a") so tools are told apart at a glance.
+// Own icon set: 24 px, one stroke weight, in two greys: the shape, and a softer part (class "a") that gives depth.
 const P = {
   // Project
   importData: '<path d="M4 15v4h16v-4"/><path class="a" d="M12 4v10M8 10.5l4 4 4-4"/>',

@@ -1,4 +1,4 @@
-// Import a block model (the reserve model) from CSV.
+// Import a block model from CSV.
 import { autoBlockMap, openBlockCsv, readBlocks, statedRotation, valueColumns, type BlockCsv, type BlockMap, type ReadBlocks } from '../io/blockModel';
 import { state, type ModelEntry } from '../state';
 import { newId } from '../store/db';
@@ -14,7 +14,8 @@ export function entryFromBlocks(r: ReadBlocks, name: string, ref: string, file: 
   };
 }
 
-export async function openBlockImport(files?: File[]): Promise<void> {
+/** `asTable`: what to do when the user says this file is not a block model. */
+export async function openBlockImport(files?: File[], asTable?: (f: File) => void): Promise<void> {
   if (!state.project) { toast('Open a project or import your drill holes first, then add the block model.', 'info', 6000); return; }
   const fields = state.fields().filter((f) => f.kind === 'numeric');
   if (!fields.length) { toast('The block model is matched to a grade in your drill data. Import assays first.', 'error', 6000); return; }
@@ -29,15 +30,15 @@ export async function openBlockImport(files?: File[]): Promise<void> {
   if (!csv) { toast('No X, Y and Z columns found. Export the block model as CSV with block centres.', 'error', 7000); return; }
   const rot = statedRotation(`${csv.preamble}\n${side}`);
   if (rot) { toast(`This block model is rotated (${rot}). Only unrotated models can be read for now.`, 'error', 8000); return; }
-  dialog(csv, file, fields);
+  dialog(csv, file, fields, asTable ? () => asTable(picked[0]) : undefined);
 }
 
-function dialog(csv: BlockCsv, file: string, fields: ReturnType<typeof state.fields>) {
+function dialog(csv: BlockCsv, file: string, fields: ReturnType<typeof state.fields>, asTable?: () => void) {
   const map = autoBlockMap(csv);
   const key = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
   const guess = () => { const v = key(csv.headers[map.value] ?? ''); return (fields.find((f) => key(f.column) === v) ?? fields.find((f) => v.slice(0, 2) === key(f.column).slice(0, 2)) ?? fields[0]).ref; };
   let ref = guess();
-  const name = h('input', { type: 'text', value: 'Reserve model' });
+  const name = h('input', { type: 'text', value: file.replace(/\.[^.]+$/, '') });
   const all = csv.headers.map((x, i) => ({ value: String(i), label: x })), none = { value: '-1', label: 'Not in this file' };
   const col = (k: keyof BlockMap, opts = [none, ...all]) => select(opts, String(map[k]), (v) => { map[k] = parseInt(v, 10); if (k === 'value') { ref = guess(); link.value = ref; } });
   const link = select(fields.map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` })), ref, (v) => { ref = v; });
@@ -45,9 +46,10 @@ function dialog(csv: BlockCsv, file: string, fields: ReturnType<typeof state.fie
     h('div', { class: 'row3' }, field('Easting', col('x')), field('Northing', col('y')), field('Elevation', col('z'))),
     h('div', { class: 'row3' }, field('Size X', col('dx')), field('Size Y', col('dy')), field('Size Z', col('dz'))));
   if (map.x < 0 || map.y < 0 || map.z < 0) more.setAttribute('open', '');
-  modal('Import block model', h('div', { class: 'block-import' },
+  const use = select([{ value: 'blocks', label: 'Block model' }, { value: 'table', label: 'Drill hole table' }], 'blocks', () => { close(); asTable?.(); });
+  const close = modal('Import CSV', h('div', { class: 'block-import' },
     h('div', { class: 'hint' }, `${file} · ${csv.headers.length} columns`),
-    field('Name', name),
+    h('div', { class: 'row2' }, field('Name', name), asTable ? field('Use this file as', use) : null),
     h('div', { class: 'row2' }, field('Grade column', col('value', valueColumns(csv, map).map((i) => all[i]))), field('Same grade in your drill data', link)),
     field('Density column', col('density'), 'Optional. Used only when you ask for tonnes.'),
     more,
@@ -55,7 +57,7 @@ function dialog(csv: BlockCsv, file: string, fields: ReturnType<typeof state.fie
     { label: 'Cancel', onClick: () => {} },
     { label: 'Import', primary: true, onClick: () => {
       try {
-        const r = readBlocks(csv, map), m = entryFromBlocks(r, name.value.trim() || 'Reserve model', ref, file), e = state.extent(), g = r.grid;
+        const r = readBlocks(csv, map), m = entryFromBlocks(r, name.value.trim() || file, ref, file), e = state.extent(), g = r.grid;
         state.models.push(m);
         state.compare.a = m.id;
         const far = e && (g.ox > e.maxX || g.ox + g.nx * g.dx < e.minX || g.oy > e.maxY || g.oy + g.ny * g.dy < e.minY);

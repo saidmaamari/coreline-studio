@@ -1,7 +1,7 @@
 // Layout: a print-ready map sheet that fills itself from the comparison. Always on white paper, in both themes.
 import { labelPoint, volumeByClass, mergeTotals, type Pt } from '../core/mine';
 import type { LinesLayer } from '../core/types';
-import { change, compareNow, int, levelText, meanGrade, pickPair, source, windowOf, type Comparison } from '../compare';
+import { change, compareNow, int, levelText, shortName, meanGrade, pickPair, source, windowOf, type Comparison } from '../compare';
 import { state, type ModelEntry } from '../state';
 import { fmt, h } from '../ui/dom';
 import { drawBlocks } from './blockDraw';
@@ -22,7 +22,7 @@ export function digBlocks(c: Comparison) {
   });
 }
 
-const short = (m: ModelEntry) => (m.imported ? 'Res' : 'GC');
+const short = (m: ModelEntry) => shortName(m.name, 12);
 
 /** Draws the sheet at `k` pixels per millimetre. */
 export function drawSheet(ctx: CanvasRenderingContext2D, c: Comparison, k: number) {
@@ -163,7 +163,7 @@ export class SheetView {
     if (!state.project) return;
     const c = compareNow();
     if (typeof c === 'string') {
-      this.el.replaceChildren(h('div', { class: 'empty-state' }, h('div', { class: 'box' }, h('h3', null, 'The sheet needs two models'), h('div', null, pickPair().a ? 'Build or import one more grade model, then the sheet fills itself.' : 'Import the reserve model and build a grade model first. The sheet then fills itself.'), h('button', { class: 'btn primary', onclick: () => this.actions.compare() }, 'Go to Compare'))));
+      this.el.replaceChildren(h('div', { class: 'empty-state' }, h('div', { class: 'box' }, h('h3', null, 'The sheet needs two models'), h('div', null, pickPair().a ? 'Build or import one more grade model, then the sheet fills itself.' : 'Import a block model and build a grade model first. The sheet then fills itself.'), h('button', { class: 'btn primary', onclick: () => this.actions.compare() }, 'Go to Compare'))));
       return;
     }
     if (this.cv.parentElement !== this.el) this.el.replaceChildren(this.cv);

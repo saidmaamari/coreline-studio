@@ -1,4 +1,4 @@
-// Synthetic porphyry Cu–Au drilling dataset for the demo / templates.
+// Synthetic Cu-Au drilling dataset for the demo / templates.
 // Entirely fictional, generated deterministically in the browser.
 import { desurveyAll, desurveyHole, positionAt } from '../core/desurvey';
 import { dipToNormal, normalToAlphaBeta } from '../core/structures';
@@ -25,32 +25,55 @@ function topo(u: number, v: number): number {
 
 const TOP_C = topo(0, 0);
 
+/** Smooth 3D noise in -1..1 with bumps about `size` metres across: gives patchy grade and uneven contacts. */
+function bumps(x: number, y: number, z: number, size: number, seed: number): number {
+  const a = x / size + 1000, b = y / size + 1000, c = z / size + 1000;
+  const i = Math.floor(a), j = Math.floor(b), k = Math.floor(c), e = (t: number) => t * t * (3 - 2 * t);
+  const fx = e(a - i), fy = e(b - j), fz = e(c - k);
+  const at = (p: number, q: number, r: number) => { let n = Math.imul(p, 374761393) ^ Math.imul(q, 668265263) ^ Math.imul(r, 2147483647) ^ Math.imul(seed, 1274126177); n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 2147483648 - 1; };
+  const mix = (p: number, q: number, t: number) => p + (q - p) * t;
+  const plane = (r: number) => mix(mix(at(i, j, r), at(i + 1, j, r), fx), mix(at(i, j + 1, r), at(i + 1, j + 1, r), fx), fy);
+  return mix(plane(k), plane(k + 1), fz);
+}
+
+/** Mineralised shoots: long, narrow and steep, with barren rock between them. Metres; `across` is the position at surface. */
+const SHOOTS = [
+  { across: -4, along: 10, length: 205, depth: 330, half: 17, grade: 1.75 },
+  { across: 62, along: -70, length: 120, depth: 230, half: 10, grade: 1.15 },
+  { across: -72, along: 85, length: 115, depth: 210, half: 9, grade: 1.3 },
+  { across: 24, along: 165, length: 70, depth: 170, half: 7, grade: 0.95 },
+];
+const STRIKE = (50 * Math.PI) / 180, SLOPE = 1 / Math.tan((68 * Math.PI) / 180);
+
 function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number } {
-  const surf = topo(u, v);
-  const dbs = surf - w;
+  const dbs = topo(u, v) - w;
   const depthC = TOP_C - w;
-  // Porphyry stock plunging NE, widening with depth
-  const cx = 0.18 * depthC;
-  const cy = 0.12 * depthC;
-  const ang = (40 * Math.PI) / 180;
-  const du = u - cx;
-  const dv = v - cy;
-  const ru = du * Math.cos(ang) - dv * Math.sin(ang);
-  const rv = du * Math.sin(ang) + dv * Math.cos(ang);
-  const rad = 95 + 0.28 * Math.max(0, depthC);
-  const dist = Math.sqrt((ru / 1.35) ** 2 + rv ** 2);
-  const inPorph = dist < rad + noise * 6;
-  // Breccia ellipsoid
-  const bu = (u - 70) * Math.cos(ang) - (v - 50) * Math.sin(ang);
-  const bv = (u - 70) * Math.sin(ang) + (v - 50) * Math.cos(ang);
-  const bw = w - (TOP_C - 160);
-  const inBx = (bu / 95) ** 2 + (bv / 45) ** 2 + (bw / 75) ** 2 < 1;
-  // NW-striking post-mineral dyke dipping 75° NE
-  const n = { x: Math.sin((45 * Math.PI) / 180) * Math.sin((75 * Math.PI) / 180), y: Math.cos((45 * Math.PI) / 180) * Math.sin((75 * Math.PI) / 180), z: Math.cos((75 * Math.PI) / 180) };
-  const dPlane = (u + 40) * n.x + (v - 30) * n.y + (w - TOP_C + 100) * n.z;
-  const inDyke = Math.abs(dPlane) < 5;
-  // Western sediments behind a N-S fault
-  const inSed = u < -230 + 0.25 * depthC;
+  // Diorite stock with an uneven contact, plunging NE
+  const du = u - 0.18 * depthC - 25, dv = v - 0.12 * depthC;
+  const ru = du * Math.sin(STRIKE) + dv * Math.cos(STRIKE), rv = du * Math.cos(STRIKE) - dv * Math.sin(STRIKE);
+  const inPorph = Math.hypot(ru / 1.7, rv) < 72 + 0.12 * depthC + 16 * bumps(u, v, w, 70, 1) + noise * 4;
+  // NW-striking dyke dipping 75 degrees NE, younger than the ore. The shoots step sideways across it.
+  const q = Math.PI / 4, dd = (75 * Math.PI) / 180;
+  const dPlane = (u + 40) * Math.sin(q) * Math.sin(dd) + (v - 30) * Math.cos(q) * Math.sin(dd) + (w - TOP_C + 100) * Math.cos(dd);
+  const inDyke = Math.abs(dPlane) < 4 + 1.5 * bumps(u, v, w, 45, 2);
+  const inSed = u < -230 + 0.25 * depthC; // western sediments behind a N-S fault
+
+  const along = u * Math.sin(STRIKE) + v * Math.cos(STRIKE);
+  const across = u * Math.cos(STRIKE) - v * Math.sin(STRIKE) - depthC * SLOPE + (dPlane > 0 ? 14 : 0) + 10 * bumps(u, v, w, 95, 3);
+  let ore = 0, halo = 0, core = 0;
+  SHOOTS.forEach((s, i) => {
+    const a = (along - s.along - 0.35 * depthC) / s.length, b = (depthC - s.depth * 0.3) / (s.depth * 0.7);
+    const taper = 1 - a * a - b * b;
+    if (taper <= -0.6) return;
+    const off = Math.abs(across - s.across);
+    halo = Math.max(halo, 0.13 * Math.exp(-off / 22) * Math.min(1, taper + 0.6));
+    if (off > s.half * 3.5 || taper <= 0) return; // too far out to carry ore
+    const half = Math.max(0.5, s.half * Math.sqrt(Math.max(0, taper)) * (1 + 0.75 * bumps(along, 0, w, 48, 10 + i))); // pinch and swell
+    const shoot = Math.exp(-((off / half) ** 1.9));
+    ore = Math.max(ore, s.grade * shoot * Math.exp(0.75 * bumps(u, v, w, 26, 20 + i)));
+    if (i === 0) core = shoot;
+  });
+  const inBx = core > 0.72 && bumps(u, v, w, 60, 4) > -0.15;
 
   let lith = 'AND';
   if (inSed) lith = 'SED';
@@ -58,21 +81,19 @@ function geology(u: number, v: number, w: number, noise: number): { lith: string
   if (inBx) lith = 'BX';
   if (inDyke) lith = 'DYK';
   if (dbs < 4 + 3 * Math.abs(noise)) lith = 'OVB';
+  const wn = 0.5 * bumps(u, v, 0, 80, 5);
+  const weath = dbs < 22 + 10 * wn ? 'OX' : dbs < 46 + 14 * wn ? 'TR' : 'FR';
 
-  const weath = dbs < 28 + 6 * noise ? 'OX' : dbs < 60 + 8 * noise ? 'TR' : 'FR';
-
-  // Copper: shell around the porphyry contact + breccia, supergene/leach profile
-  const dc = dist - rad;
-  let cu = 0.04 + 0.85 * Math.exp(-((dc / 65) ** 2)) + (inPorph ? 0.25 * Math.exp(-((Math.max(0, -dc) / 120) ** 2)) : 0);
-  if (inBx) cu += 0.55;
-  if (inSed) cu *= 0.35;
-  if (weath === 'OX') cu *= 0.25;
-  else if (weath === 'TR') cu *= 1.9;
+  // Copper: barren background, a thin halo, and the shoots. Leached near surface, enriched just below.
+  let cu = 0.018 + 0.012 * bumps(u, v, w, 40, 6) + halo + ore;
+  if (inBx) cu *= 1.25;
+  if (inSed) cu *= 0.4;
+  if (weath === 'OX') cu *= 0.45;
+  else if (weath === 'TR') cu *= 1.35;
   if (lith === 'DYK') cu = 0.01;
-  if (lith === 'OVB') cu = 0.005;
-  let au = cu * 0.55 + (inBx ? 0.35 : 0);
-  if (weath === 'OX') au *= 1.2;
-  const mo = (inPorph ? 120 : 25) * Math.exp(-((Math.max(0, dc + 60) / 90) ** 2)) + 4;
+  if (lith === 'OVB') cu = 0.006;
+  const au = cu * 0.5 + (inBx ? 0.3 : 0);
+  const mo = 4 + (inPorph ? 22 : 3) + 60 * Math.min(1, ore);
   return { lith, weath, cu, au, mo };
 }
 
@@ -88,16 +109,17 @@ export function buildDemoProject(): Project {
   const assays: IntervalRow[] = [];
   const lith: IntervalRow[] = [];
   let k = 1;
-  for (let gv = -240; gv <= 240; gv += 60) {
-    for (let gu = -300; gu <= 300; gu += 60) {
-      if (rnd() < 0.18) continue;
-      const u = gu + (rnd() - 0.5) * 18;
-      const v = gv + (rnd() - 0.5) * 18;
-      const central = Math.hypot(u, v) < 230;
-      const angled = central && rnd() < 0.55;
-      const az = angled ? (rnd() < 0.5 ? 225 : 315) + (rnd() - 0.5) * 20 : 0;
-      const dip = angled ? -60 - rnd() * 10 : -90 + rnd() * 2;
-      const depth = Math.round((central ? 260 + rnd() * 160 : 140 + rnd() * 120) / 2) * 2;
+  // Fences across the strike, holes angled north-west to cut the shoots; a few vertical holes test the edges.
+  for (let ga = -270; ga <= 270; ga += 45) {
+    for (let gc = -190; gc <= 230; gc += 60) {
+      if (rnd() < 0.12) continue;
+      const a = ga + (rnd() - 0.5) * 10, c0 = gc + (rnd() - 0.5) * 14;
+      const u = a * Math.sin(STRIKE) + c0 * Math.cos(STRIKE), v = a * Math.cos(STRIKE) - c0 * Math.sin(STRIKE);
+      const central = Math.abs(ga) < 230 && gc > -100;
+      const angled = central || rnd() < 0.4;
+      const az = angled ? 320 + (rnd() - 0.5) * 12 : 0;
+      const dip = angled ? -58 - rnd() * 8 : -90 + rnd() * 2;
+      const depth = Math.round((central ? 170 + rnd() * 130 : 110 + rnd() * 70) / 2) * 2;
       const holeId = `MZD${String(k++).padStart(3, '0')}`;
       const c: Collar = {
         holeId,
@@ -146,7 +168,7 @@ export function buildDemoProject(): Project {
       }
     }
   }
-  const p = emptyProject('Demo: Wadi Nahas porphyry (synthetic)');
+  const p = emptyProject('Demo: Wadi Nahas copper (synthetic)');
   p.crs = 'EPSG:32640';
   p.collars = collars;
   p.surveys = surveys;
@@ -180,7 +202,7 @@ export function buildDemoProject(): Project {
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
   };
   p.style.numericRanges = {
-    'assays::Cu_pct': { min: 0.05, max: 1.5, log: true, ramp: 'geo' },
+    'assays::Cu_pct': { min: 0.02, max: 2, log: true, ramp: 'geo', breaks: [0.3, 0.6, 1], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
     'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo' },
     'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis' },
   };
@@ -232,7 +254,7 @@ export function demoReserve() {
     const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
     if (w > topo(u, v)) continue;
     let cu = 0;
-    for (const [a, b, c] of [[0, 0, 0], [16, 0, 0], [-16, 0, 0], [0, 16, 0], [0, -16, 0], [0, 0, 9], [0, 0, -9]]) cu += geology(u + a - 9, v + b + 6, Math.min(w + c, topo(u, v) - 1), 0).cu / 7;
+    for (const [a, b, c] of [[5, -6, 0], [-5, 6, 0], [6, 5, 5], [-6, -5, -5]]) cu += geology(u + a - 5, v + b + 3, Math.min(w + c, topo(u, v) - 1), 0).cu / 4;
     const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);
     values[at] = Math.round(cu * 1000) / 1000;
     density[at] = g.lith === 'OVB' ? 1.9 : g.weath === 'OX' ? 2.45 : g.lith === 'BX' ? 2.8 : 2.65;
@@ -266,7 +288,8 @@ export function demoMapLayers(): [DemLayer, LinesLayer] {
     if (ry < 30) break;
     for (let k = 0; k < 72; k++) {
       const t = (k / 72) * Math.PI * 2;
-      const a = rx * Math.cos(t), b = ry * Math.sin(t);
+      const f = 1 + 0.05 * Math.sin(3 * t + 0.6) + 0.03 * Math.sin(5 * t + 2 + i * 0.1); // walls follow the ground, not a perfect oval
+      const a = rx * f * Math.cos(t), b = ry * f * Math.sin(t);
       xyz.push(E0 + a * Math.cos(rot) - b * Math.sin(rot), N0 + a * Math.sin(rot) + b * Math.cos(rot), rl);
     }
     starts.push(xyz.length / 3); kinds.push(1); group.push(0);

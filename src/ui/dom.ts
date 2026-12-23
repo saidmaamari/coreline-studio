@@ -44,13 +44,13 @@ export function field(label: string, control: Node, hint?: string): HTMLElement 
   return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('span', { class: 'hint' }, hint) : null);
 }
 
-export function toast(msg: string, kind: 'info' | 'error' | 'ok' = 'info', ms = 3500) {
+export function toast(msg: string, kind: 'info' | 'error' | 'ok' = 'info', ms = 3500, action?: { label: string; run: () => void }) {
   let host = document.getElementById('toasts');
   if (!host) {
     host = h('div', { id: 'toasts' });
     document.body.append(host);
   }
-  const t = h('div', { class: `toast ${kind}` }, msg);
+  const t: HTMLElement = h('div', { class: `toast ${kind}` }, msg, action ? h('button', { class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label) : null);
   host.append(t);
   setTimeout(() => t.classList.add('show'), 10);
   setTimeout(() => {
