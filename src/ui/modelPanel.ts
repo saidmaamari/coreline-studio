@@ -10,6 +10,7 @@ import { state, type FieldInfo, type ModelEntry } from '../state';
 import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
+import { blockCentre, fromGrid, toGrid } from '../core/grid';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
@@ -385,23 +386,26 @@ export class ModelPanel {
 
   /** The one block grid every column of the model is estimated on. */
   private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
+    const imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
     for (const { smp, s } of all) {
       const pad = s.maxDist; // room for all the ground within reach, so no side is cut flat
       for (let i = 0; i < smp.xs.length; i++) {
-        minX = Math.min(minX, smp.xs[i] - pad); maxX = Math.max(maxX, smp.xs[i] + pad);
-        minY = Math.min(minY, smp.ys[i] - pad); maxY = Math.max(maxY, smp.ys[i] + pad);
+        const [x, y] = ref ? toGrid(ref, smp.xs[i], smp.ys[i]) : [smp.xs[i], smp.ys[i]];
+        minX = Math.min(minX, x - pad); maxX = Math.max(maxX, x + pad);
+        minY = Math.min(minY, y - pad); maxY = Math.max(maxY, y + pad);
         minZ = Math.min(minZ, smp.zs[i] - pad);
       }
     }
-    const maxZ = state.extent()!.maxZ + 2, imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
+    const maxZ = state.extent()!.maxZ + 2;
     let grid: GridDef;
     if (ref) {
       // The imported model's blocks, carried on past its edge where these holes reach further.
       const side = (lo: number, hi: number, o: number, d: number): [number, number] => { const i0 = Math.floor((lo - (o - d / 2)) / d), i1 = Math.ceil((hi - (o - d / 2)) / d); return [o + i0 * d, i1 - i0]; };
       const [ox, nx] = side(minX, maxX, ref.ox, ref.dx), [oy, ny] = side(minY, maxY, ref.oy, ref.dy), [oz, nz] = side(minZ, maxZ, ref.oz, ref.dz);
       if (ox > ref.ox + ref.nx * ref.dx || oy > ref.oy + ref.ny * ref.dy || ox + nx * ref.dx < ref.ox || oy + ny * ref.dy < ref.oy) return `These holes are outside ${imp!.name}. Choose another block size.`;
-      grid = { ox, oy, oz, nx, ny, nz, dx: ref.dx, dy: ref.dy, dz: ref.dz };
+      const [x, y] = fromGrid(ref, ox, oy);
+      grid = { ox: x, oy: y, oz, nx, ny, nz, dx: ref.dx, dy: ref.dy, dz: ref.dz, ...(ref.rot ? { rot: ref.rot } : {}) };
     } else {
       const own = p.blocks === 'size' ? Math.max(0.25, p.blockSize) : 0;
       const size = own || Math.max(0.5, Math.ceil(2 * Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res])) / 2); // to the next half metre
@@ -429,7 +433,7 @@ export class ModelPanel {
     const grid = this.gridFor(p, all);
     if (typeof grid === 'string') { toast(grid, 'error', 7000); return; }
     const { nx, ny, nz } = grid, surface = new Float32Array(nx * ny);
-    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(grid.ox + ix * grid.dx, grid.oy + iy * grid.dy);
+    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(...blockCentre(grid, ix, iy));
     const made: ModelAttr[] = [], t0 = performance.now();
     try {
       for (const [n, { ref, f, s, kind, smp }] of all.entries()) {

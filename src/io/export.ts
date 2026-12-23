@@ -1,5 +1,6 @@
 import { positionAt } from '../core/desurvey';
 import type { CellValue, IntervalTable } from '../core/types';
+import { blockCentre } from '../core/grid';
 import type { ModelResult } from '../model/engine';
 import { state } from '../state';
 import { toCsv } from './parse';
@@ -8,10 +9,12 @@ import { toCsv } from './parse';
 export function blockModelCsv(attrs: { name: string; result: ModelResult }[]): string {
   const g = attrs[0].result.grid, lines: string[] = [toCsv(['X', 'Y', 'Z', 'DX', 'DY', 'DZ', ...attrs.map((a) => a.name)], []).trim()];
   const size = `${g.dx.toFixed(2)},${g.dy.toFixed(2)},${g.dz.toFixed(2)}`, quote = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  const places = g.rot ? 3 : 2; // turned centres are not round numbers
   for (let iz = 0, i = 0; iz < g.nz; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) {
     const v = attrs.map(({ result: r }) => { const q = r.values[i]; return r.kind === 'grade' ? (Number.isNaN(q) ? '' : String(Math.round(q * 10000) / 10000)) : q < 0 ? '' : quote(r.categories[q]); });
     if (v.every((q) => q === '')) continue;
-    lines.push(`${(g.ox + ix * g.dx).toFixed(2)},${(g.oy + iy * g.dy).toFixed(2)},${(g.oz + iz * g.dz).toFixed(2)},${size},${v.join(',')}`);
+    const [x, y] = blockCentre(g, ix, iy);
+    lines.push(`${x.toFixed(places)},${y.toFixed(places)},${(g.oz + iz * g.dz).toFixed(2)},${size},${v.join(',')}`);
   }
   return lines.join('\n');
 }

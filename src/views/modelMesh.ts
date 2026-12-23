@@ -1,5 +1,6 @@
 // Draws a block model in 3D: smooth solids, or the blocks themselves. Used by the 3D view and by the 3D comparison.
 import * as THREE from 'three';
+import { blockCentre } from '../core/grid';
 import type { ModelResult } from '../model/engine';
 import { state, type ModelEntry } from '../state';
 import { classSolids, codeSolids } from './shells';
@@ -64,7 +65,7 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     const list: number[][] = colors.map(() => []);
     for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) { const c = K[i]; if (c >= 0 && seenFrom(i, c, ix, iy, iz)) list[c].push(i); }
     const total = list.reduce((q, l) => q + l.length, 0), stride = Math.max(1, Math.ceil(total / 250000));
-    const m4 = new THREE.Matrix4();
+    const m4 = new THREE.Matrix4().makeRotationZ((-(g.rot ?? 0) * Math.PI) / 180);
     const sizes = { solid: new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94), glass: new THREE.BoxGeometry(g.dx, g.dy, g.dz) };
     for (let c = n - 1; c >= 0; c--) {
       const a = alpha(c), ids = list[c], count = Math.ceil(ids.length / stride);
@@ -73,7 +74,8 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
       const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);
       for (let k = 0; k < count; k++) {
         const i = ids[k * stride], iz = Math.floor(i / sz), iy = Math.floor((i - iz * sz) / sy), ix = i - iz * sz - iy * sy;
-        m4.makeTranslation(g.ox + ix * g.dx - origin.x, g.oy + iy * g.dy - origin.y, g.oz + iz * g.dz - origin.z);
+        const [x, y] = blockCentre(g, ix, iy);
+        m4.setPosition(x - origin.x, y - origin.y, g.oz + iz * g.dz - origin.z);
         inst.setMatrixAt(k, m4);
       }
       inst.name = '__blocks';

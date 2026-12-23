@@ -1,10 +1,11 @@
 // Draws the things on a layout page. Always black on white, in both themes. Each item draws inside its own box, in millimetres.
 import { change, chosenAreas, classesOf, compareNow, countAreas, int, levelText, mainClass, meanGrade, pickPair, r2, shortName, spanText, windowOf, type Comparison, type Pick } from '../compare';
-import { areaRange, bbox, labelPoint, mergeTotals, type Pt } from '../core/mine';
+import { areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
 import { through } from '../models';
 import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
 import { state, type ModelEntry } from '../state';
 import { fmt } from '../ui/dom';
+import { gridCorners } from '../core/grid';
 import { drawBlocks } from '../views/blockDraw';
 
 const INK = '#17202a', SOFT = '#4a5765', FONT = '"Helvetica Neue", Arial, sans-serif';
@@ -25,7 +26,7 @@ export function pageWindow(l: Layout): [number, number, number, number] {
   if (one) return windowOf([one]);
   if (l.area === 'all' && state.areas.length) return windowOf(state.areas);
   if (l.view) return l.view;
-  const boxes = maps(l).map(shownBy).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return [[g.ox, g.oy], [g.ox + g.nx * g.dx, g.oy + g.ny * g.dy]] as Pt[]; });
+  const boxes = maps(l).map(shownBy).filter((m): m is ModelEntry => !!m).map((m) => { return gridCorners(m.result!.grid); });
   if (boxes.length) { const b = bbox(boxes.flat()), pad = Math.max(b[2] - b[0], b[3] - b[1]) * 0.03; return [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]; }
   const e = state.extent();
   return e ? [e.minX - 20, e.minY - 20, e.maxX + 20, e.maxY + 20] : [0, 0, 100, 100];
@@ -36,10 +37,10 @@ export function pagePick(l: Layout, ...models: ModelEntry[]): Pick | null {
   if (l.area !== '*') { const p = chosenAreas(models[0], models[1] ?? models[0], l.area); if (p && !p.whole) return p; }
   const all = chosenAreas(models[0], models[1] ?? models[0], '*'), m = mapFor(l, '');
   if (!all || !m) return all;
-  const v = viewOf(l, m), w = (m.w * v.scale) / 2000, q = (m.h * v.scale) / 2000, b = bbox(all.areas[0].outline as Pt[]);
-  const x0 = Math.max(b[0], v.cx - w), x1 = Math.min(b[2], v.cx + w), y0 = Math.max(b[1], v.cy - q), y1 = Math.min(b[3], v.cy + q);
-  if (x1 <= x0 || y1 <= y0) return null;
-  return { areas: [{ id: '*', name: 'Ground on the map', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], lo: all.areas[0].lo, hi: all.areas[0].hi }], whole: true, label: 'Ground on the map' };
+  const v = viewOf(l, m), w = (m.w * v.scale) / 2000, q = (m.h * v.scale) / 2000;
+  const outline = clipConvex(all.areas[0].outline as Pt[], boxPts(v.cx - w, v.cy - q, v.cx + w, v.cy + q));
+  if (outline.length < 3 || polyArea(outline) < 1e-6) return null;
+  return { areas: [{ id: '*', name: 'Ground on the map', outline, lo: all.areas[0].lo, hi: all.areas[0].hi }], whole: true, label: 'Ground on the map' };
 }
 
 /** Centre and scale a map is drawn with. */
