@@ -7,6 +7,8 @@ import { rampColor, normalise, rgbToHex, hexToRgb } from '../core/color';
 import { toNumber } from '../core/intervals';
 import { state, numericColor } from '../state';
 import { surfaceNets, type ModelResult } from '../model/engine';
+import { demSample, layerBounds, projectDem } from '../core/layers';
+import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { download, h, toast } from '../ui/dom';
 import type { IntervalRow } from '../core/types';
 
@@ -27,6 +29,8 @@ export class ThreeView {
   private modelGroup = new THREE.Group();
   private sectionGroup = new THREE.Group();
   private topo: THREE.Mesh | null = null;
+  private userGroup = new THREE.Group();
+  private texCache = new Map<string, THREE.Texture>();
   private tubeMesh: THREE.Mesh | null = null;
   private segs: SegInfo[] = [];
   private sides = 6;
@@ -111,6 +115,7 @@ export class ThreeView {
     state.on('view', () => this.buildHoles());
     state.on('model', () => { this.hidden.clear(); this.blockCut = 0; this.autoHideHost(); this.buildModel(); });
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
+    state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.renderLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
   }
 
@@ -185,6 +190,7 @@ export class ThreeView {
     }
     this.buildFrame();
     this.buildTopo();
+    this.buildUserLayers();
     this.buildHoles();
     this.buildModel();
     this.buildSectionPlane();
@@ -399,13 +405,25 @@ export class ThreeView {
     tick('N ↑', (x0 + x1) / 2, y1 + pad * 0.8, z0, 'north');
   }
 
+  /** Area worth drawing terrain over: the drill holes plus a margin, or the DEM if smaller. */
+  private terrainWindow(): [number, number, number, number] | null {
+    const e = state.extent();
+    if (!e) return null;
+    const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, 50);
+    const pad = Math.max(10, span * 0.04);
+    return [e.minX - pad, e.minY - pad, e.maxX + pad, e.maxY + pad];
+  }
+
   private buildTopo() {
     if (this.topo) { this.topo.geometry.dispose(); (this.topo.material as THREE.Material).dispose(); this.world.remove(this.topo); this.topo = null; }
     const e = state.extent();
     const p = state.project;
-    if (!e || !p || p.collars.length < 3) return;
-    const pad = Math.max(10, (e.maxX - e.minX) * 0.04);
-    const x0 = e.minX - pad, x1 = e.maxX + pad, y0 = e.minY - pad, y1 = e.maxY + pad;
+    const win = this.terrainWindow();
+    if (!e || !p || !win) return;
+    const dem = projectDem(p.mapLayers);
+    if (dem) { this.buildDemTerrain(dem, win); return; }
+    if (p.collars.length < 3) return;
+    const [x0, y0, x1, y1] = win;
     const n = 70;
     const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0, n, n);
     const pa = g.getAttribute('position') as THREE.BufferAttribute;
@@ -420,6 +438,137 @@ export class ThreeView {
     this.topo.renderOrder = 5;
     this.topo.visible = this.showTopo;
     this.world.add(this.topo);
+  }
+
+  /** Real terrain from the user's DEM, shaded by elevation, cropped to the drilling area. */
+  private buildDemTerrain(dem: DemLayer, win: [number, number, number, number]) {
+    const [b0, b1, b2, b3] = layerBounds(dem);
+    const x0 = Math.max(win[0], b0), y0 = Math.max(win[1], b1), x1 = Math.min(win[2], b2), y1 = Math.min(win[3], b3);
+    if (x1 <= x0 || y1 <= y0) return;
+    const cell = Math.max(dem.dx, dem.dy, (x1 - x0) / 320, (y1 - y0) / 320);
+    const nx = Math.max(2, Math.round((x1 - x0) / cell) + 1), ny = Math.max(2, Math.round((y1 - y0) / cell) + 1);
+    const pos = new Float32Array(nx * ny * 3), col = new Float32Array(nx * ny * 3);
+    const ok = new Uint8Array(nx * ny);
+    const range = Math.max(1e-6, dem.zmax - dem.zmin);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + ((x1 - x0) * i) / (nx - 1), y = y0 + ((y1 - y0) * j) / (ny - 1);
+      const z = demSample(dem, x, y);
+      const k = j * nx + i;
+      ok[k] = Number.isFinite(z) ? 1 : 0;
+      pos[k * 3] = x - this.origin.x; pos[k * 3 + 1] = y - this.origin.y; pos[k * 3 + 2] = (Number.isFinite(z) ? z : dem.zmin) - this.origin.z;
+      const t = Number.isFinite(z) ? (z - dem.zmin) / range : 0;
+      col[k * 3] = 0.42 + 0.3 * t; col[k * 3 + 1] = 0.5 + 0.12 * t; col[k * 3 + 2] = 0.38 + 0.12 * t;
+    }
+    const idx: number[] = [];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+      if (ok[a] && ok[b] && ok[c]) idx.push(a, b, c);
+      if (ok[b] && ok[d] && ok[c]) idx.push(b, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const m = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: dem.opacity * 0.9, side: THREE.DoubleSide, depthWrite: dem.opacity > 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.topo = new THREE.Mesh(g, m);
+    this.topo.renderOrder = 4;
+    this.topo.visible = dem.visible;
+    this.world.add(this.topo);
+  }
+
+  private texture(url: string): THREE.Texture {
+    let t = this.texCache.get(url);
+    if (!t) {
+      t = new THREE.TextureLoader().load(url, () => { this.needsRender = true; });
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      this.texCache.set(url, t);
+    }
+    return t;
+  }
+
+  /** Orthophotos draped on the terrain, and DXF lines / 3D faces. */
+  private buildUserLayers() {
+    this.disposeGroup(this.userGroup);
+    this.userGroup.clear();
+    if (!this.userGroup.parent) this.world.add(this.userGroup);
+    const win = this.terrainWindow();
+    if (!win || !state.project) return;
+    const live = new Set<string>();
+    for (const l of state.mapLayers) {
+      if (l.kind === 'image') live.add(l.dataUrl);
+      if (!l.visible) continue;
+      if (l.kind === 'image') this.userGroup.add(this.drapeImage(l, win));
+      else if (l.kind === 'lines') for (const o of this.cadObjects(l)) this.userGroup.add(o);
+    }
+    for (const [url, t] of this.texCache) if (!live.has(url)) { t.dispose(); this.texCache.delete(url); }
+  }
+
+  private drapeImage(l: ImageLayer, win: [number, number, number, number]): THREE.Object3D {
+    const span = Math.max(win[2] - win[0], win[3] - win[1]);
+    const x0 = Math.max(l.minX, win[0] - span), y0 = Math.max(l.minY, win[1] - span), x1 = Math.min(l.maxX, win[2] + span), y1 = Math.min(l.maxY, win[3] + span);
+    if (x1 <= x0 || y1 <= y0) return new THREE.Group();
+    const n = 160;
+    const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0, n, n);
+    const pa = g.getAttribute('position') as THREE.BufferAttribute, uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    const lift = Math.max(0.3, span / 4000);
+    for (let i = 0; i < pa.count; i++) {
+      const x = pa.getX(i) + (x0 + x1) / 2, y = pa.getY(i) + (y0 + y1) / 2;
+      pa.setXYZ(i, x - this.origin.x, y - this.origin.y, state.topoAt(x, y) + lift - this.origin.z);
+      uv.setXY(i, (x - l.minX) / (l.maxX - l.minX), (y - l.minY) / (l.maxY - l.minY));
+    }
+    g.computeVertexNormals();
+    const m = new THREE.MeshBasicMaterial({ map: this.texture(l.dataUrl), transparent: true, opacity: l.opacity, side: THREE.DoubleSide, depthWrite: l.opacity > 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mesh = new THREE.Mesh(g, m);
+    mesh.renderOrder = 5;
+    return mesh;
+  }
+
+  private cadObjects(l: LinesLayer): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    const span = Math.max(l.bbox[3] - l.bbox[0], l.bbox[4] - l.bbox[1], 10);
+    const lift = Math.max(0.6, span / 2000);
+    const zOf = (x: number, y: number, z: number) => (l.draped || !Number.isFinite(z) ? state.topoAt(x, y) + lift : z) - this.origin.z;
+    const linePos: number[] = [], lineCol: number[] = [], facePos: number[] = [], faceCol: number[] = [];
+    const cols = l.groupColors.map((c) => new THREE.Color(c));
+    const P = l.xyz;
+    for (let k = 0; k < l.starts.length - 1; k++) {
+      const a = l.starts[k], b = l.starts[k + 1];
+      const c = cols[l.group[k]];
+      const pt = (i: number) => [P[3 * i] - this.origin.x, P[3 * i + 1] - this.origin.y, zOf(P[3 * i], P[3 * i + 1], P[3 * i + 2])];
+      if (l.kinds[k] === 2) {
+        const v = Array.from({ length: b - a }, (_, i) => pt(a + i));
+        for (let t = 1; t + 1 < v.length; t++) for (const q of [v[0], v[t], v[t + 1]]) { facePos.push(q[0], q[1], q[2]); faceCol.push(c.r, c.g, c.b); }
+        continue;
+      }
+      const m = b - a + (l.kinds[k] === 1 ? 1 : 0);
+      for (let i = 0; i < m - 1; i++) {
+        const p = pt(a + (i % (b - a))), q = pt(a + ((i + 1) % (b - a)));
+        linePos.push(p[0], p[1], p[2], q[0], q[1], q[2]);
+        lineCol.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      }
+    }
+    if (linePos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(lineCol, 3));
+      const ls = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: l.opacity, clippingPlanes: this.clipPlanes }));
+      ls.renderOrder = 6;
+      out.push(ls);
+    }
+    if (facePos.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(facePos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(faceCol, 3));
+      g.computeVertexNormals();
+      const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.6 * l.opacity, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
+      mesh.renderOrder = 6;
+      out.push(mesh);
+      const edges = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: cols[0] ?? 0xffffff, transparent: true, opacity: 0.18 * l.opacity, clippingPlanes: this.clipPlanes }));
+      out.push(edges);
+    }
+    return out;
   }
 
   private autoHideHost() {
@@ -499,9 +648,19 @@ export class ThreeView {
     el.replaceChildren();
     const r = state.model, meta = state.modelMeta;
     el.append(h('div', { class: 'layers-title' }, 'Layers'));
-    const topo = h('input', { type: 'checkbox', checked: this.showTopo });
-    topo.addEventListener('change', () => { this.showTopo = topo.checked; if (this.topo) this.topo.visible = this.showTopo; this.needsRender = true; });
-    el.append(h('label', { class: 'layer-row' }, topo, h('span', { class: 'swatch', style: 'background:#b8a582' }), 'Topography (from collars)'));
+    const dem = projectDem(state.project?.mapLayers);
+    if (!dem) {
+      const topo = h('input', { type: 'checkbox', checked: this.showTopo });
+      topo.addEventListener('change', () => { this.showTopo = topo.checked; if (this.topo) this.topo.visible = this.showTopo; this.needsRender = true; });
+      el.append(h('label', { class: 'layer-row', title: 'Estimated from collar elevations. Add a DEM under Map layers for real topography.' }, topo, h('span', { class: 'swatch', style: 'background:#b8a582' }), 'Topography (from collars)'));
+    }
+    for (const l of state.mapLayers) {
+      const cb = h('input', { type: 'checkbox', checked: l.visible });
+      cb.addEventListener('change', () => state.updateMapLayer(l.id, { visible: cb.checked }));
+      const sw = l.kind === 'dem' ? '#8fa36b' : l.kind === 'image' ? 'linear-gradient(135deg,#6b8f5a,#c9b27c)' : l.groupColors[0];
+      const label = l.kind === 'dem' ? `Topography · ${l.name}` : l.name;
+      el.append(h('label', { class: 'layer-row', title: l.source }, cb, h('span', { class: 'swatch', style: `background:${sw}` }), label));
+    }
     if (state.model) {
       const sel = h('select', { class: 'layer-select', title: 'What the drill holes show while this model is on screen' },
         h('option', { value: 'off' }, 'Hidden'),

@@ -7,6 +7,9 @@ import { compositeNumeric, toNumber } from '../core/intervals';
 import { positionAt } from '../core/desurvey';
 import { state } from '../state';
 import { h, toast } from '../ui/dom';
+import { hillshadeRGBA } from '../core/layers';
+import { isLight } from '../ui/theme';
+import type { DemLayer, LinesLayer } from '../core/types';
 
 type Basemap = 'none' | 'imagery' | 'osm';
 
@@ -16,6 +19,9 @@ export class PlanView {
   private mapEl: HTMLElement;
   private layer = L.layerGroup();
   private sectionLayer = L.layerGroup();
+  private userLayers = L.layerGroup();
+  private lineRenderer: L.Canvas | null = null;
+  private shadeCache = new WeakMap<DemLayer, { light: boolean; url: string }>();
   private tiles: L.TileLayer | null = null;
   private renderer = L.canvas({ padding: 0.3, tolerance: 6 });
   private proj: Projector | null = null;
@@ -62,7 +68,8 @@ export class PlanView {
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
     });
     state.on('section', () => this.drawSection());
-    onThemeChange(() => { this.draw(); this.drawSection(); });
+    state.on('layers', () => this.drawUserLayers());
+    onThemeChange(() => { this.draw(); this.drawSection(); this.drawUserLayers(); });
   }
 
   private build() {
@@ -82,6 +89,11 @@ export class PlanView {
       });
       this.map.attributionControl.setPrefix('');
       L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(this.map);
+      // User map layers sit between the basemap and the drill holes.
+      this.map.createPane('userImages').style.zIndex = '330';
+      this.map.createPane('userLines').style.zIndex = '360';
+      this.lineRenderer = L.canvas({ pane: 'userLines', padding: 0.3 });
+      this.userLayers = L.layerGroup().addTo(this.map);
       this.layer.addTo(this.map);
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
@@ -97,7 +109,54 @@ export class PlanView {
     this.setBasemap(this.basemap);
     this.draw();
     this.drawSection();
+    this.drawUserLayers();
     if (!this.fitted) this.fit();
+  }
+
+  private demUrl(d: DemLayer): string {
+    const light = isLight();
+    const c = this.shadeCache.get(d);
+    if (c && c.light === light) return c.url;
+    const cv = document.createElement('canvas');
+    cv.width = d.nx; cv.height = d.ny;
+    cv.getContext('2d')!.putImageData(new ImageData(hillshadeRGBA(d, light), d.nx, d.ny), 0, 0);
+    const url = cv.toDataURL('image/png');
+    this.shadeCache.set(d, { light, url });
+    return url;
+  }
+
+  /** DEM (shaded relief), orthophotos and DXF lines the user added. */
+  private drawUserLayers() {
+    if (!this.map) return;
+    this.userLayers.clearLayers();
+    for (const l of state.mapLayers) {
+      if (!l.visible) continue;
+      if (l.kind === 'dem' || l.kind === 'image') {
+        const b = l.kind === 'dem' ? [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy] : [l.minX, l.minY, l.maxX, l.maxY];
+        const url = l.kind === 'dem' ? this.demUrl(l) : l.dataUrl;
+        L.imageOverlay(url, L.latLngBounds(this.toLL(b[0], b[1]), this.toLL(b[2], b[3])), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
+      } else this.drawLines(l);
+    }
+  }
+
+  private drawLines(l: LinesLayer) {
+    const n = l.starts.length - 1;
+    let faces = 0;
+    for (let k = 0; k < n; k++) if (l.kinds[k] === 2) faces++;
+    const drawFaces = faces <= 6000;
+    const byGroup = new Map<number, L.LatLng[][]>();
+    for (let k = 0; k < n; k++) {
+      if (l.kinds[k] === 2 && !drawFaces) continue;
+      const pts: L.LatLng[] = [];
+      for (let i = l.starts[k]; i < l.starts[k + 1]; i++) pts.push(this.toLL(l.xyz[3 * i], l.xyz[3 * i + 1]));
+      if (l.kinds[k] !== 0) pts.push(pts[0]);
+      let arr = byGroup.get(l.group[k]);
+      if (!arr) byGroup.set(l.group[k], (arr = []));
+      arr.push(pts);
+    }
+    for (const [g, lines] of byGroup) {
+      L.polyline(lines, { renderer: this.lineRenderer ?? undefined, color: l.groupColors[g], weight: drawFaces && faces ? 0.8 : 1.6, opacity: (drawFaces && faces ? 0.55 : 0.95) * l.opacity, interactive: false }).addTo(this.userLayers);
+    }
   }
 
   private setBasemap(b: Basemap) {

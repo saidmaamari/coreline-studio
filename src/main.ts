@@ -10,6 +10,7 @@ import { deleteProject, deserialiseProject, listProjects, loadProject, saveProje
 import { state } from './state';
 import { clear, download, field, h, modal, numInput, pickFiles, select, toast } from './ui/dom';
 import { openImport } from './ui/importer';
+import { importLayerFiles, isLayerFile, layersPanel } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
 import { DataView } from './views/data';
@@ -160,6 +161,7 @@ function renderSidebar() {
     sidebar.append(
       section_('Colour holes', h('div', { id: 'display-host' }), true, 'Pick what colours the holes on the map, 3D, sections and logs.'),
       section_('Secondary data', h('div', { id: 'secondary-host' }), true, 'Show a second field as an extra strip beside each hole, e.g. copper next to rock type.'),
+      section_('Map layers', layersPanel(), true, 'Your own drone DEM, orthophoto (GeoTIFF) or CAD lines (DXF). They show on the map, in 3D and on sections.'),
       section_('Holes', h('div', null, holeSearch, holeList), false),
     );
   } else {
@@ -479,9 +481,12 @@ document.addEventListener('drop', (e) => {
   if (!e.dataTransfer?.files.length || (e.target as HTMLElement).closest('.dropzone')) return;
   e.preventDefault();
   const files = [...e.dataTransfer.files];
-  if (files.length === 1 && files[0].name.endsWith('.json')) {
-    void deserialiseProject(files[0]).then(async (p) => { await saveProject(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
-  } else openImport(files);
+  const layerFiles = files.filter((f) => isLayerFile(f.name));
+  if (layerFiles.length) { void importLayerFiles(layerFiles); if (layerFiles.length === files.length) return; }
+  const rest = files.filter((f) => !isLayerFile(f.name));
+  if (rest.length === 1 && rest[0].name.endsWith('.json')) {
+    void deserialiseProject(rest[0]).then(async (p) => { await saveProject(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
+  } else openImport(rest);
 });
 
 try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.key === v)) state.activeView = v; } catch { /* ignore */ }

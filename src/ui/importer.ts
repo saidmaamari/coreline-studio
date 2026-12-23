@@ -1,3 +1,4 @@
+import { importLayerFiles, isLayerFile } from './layersPanel';
 import { crsOptions } from '../core/crs';
 import { validateProject } from '../core/validate';
 import type { ColumnKind, Project } from '../core/types';
@@ -108,7 +109,14 @@ export function openImport(files?: File[]) {
     );
   };
 
-  const addFiles = async (fs: File[]) => {
+  const addFiles = async (all: File[]) => {
+    // DEM / orthophoto / DXF are map layers, not tables: hand them to the Map layers panel.
+    const layerFiles = all.filter((f) => isLayerFile(f.name));
+    if (layerFiles.length) {
+      if (state.project) void importLayerFiles(layerFiles);
+      else toast('DEM, orthophoto and DXF files are added after your drill holes: import the tables first, then use Map layers.', 'info', 7000);
+    }
+    const fs = all.filter((f) => !isLayerFile(f.name));
     for (const f of fs) {
       try {
         const tables = await parseFile(f);

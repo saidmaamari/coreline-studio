@@ -1,0 +1,293 @@
+// Read map layers from files: GeoTIFF (DEM or orthophoto) and DXF (lines, polylines, 3D faces).
+// Everything happens in the browser; big rasters are downsampled so projects stay light.
+import { fromBlob, type GeoTIFFImage } from 'geotiff';
+import DxfParser from 'dxf-parser';
+import { transformer } from '../core/crs';
+import { boxesOverlap, layerBounds } from '../core/layers';
+import { newId } from '../store/db';
+import type { DemLayer, ImageLayer, LinesLayer, MapLayer } from '../core/types';
+
+const DEM_MAX = 1024; // cells on the long side
+const IMG_MAX = 4096; // pixels on the long side (JPEG)
+const IMG_MAX_ALPHA = 3072; // PNG keeps transparency but is bigger
+
+export interface LayerContext {
+  /** Project CRS key (EPSG:...), or null for a local grid. */
+  crs: string | null;
+  /** Drill-hole extent [minX, minY, maxX, maxY] for the overlap check. */
+  extent: [number, number, number, number] | null;
+  /** Shifts the DXF colour palette so a second DXF doesn't reuse the first one's colours. */
+  colorOffset?: number;
+}
+
+export const LAYER_ACCEPT = '.tif,.tiff,.dxf';
+export function isLayerFile(name: string): boolean {
+  return /\.(tif|tiff|dxf)$/i.test(name);
+}
+
+export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
+  const layer = /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
+  if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
+    layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");
+  }
+  return layer;
+}
+
+function joinNote(a: string | undefined, b: string): string {
+  return a ? `${a}; ${b}` : b;
+}
+
+function baseName(name: string): string {
+  return name.replace(/\.[^.]+$/, '');
+}
+
+// ---------------------------------------------------------------- GeoTIFF
+
+function fileCrs(img: GeoTIFFImage): string | null {
+  const k = img.getGeoKeys() ?? {};
+  const pcs = Number(k.ProjectedCSTypeGeoKey);
+  if (Number.isFinite(pcs) && pcs > 0 && pcs !== 32767) return `EPSG:${pcs}`;
+  const gcs = Number(k.GeographicTypeGeoKey);
+  if (Number.isFinite(gcs) && gcs > 0 && gcs !== 32767 && Number(k.GTModelTypeGeoKey) === 2) return `EPSG:${gcs}`;
+  return null;
+}
+
+function looksGeographic(b: number[]): boolean {
+  return b.every((v) => Math.abs(v) <= 360) && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90 && b[2] - b[0] < 5;
+}
+
+type XY = (x: number, y: number) => [number, number];
+
+/** Work out how to bring file coordinates into project coordinates. */
+function planTransform(img: GeoTIFFImage, ctx: LayerContext): { fwd: XY | null; inv: XY | null; note?: string } {
+  const bbox = img.getBoundingBox();
+  let src = fileCrs(img);
+  if (!src && looksGeographic(bbox)) src = 'EPSG:4326';
+  const geographic = src === 'EPSG:4326' || src === 'EPSG:4269' || src === 'EPSG:4258';
+  if (geographic) src = 'EPSG:4326';
+  if (!src || !ctx.crs || src === ctx.crs) {
+    if (geographic && !ctx.crs) throw new Error('This file is in latitude/longitude. Set your project coordinate system first (project button next to the logo).');
+    return { fwd: null, inv: null };
+  }
+  const fwd = transformer(src, ctx.crs), inv = transformer(ctx.crs, src);
+  if (!fwd || !inv) return { fwd: null, inv: null, note: `${src} assumed to match your project coordinates` };
+  return { fwd, inv, note: `reprojected from ${src}` };
+}
+
+/** Pick the smallest overview that is still at least `want` pixels wide (COGs carry several). */
+async function pickImage(tiff: Awaited<ReturnType<typeof fromBlob>>, want: number): Promise<GeoTIFFImage> {
+  const first = await tiff.getImage(0);
+  let best = first;
+  const n = await tiff.getImageCount();
+  for (let i = 1; i < n; i++) {
+    const im = await tiff.getImage(i);
+    if (im.getSamplesPerPixel() !== first.getSamplesPerPixel()) continue;
+    if (im.getWidth() >= want && im.getWidth() < best.getWidth()) best = im;
+  }
+  return best;
+}
+
+async function readGeoTiff(file: File, ctx: LayerContext): Promise<MapLayer> {
+  const tiff = await fromBlob(file);
+  const first = await tiff.getImage(0);
+  const spp = first.getSamplesPerPixel();
+  const bits = first.getBitsPerSample(0);
+  const fmt = first.getSampleFormat(0); // 1 uint, 2 int, 3 float
+  const isDem = spp <= 2 && (fmt === 3 || bits > 8);
+  try { first.getBoundingBox(); } catch { throw new Error('This TIFF has no coordinates (not georeferenced)'); }
+  return isDem ? readDem(tiff, first, file.name, ctx) : readOrtho(tiff, first, file.name, ctx);
+}
+
+async function readDem(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoTIFFImage, name: string, ctx: LayerContext): Promise<DemLayer> {
+  const W = first.getWidth(), H = first.getHeight();
+  const [bx0, by0, bx1, by1] = first.getBoundingBox();
+  const plan = planTransform(first, ctx);
+  const scale = Math.min(1, DEM_MAX / Math.max(W, H));
+  const nxs = Math.max(2, Math.round(W * scale)), nys = Math.max(2, Math.round(H * scale));
+  const img = await pickImage(tiff, nxs);
+  const ras = await img.readRasters({ samples: [0], width: nxs, height: nys, resampleMethod: 'bilinear', interleave: true });
+  const nodata = first.getGDALNoData();
+  const src = new Float32Array(nxs * nys);
+  for (let i = 0; i < src.length; i++) {
+    const v = Number((ras as unknown as ArrayLike<number>)[i]);
+    src[i] = !Number.isFinite(v) || (nodata !== null && Math.abs(v - nodata) < 1e-6) || v < -1e4 || v > 1e5 ? NaN : v;
+  }
+  // Source cell centres (row 0 = north).
+  const sdx = (bx1 - bx0) / nxs, sdy = (by1 - by0) / nys;
+  const srcAt = (x: number, y: number): number => {
+    const fx = (x - bx0) / sdx - 0.5, fy = (by1 - y) / sdy - 0.5;
+    if (fx < -0.5 || fy < -0.5 || fx > nxs - 0.5 || fy > nys - 0.5) return NaN;
+    const ix = Math.min(Math.max(Math.round(fx), 0), nxs - 1), iy = Math.min(Math.max(Math.round(fy), 0), nys - 1);
+    return src[iy * nxs + ix];
+  };
+  let ox: number, oy: number, dx: number, dy: number, nx: number, ny: number, z: Float32Array;
+  if (!plan.fwd || !plan.inv) {
+    nx = nxs; ny = nys; dx = sdx; dy = sdy; ox = bx0 + sdx / 2; oy = by0 + sdy / 2;
+    z = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) z.set(src.subarray((ny - 1 - iy) * nx, (ny - iy) * nx), iy * nx); // flip to south-first
+  } else {
+    // Resample into a project-aligned grid.
+    const corners = [plan.fwd(bx0, by0), plan.fwd(bx1, by0), plan.fwd(bx0, by1), plan.fwd(bx1, by1)];
+    const minX = Math.min(...corners.map((c) => c[0])), maxX = Math.max(...corners.map((c) => c[0]));
+    const minY = Math.min(...corners.map((c) => c[1])), maxY = Math.max(...corners.map((c) => c[1]));
+    const cell = Math.max((maxX - minX) / nxs, (maxY - minY) / nys);
+    nx = Math.max(2, Math.round((maxX - minX) / cell)); ny = Math.max(2, Math.round((maxY - minY) / cell));
+    dx = (maxX - minX) / nx; dy = (maxY - minY) / ny; ox = minX + dx / 2; oy = minY + dy / 2;
+    z = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+      const [sx, sy] = plan.inv(ox + ix * dx, oy + iy * dy);
+      z[iy * nx + ix] = srcAt(sx, sy);
+    }
+  }
+  let zmin = Infinity, zmax = -Infinity, valid = 0;
+  for (const v of z) if (Number.isFinite(v)) { valid++; if (v < zmin) zmin = v; if (v > zmax) zmax = v; }
+  if (!valid) throw new Error('The DEM has no valid elevations');
+  return { id: newId(), kind: 'dem', name: baseName(name), source: name, visible: true, opacity: 0.85, note: plan.note, ox, oy, dx, dy, nx, ny, z, zmin, zmax };
+}
+
+async function readOrtho(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoTIFFImage, name: string, ctx: LayerContext): Promise<ImageLayer> {
+  const W = first.getWidth(), H = first.getHeight();
+  const [bx0, by0, bx1, by1] = first.getBoundingBox();
+  const plan = planTransform(first, ctx);
+  const spp = first.getSamplesPerPixel();
+  const hasAlpha = spp === 4 || spp === 2 || first.getGDALNoData() !== null;
+  const max = hasAlpha ? IMG_MAX_ALPHA : IMG_MAX;
+  const scale = Math.min(1, max / Math.max(W, H));
+  const w = Math.max(1, Math.round(W * scale)), hgt = Math.max(1, Math.round(H * scale));
+  const img = await pickImage(tiff, w);
+  const rgba = new Uint8ClampedArray(w * hgt * 4);
+  const bitsDeep = first.getBitsPerSample(0) > 8;
+  if (spp >= 3 || first.fileDirectory.getValue('PhotometricInterpretation') === 6) {
+    const ras = (await img.readRGB({ width: w, height: hgt, resampleMethod: 'bilinear', interleave: true, enableAlpha: true })) as unknown as ArrayLike<number>;
+    const ch = Math.round(ras.length / (w * hgt));
+    let maxV = 255;
+    if (bitsDeep) { maxV = 1; for (let i = 0; i < ras.length; i++) if (ras[i] > maxV) maxV = ras[i]; }
+    for (let i = 0, j = 0; i < w * hgt; i++, j += ch) {
+      rgba[i * 4] = (ras[j] / maxV) * 255; rgba[i * 4 + 1] = (ras[j + 1] / maxV) * 255; rgba[i * 4 + 2] = (ras[j + 2] / maxV) * 255;
+      rgba[i * 4 + 3] = ch >= 4 ? (ras[j + 3] / maxV) * 255 : 255;
+    }
+  } else {
+    const ras = (await img.readRasters({ samples: [0], width: w, height: hgt, resampleMethod: 'bilinear', interleave: true })) as unknown as ArrayLike<number>;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < ras.length; i++) { const v = ras[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    const nd = first.getGDALNoData();
+    for (let i = 0; i < w * hgt; i++) {
+      const v = ras[i];
+      const g = ((v - lo) / Math.max(1e-9, hi - lo)) * 255;
+      rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = g;
+      rgba[i * 4 + 3] = nd !== null && v === nd ? 0 : 255;
+    }
+  }
+  let transparent = false;
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] < 250) { transparent = true; break; }
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = hgt;
+  cv.getContext('2d')!.putImageData(new ImageData(rgba, w, hgt), 0, 0);
+  const dataUrl = transparent ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', 0.85);
+  let minX = bx0, minY = by0, maxX = bx1, maxY = by1;
+  if (plan.fwd) {
+    const c = [plan.fwd(bx0, by0), plan.fwd(bx1, by0), plan.fwd(bx0, by1), plan.fwd(bx1, by1)];
+    minX = (c[0][0] + c[2][0]) / 2; maxX = (c[1][0] + c[3][0]) / 2; minY = (c[0][1] + c[1][1]) / 2; maxY = (c[2][1] + c[3][1]) / 2;
+  }
+  return { id: newId(), kind: 'image', name: baseName(name), source: name, visible: true, opacity: 0.9, note: plan.note, minX, minY, maxX, maxY, width: w, height: hgt, dataUrl };
+}
+
+// ---------------------------------------------------------------- DXF
+
+const PALETTE = ['#ffb347', '#4fd1c5', '#f687b3', '#9ae66e', '#63b3ed', '#f6e05e', '#b794f4', '#fc8181'];
+// Common AutoCAD colour index values; 7 (white/black) uses the palette instead.
+const ACI: Record<number, string> = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 4: '#4de8ff', 5: '#4d7bff', 6: '#ff4dff', 30: '#ff9f2e', 40: '#ffbf40', 140: '#40a0ff' };
+
+interface DxfPoint { x: number; y: number; z?: number }
+interface DxfEntity {
+  type: string; layer?: string; colorIndex?: number; color?: number;
+  vertices?: (DxfPoint & { bulge?: number })[]; elevation?: number; shape?: boolean;
+  center?: DxfPoint; radius?: number; startAngle?: number; endAngle?: number;
+  controlPoints?: DxfPoint[]; fitPoints?: DxfPoint[];
+  isPolyfaceMesh?: boolean; is3dPolygonMesh?: boolean;
+}
+
+export async function readDxf(file: File, colorOffset = 0): Promise<LinesLayer> {
+  const text = await file.text();
+  const dxf = new DxfParser().parseSync(text) as unknown as { entities: DxfEntity[]; tables?: { layer?: { layers?: Record<string, { color?: number; colorIndex?: number }> } } } | null;
+  if (!dxf) throw new Error('Could not read this DXF');
+  return linesFromEntities(dxf.entities, file.name, dxf.tables?.layer?.layers ?? {}, colorOffset);
+}
+
+export function linesFromEntities(entities: DxfEntity[], name: string, layerTable: Record<string, { color?: number; colorIndex?: number }> = {}, colorOffset = 0): LinesLayer {
+  const xyz: number[] = [], starts: number[] = [0], kinds: number[] = [], group: number[] = [];
+  const groupNames: string[] = [], groupColors: string[] = [];
+  const gIndex = new Map<string, number>();
+  const groupOf = (e: DxfEntity): number => {
+    const key = e.layer || '0';
+    let g = gIndex.get(key);
+    if (g === undefined) {
+      g = groupNames.length;
+      gIndex.set(key, g);
+      groupNames.push(key);
+      const ci = layerTable[key]?.colorIndex ?? e.colorIndex;
+      groupColors.push((ci && ACI[ci]) || PALETTE[(g + colorOffset) % PALETTE.length]);
+    }
+    return g;
+  };
+  const push = (pts: DxfPoint[], kind: number, e: DxfEntity, zDefault = 0) => {
+    const clean = pts.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+    if (clean.length < 2) return;
+    for (const p of clean) xyz.push(p.x, p.y, Number.isFinite(p.z) ? (p.z as number) : zDefault);
+    starts.push(xyz.length / 3);
+    kinds.push(kind);
+    group.push(groupOf(e));
+  };
+  const arc = (c: DxfPoint, r: number, a0: number, a1: number): DxfPoint[] => {
+    let sweep = a1 - a0;
+    if (sweep <= 0) sweep += Math.PI * 2;
+    const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * 48));
+    return Array.from({ length: n + 1 }, (_, i) => ({ x: c.x + r * Math.cos(a0 + (sweep * i) / n), y: c.y + r * Math.sin(a0 + (sweep * i) / n), z: c.z ?? 0 }));
+  };
+  for (const e of entities) {
+    switch (e.type) {
+      case 'LINE':
+        if (e.vertices) push(e.vertices, 0, e);
+        break;
+      case 'LWPOLYLINE':
+        if (e.vertices) push(e.vertices, e.shape ? 1 : 0, e, e.elevation ?? 0);
+        break;
+      case 'POLYLINE':
+        if (e.vertices && !e.isPolyfaceMesh) push(e.vertices, e.shape ? 1 : 0, e);
+        break;
+      case '3DFACE':
+      case 'SOLID': {
+        const v = (e.vertices ?? []).filter((p, i, a) => i === 0 || p.x !== a[i - 1].x || p.y !== a[i - 1].y || p.z !== a[i - 1].z);
+        if (v.length >= 3) push(v.slice(0, 4), 2, e);
+        break;
+      }
+      case 'CIRCLE':
+        if (e.center && e.radius) push(arc(e.center, e.radius, 0, Math.PI * 2), 1, e);
+        break;
+      case 'ARC':
+        if (e.center && e.radius) push(arc(e.center, e.radius, e.startAngle ?? 0, e.endAngle ?? Math.PI * 2), 0, e);
+        break;
+      case 'SPLINE': {
+        const p = e.fitPoints?.length ? e.fitPoints : e.controlPoints;
+        if (p) push(p, 0, e);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  if (kinds.length === 0) throw new Error('No lines, polylines or 3D faces found in this DXF');
+  const arr = new Float64Array(xyz);
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, allZero = true;
+  for (let i = 0; i < arr.length; i += 3) {
+    const x = arr[i], y = arr[i + 1], z = arr[i + 2];
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z;
+    if (z !== 0) allZero = false;
+  }
+  return {
+    id: newId(), kind: 'lines', name: baseName(name), source: name, visible: true, opacity: 1,
+    note: allZero ? 'no elevations, draped on the topography' : undefined,
+    xyz: arr, starts: new Uint32Array(starts), kinds: new Uint8Array(kinds), group: new Uint16Array(group),
+    groupNames, groupColors, draped: allZero, bbox: [x0, y0, z0, x1, y1, z1],
+  };
+}

@@ -60,6 +60,62 @@ export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 /** What drill holes show while a model is on screen: nothing, the model's own field, or other data only. */
 export type HolesWithModel = 'off' | 'model' | 'other';
 
+interface MapLayerBase {
+  id: string;
+  name: string;
+  /** Original file name. */
+  source: string;
+  visible: boolean;
+  opacity: number;
+  /** Shown under the layer name (e.g. "reprojected from EPSG:4326"). */
+  note?: string;
+}
+
+/** Elevation grid in project coordinates. Row 0 is the SOUTH edge; z[iy * nx + ix] is the cell centre at (ox + ix*dx, oy + iy*dy). NaN = no data. */
+export interface DemLayer extends MapLayerBase {
+  kind: 'dem';
+  ox: number;
+  oy: number;
+  dx: number;
+  dy: number;
+  nx: number;
+  ny: number;
+  z: Float32Array;
+  zmin: number;
+  zmax: number;
+}
+
+/** Georeferenced picture (orthophoto), axis-aligned in project coordinates. */
+export interface ImageLayer extends MapLayerBase {
+  kind: 'image';
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+}
+
+/**
+ * CAD lines from a DXF. Vertices of line k are xyz[3*starts[k] .. 3*starts[k+1]).
+ * kinds[k]: 0 = open polyline, 1 = closed polyline, 2 = face (triangle/quad from 3DFACE).
+ * draped = the file had no elevations (all z = 0), so lines sit on the topography. A NaN z drapes just that vertex.
+ */
+export interface LinesLayer extends MapLayerBase {
+  kind: 'lines';
+  xyz: Float64Array;
+  starts: Uint32Array;
+  kinds: Uint8Array;
+  group: Uint16Array;
+  groupNames: string[];
+  groupColors: string[];
+  draped: boolean;
+  bbox: [number, number, number, number, number, number];
+}
+
+export type MapLayer = DemLayer | ImageLayer | LinesLayer;
+
 export interface Project {
   id: string;
   name: string;
@@ -72,6 +128,8 @@ export interface Project {
   models?: unknown[];
   /** QA/QC: imported control samples + CRM certificates. */
   qc?: QcData;
+  /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
+  mapLayers?: MapLayer[];
   /** Last view settings, restored when the project opens. */
   ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel };
   created: number;

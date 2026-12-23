@@ -1,3 +1,5 @@
+import { traceLines } from '../core/layers';
+import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { positionAt } from '../core/desurvey';
 import { rgbToHex } from '../core/color';
@@ -52,6 +54,7 @@ export class SectionView {
     state.on('style', () => { this.rebuildSlice(); this.draw(); });
     state.on('selection', () => this.draw());
     state.on('view', () => this.draw());
+    state.on('layers', () => this.draw());
     onThemeChange(() => this.draw());
     this.renderControls();
   }
@@ -223,6 +226,7 @@ export class SectionView {
     }
     this.drawGrid();
     if (this.mode === 'section') this.drawTopo();
+    this.drawCad();
     this.drawHoles();
     // Title
     ctx.fillStyle = cssVar('--c-text');
@@ -270,6 +274,43 @@ export class SectionView {
       if (i === 0) ctx.moveTo(this.sx(u), this.sy(z)); else ctx.lineTo(this.sx(u), this.sy(z));
     }
     ctx.stroke();
+  }
+
+  /** DXF lines and 3D faces cut by the section (or level slab). */
+  private drawCad() {
+    const layers = state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && l.visible);
+    if (!layers.length) return;
+    const ctx = this.ctx;
+    const s = state.section;
+    for (const L of layers) {
+      let tr;
+      if (this.mode === 'section' && s) {
+        const a = (s.azimuth * Math.PI) / 180, sa = Math.sin(a), ca = Math.cos(a);
+        tr = traceLines(L, (x, y) => (x - s.cx) * ca - (y - s.cy) * sa, s.halfWidth,
+          (x, y, z) => [(x - s.cx) * sa + (y - s.cy) * ca, z],
+          (x, y, z) => (L.draped || !Number.isFinite(z) ? state.topoAt(x, y) : z));
+      } else if (this.mode === 'level') {
+        const rl = state.level.rl;
+        tr = traceLines(L, (_x, _y, z) => z - rl, state.level.thickness / 2, (x, y) => [x, y], (_x, _y, z) => (L.draped || !Number.isFinite(z) ? rl : z));
+      } else continue;
+      ctx.globalAlpha = L.opacity;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < tr.segs.length; i += 5) {
+        ctx.strokeStyle = L.groupColors[tr.segs[i + 4]];
+        ctx.beginPath();
+        ctx.moveTo(this.sx(tr.segs[i]), this.sy(tr.segs[i + 1]));
+        ctx.lineTo(this.sx(tr.segs[i + 2]), this.sy(tr.segs[i + 3]));
+        ctx.stroke();
+      }
+      for (let i = 0; i < tr.pts.length; i += 3) {
+        ctx.fillStyle = L.groupColors[tr.pts[i + 2]];
+        ctx.beginPath();
+        ctx.arc(this.sx(tr.pts[i]), this.sy(tr.pts[i + 1]), 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   private inSlab(across: number): boolean {

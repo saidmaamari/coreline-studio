@@ -1,8 +1,8 @@
 // Synthetic porphyry Cu–Au drilling dataset for the demo / templates.
 // Entirely fictional, generated deterministically in the browser.
 import { desurveyHole, positionAt } from '../core/desurvey';
-import type { Collar, IntervalRow, IntervalTable, Project, SurveyStation } from '../core/types';
-import { emptyProject } from '../store/db';
+import type { Collar, DemLayer, IntervalRow, IntervalTable, LinesLayer, Project, SurveyStation } from '../core/types';
+import { emptyProject, newId } from '../store/db';
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -171,6 +171,7 @@ export function buildDemoProject(): Project {
     rows: lith,
   };
   p.tables = [tA, tL];
+  p.mapLayers = demoMapLayers();
   p.style.categoryColors = {
     'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
@@ -218,4 +219,44 @@ export function demoQcCsv(p: Project): string {
     lines.push(`${q.holeId}-${q.from}-PD,${q.holeId},${batch},PULP DUP,,${q.holeId}-${q.from},${r3((q.values.Cu_pct as number) * Math.exp(0.04 * gauss()))},${r3((q.values.Au_ppm as number) * Math.exp(0.08 * gauss()))}`);
   }
   return lines.join('\n');
+}
+
+/** Demo map layers: a 5 m DEM of the synthetic ground surface and a CAD pit design (benches + licence boundary). */
+export function demoMapLayers(): [DemLayer, LinesLayer] {
+  const cell = 5, half = 640;
+  const nx = (2 * half) / cell + 1, ny = nx;
+  const z = new Float32Array(nx * ny);
+  let zmin = Infinity, zmax = -Infinity;
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) {
+    const u = -half + ix * cell, v = -half + iy * cell;
+    // Same surface as the collars, plus small gullies so the shaded relief looks real.
+    const h = topo(u, v) + 1.6 * Math.sin(u / 23 + Math.cos(v / 41)) * Math.cos(v / 31) + 0.8 * Math.sin((u - v) / 13);
+    z[iy * nx + ix] = h;
+    if (h < zmin) zmin = h;
+    if (h > zmax) zmax = h;
+  }
+  const dem: DemLayer = { id: newId(), kind: 'dem', name: 'Drone DEM (demo)', source: 'demo_dem.tif', visible: true, opacity: 0.85, ox: E0 - half, oy: N0 - half, dx: cell, dy: cell, nx, ny, z, zmin, zmax };
+  const xyz: number[] = [], starts: number[] = [0], kinds: number[] = [], group: number[] = [];
+  const rot = (45 * Math.PI) / 180;
+  for (let rl = 440, i = 0; rl >= 305; rl -= 15, i++) {
+    const rx = 300 - i * 24, ry = 215 - i * 19;
+    if (ry < 30) break;
+    for (let k = 0; k < 72; k++) {
+      const t = (k / 72) * Math.PI * 2;
+      const a = rx * Math.cos(t), b = ry * Math.sin(t);
+      xyz.push(E0 + a * Math.cos(rot) - b * Math.sin(rot), N0 + a * Math.sin(rot) + b * Math.cos(rot), rl);
+    }
+    starts.push(xyz.length / 3); kinds.push(1); group.push(0);
+  }
+  for (const [u, v] of [[-560, -560], [560, -560], [560, 560], [-560, 560]]) xyz.push(E0 + u, N0 + v, NaN); // no elevation: draped
+  starts.push(xyz.length / 3); kinds.push(1); group.push(1);
+  const arr = new Float64Array(xyz);
+  const pit: LinesLayer = {
+    id: newId(), kind: 'lines', name: 'Pit design (demo)', source: 'demo_pit.dxf', visible: true, opacity: 1,
+    note: 'licence boundary has no elevations, draped on the topography',
+    xyz: arr, starts: new Uint32Array(starts), kinds: new Uint8Array(kinds), group: new Uint16Array(group),
+    groupNames: ['PIT_BENCHES', 'LICENCE'], groupColors: ['#ffb347', '#4fd1c5'], draped: false,
+    bbox: [E0 - 560, N0 - 560, 305, E0 + 560, N0 + 560, 440],
+  };
+  return [dem, pit];
 }

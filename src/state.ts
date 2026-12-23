@@ -1,11 +1,12 @@
+import { demSample, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer } from './core/types';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers';
 
 export interface SectionDef {
   cx: number;
@@ -81,7 +82,7 @@ class AppState {
   }
 
   emit(evt: AppEvent) {
-    if ((evt === 'model' || evt === 'view') && this.project) this.touch();
+    if ((evt === 'model' || evt === 'view' || evt === 'layers') && this.project) this.touch();
     this.listeners.get(evt)?.forEach((fn) => {
       try {
         fn();
@@ -392,8 +393,40 @@ class AppState {
     return d[Math.floor(d.length / 2)] ?? 50;
   }
 
-  /** Topography by inverse-distance of collar elevations. */
+  /** Map layers of the open project (DEM, orthophoto, DXF). */
+  get mapLayers(): MapLayer[] {
+    return this.project?.mapLayers ?? [];
+  }
+
+  addMapLayer(l: MapLayer) {
+    if (!this.project) return;
+    const list = (this.project.mapLayers ??= []);
+    // One DEM drives the topography: a new DEM replaces the old one.
+    if (l.kind === 'dem') this.project.mapLayers = list.filter((x) => x.kind !== 'dem');
+    this.project.mapLayers.push(l);
+    this.emit('layers');
+  }
+
+  removeMapLayer(id: string) {
+    if (!this.project?.mapLayers) return;
+    this.project.mapLayers = this.project.mapLayers.filter((l) => l.id !== id);
+    this.emit('layers');
+  }
+
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number }) {
+    const l = this.mapLayers.find((x) => x.id === id);
+    if (!l) return;
+    Object.assign(l, patch);
+    this.emit('layers');
+  }
+
+  /** Topography: the DEM where there is one, otherwise inverse-distance of collar elevations. */
   topoAt(x: number, y: number): number {
+    const dem = projectDem(this.project?.mapLayers);
+    if (dem) {
+      const z = demSample(dem, x, y);
+      if (Number.isFinite(z)) return z;
+    }
     const c = this.project?.collars ?? [];
     if (!c.length) return 0;
     let ws = 0, vs = 0;
