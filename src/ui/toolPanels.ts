@@ -1,15 +1,14 @@
-// Panels of the Plan, Compare and Layout tools.
-import { holeName, nextNumber, patternPoints, type Pt } from '../core/mine';
+// Panels of the Plan and Compare tools.
+import { holeName, labelPoint, mergeTotals, volumeByClass, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
-import { compareNow, int, levelText, pickPair, shortName } from '../compare';
-import { digPlanDxf, jpegPdf, plannedCsv } from '../io/mineExport';
+import { compareNow, meanGrade, source, type Comparison, int, levelText, pickPair, shortName } from '../compare';
+import { digPlanDxf, plannedCsv } from '../io/mineExport';
 import { removeTarget } from './remove';
 import { state } from '../state';
 import { newId } from '../store/db';
-import { defaultTitle, digBlocks, paperMm, sheet, sheetCanvas } from '../views/sheetView';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
 
-export interface ToolHost { drawArea(): Promise<void>; drawOutline(): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean; go(tool: 'compare' | 'layout' | 'model'): void; importModel(): void; refreshSheet(): void }
+export interface ToolHost { drawArea(): Promise<void>; drawOutline(): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean; go(tool: 'compare' | 'model'): void; importModel(): void; openLayout(): void }
 
 const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h('h2', null, title), h('p', null, text));
 const check = (label: string, on: boolean, fn: (v: boolean) => void, off = false) => { const c = h('input', { type: 'checkbox', checked: on, disabled: off }); c.addEventListener('change', () => fn(c.checked)); return h('label', { class: 'inline' }, c, label); };
@@ -59,22 +58,19 @@ export function exportPlanned() {
   setTimeout(() => download('planned_survey.csv', f.survey), 300);
 }
 
-/** The comparison ready for a sheet, or a message saying what is missing. */
+/** The comparison ready to export, or a message saying what is missing. */
 function ready() {
   const c = compareNow();
-  if (typeof c === 'string') { toast('The sheet needs two grade models. Open Compare to set them up.', 'info', 5000); return null; }
+  if (typeof c === 'string') { toast('The dig plan needs two grade models. Open Compare to set them up.', 'info', 5000); return null; }
   return c;
 }
-const sheetName = (c: { lo: number; hi: number }) => (sheet.title || defaultTitle(c)).replace(/[^\w.\- ]+/g, '');
-export function saveSheetImage() {
-  const c = ready();
-  if (c) sheetCanvas(c, 220).toBlob((b) => (b ? download(`${sheetName(c)}.png`, b) : toast('Could not make the picture', 'error')));
-}
-export function saveSheetPdf() {
-  const c = ready();
-  if (!c) return;
-  const cv = sheetCanvas(c, 220), [W, H] = paperMm(sheet.paper);
-  cv.toBlob((b) => { if (!b) { toast('Could not make the PDF', 'error'); return; } void b.arrayBuffer().then((a) => download(`${sheetName(c)}.pdf`, jpegPdf(new Uint8Array(a), cv.width, cv.height, W, H))); }, 'image/jpeg', 0.92);
+/** Grade and volume of every dig block for the DXF. */
+function digBlocks(c: Comparison) {
+  const br = state.materials(c.a.meta!.field).breaks;
+  return state.areas.filter((a) => c.whole || c.areas.includes(a)).map((a) => {
+    const [p, q] = [c.a, c.b].map((m) => mergeTotals(volumeByClass(source(m), a.outline as Pt[], c.lo, c.hi, br).classes));
+    return { number: state.digName(state.areas.indexOf(a)), outline: a.outline as Pt[], label: labelPoint(a.outline as Pt[]), a: { volume: p.volume, grade: meanGrade(p) }, b: { volume: q.volume, grade: meanGrade(q) } };
+  });
 }
 let textH = 0;
 export function saveDigPlan() {
@@ -155,34 +151,12 @@ export function comparePanel(host: ToolHost): HTMLElement {
       : bad < 0.05 ? h('div', { class: 'verdict ok' }, 'All volumes match. No empty blocks.')
       : h('div', { class: 'verdict warn' }, `${bad.toFixed(1)}% of the area has no blocks in ${pct(ra) > pct(rb) ? c.a.name : c.b.name}: it is above ground, or too far from the holes. ${bad > 5 ? 'Compare with care, or draw a tighter area.' : 'It is listed on its own row.'}`),
     state.compare.area === 'all' ? h('div', { class: 'hint' }, 'Where areas overlap, that ground is counted twice.') : null));
-  el.append(h('button', { class: 'btn primary', onclick: () => host.go('layout') }, 'Make the map sheet'));
-  return el;
-}
-
-// ---------- Layout ----------
-export function layoutPanel(host: ToolHost): HTMLElement {
-  const c = compareNow();
-  const el = h('div', { class: 'tool-body' }, head('Map sheet', 'It fills itself from your models, area, level and material classes.'));
-  if (typeof c === 'string') { el.append(h('button', { class: 'btn primary', onclick: () => host.go('compare') }, 'Go to Compare')); return el; }
-  const txt = (k: 'title' | 'by', ph: string) => { const i = h('input', { type: 'text', value: sheet[k], placeholder: ph }); i.addEventListener('input', () => { sheet[k] = i.value; host.refreshSheet(); }); return i; };
-  const flag = (k: 'dig' | 'table' | 'holes' | 'design', label: string) => check(label, sheet[k], (v) => { sheet[k] = v; host.refreshSheet(); });
   if (!textH) textH = Math.max(0.5, Math.round((state.benching.height / 5) * 2) / 2);
-  el.append(
-    areaPicker(host),
-    field('Title', txt('title', defaultTitle(c))),
-    field('Prepared by', txt('by', state.project?.settings?.preparedBy || 'Your name')),
-    h('div', { class: 'row2' },
-      field('Paper', select([{ value: 'A3', label: 'A3 landscape' }, { value: 'A4', label: 'A4 landscape' }], sheet.paper, (v) => { sheet.paper = v as 'A3' | 'A4'; host.refreshSheet(); })),
-      field('Maps', select([{ value: 'both', label: 'Both models' }, { value: 'a', label: c.a.name }, { value: 'b', label: c.b.name }], sheet.maps, (v) => { sheet.maps = v as 'both' | 'a' | 'b'; host.refreshSheet(); }))),
-    h('div', { class: 'checks' }, flag('dig', 'Areas as numbered dig blocks'), flag('table', 'Volume and grade table'), flag('design', 'Mine design lines'), flag('holes', 'Drill holes')),
-    h('div', { class: 'row2' },
-      h('button', { class: 'btn primary', onclick: saveSheetImage }, 'Save image'),
-      h('button', { class: 'btn', onclick: saveSheetPdf }, 'Save PDF')),
+  el.append(h('button', { class: 'btn primary', onclick: () => host.openLayout() }, 'Put it on a layout'),
     h('div', { class: 'form-card' },
       h('div', { class: 'card-title' }, 'Dig plan for survey'),
       h('div', { class: 'hint' }, `A DXF in mine coordinates${state.picked ? ` at ${fmt(c.lo, 1)} m` : ''}, with outlines, block numbers, and volume and grade from both models.`),
       field('Text height, m', numInput(textH, (v) => { textH = Math.max(0.1, v); })),
-      h('button', { class: 'btn', disabled: !state.areas.length || !state.picked, onclick: saveDigPlan }, !state.picked ? 'Pick a bench or flitch first' : state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')),
-  );
+      h('button', { class: 'btn', disabled: !state.areas.length || !state.picked, onclick: saveDigPlan }, !state.picked ? 'Pick a bench or flitch first' : state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')));
   return el;
 }

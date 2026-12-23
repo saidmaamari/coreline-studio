@@ -14,6 +14,9 @@ export type Problem = 'no-model' | 'one-model' | 'other-field' | 'no-overlap';
 export const shortName = (n: string, max = 16) => (n.length > max ? `${n.slice(0, max - 1).trimEnd()}…` : n);
 
 /** Models to compare: the user's choice, else the imported model against the newest one built from the same grade. */
+/** Fixed choices of one layout page; anything left out follows the Compare screen and the level bar. */
+export interface Setup { area?: string; level?: { lo: number; hi: number } | null; tonnes?: boolean }
+
 export function pickPair(): { a: ModelEntry | null; b: ModelEntry | null; others: ModelEntry[] } {
   const all = state.gradeModels();
   const a = all.find((m) => m.id === state.compare.a) ?? all.find((m) => m.imported) ?? all[0] ?? null;
@@ -22,8 +25,8 @@ export function pickPair(): { a: ModelEntry | null; b: ModelEntry | null; others
   return { a, b, others };
 }
 
-export function chosenAreas(a: ModelEntry, b: ModelEntry): { areas: Area[]; whole: boolean; label: string } | null {
-  const list = state.areas, sel = state.compare.area;
+export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.area): { areas: Area[]; whole: boolean; label: string } | null {
+  const list = state.areas;
   if (sel === 'all' && list.length) return { areas: list, whole: false, label: `All ${list.length} areas` };
   const one = list.find((x) => x.id === sel);
   if (one) return { areas: [one], whole: false, label: one.name };
@@ -37,13 +40,13 @@ export function chosenAreas(a: ModelEntry, b: ModelEntry): { areas: Area[]; whol
 export const source = (m: ModelEntry) => ({ grid: m.result!.grid, values: m.result!.values, density: m.density });
 export const meanGrade = (c: ClassTotal): number | null => (c.volume > 0 ? c.metal / c.volume : null);
 
-export function compareNow(): Comparison | Problem {
+export function compareNow(set: Setup = {}): Comparison | Problem {
   const { a, b } = pickPair();
   if (!a) return 'no-model';
   if (!b) return state.gradeModels().length > 1 ? 'other-field' : 'one-model';
-  const pick = chosenAreas(a, b);
+  const pick = chosenAreas(a, b, set.area);
   if (!pick) return 'no-overlap';
-  const { lo, hi } = state.slice, ref = a.meta!.field;
+  const { lo, hi } = set.level === undefined ? state.slice : set.level ?? state.fullRange(), ref = a.meta!.field;
   const mat = state.materials(ref);
   const run = (m: ModelEntry) => sumReports(pick.areas.map((x) => volumeByClass(source(m), x.outline as Pt[], lo, hi, mat.breaks)));
   const ra = run(a), rb = run(b);
@@ -51,7 +54,7 @@ export function compareNow(): Comparison | Problem {
   const own = (r: VolumeReport) => mergeTotals(r.classes).massVolume > 0;
   const da = own(ra) ? densityPerClass(ra) : own(rb) ? densityPerClass(rb) : null, db = own(rb) ? densityPerClass(rb) : own(ra) ? densityPerClass(ra) : null;
   const t = (r: VolumeReport, d: (number | null)[] | null, i: number) => (d && d[i] !== null ? r.classes[i].volume * d[i]! : null);
-  const byTonnes = state.compare.tonnes && !!da;
+  const byTonnes = (set.tonnes ?? state.compare.tonnes) && !!da;
   const grade = (c: ClassTotal) => (byTonnes && c.mass > 0 ? c.massMetal / c.mass : meanGrade(c));
   const rows: Row[] = [];
   for (let i = mat.breaks.length; i >= 0; i--) rows.push({ name: mat.names[i], color: mat.colors[i], volume: [ra.classes[i].volume, rb.classes[i].volume], grade: [grade(ra.classes[i]), grade(rb.classes[i])], tonnes: [t(ra, da, i), t(rb, db, i)] });
@@ -68,7 +71,7 @@ export function compareNow(): Comparison | Problem {
   };
 }
 
-export const levelText = (lo: number, hi: number) => (state.picked ? `${r2(lo)} to ${r2(hi)} m` : 'all levels');
+export const levelText = (lo: number, hi: number, one = !!state.picked) => (one ? `${r2(lo)} to ${r2(hi)} m` : 'all levels');
 export const r2 = (v: number) => String(Math.round(v * 100) / 100);
 export const int = (v: number) => Math.round(v).toLocaleString('en-US');
 export function change(a: number, b: number): string {

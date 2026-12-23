@@ -27,6 +27,8 @@ export class Ribbon {
     this.open(this.cur);
   }
 
+  get current(): string { return this.cur; }
+
   open(id: string) {
     this.cur = id;
     try { localStorage.setItem('cs.ribbon', id); } catch { /* storage may be blocked */ }

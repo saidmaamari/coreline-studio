@@ -100,7 +100,39 @@ export interface ProjectSettings {
   holeType?: string;
 }
 
-export type ToolKey = 'plan' | 'model' | 'compare' | 'layout';
+/** One thing on a layout page. Position and size in millimetres from the top left of the paper. */
+interface OnPage { id: string; x: number; y: number; w: number; h: number }
+export type MapPart = 'blocks' | 'grid' | 'coords' | 'design' | 'areas' | 'labels' | 'holes' | 'holeNames' | 'planned';
+export interface LayoutMap extends OnPage {
+  type: 'map';
+  /** Block model drawn, or '' for none. */
+  model: string;
+  /** Follow the page's area at the best standard scale; otherwise cx, cy and scale are the user's. */
+  fit: boolean;
+  cx: number; cy: number;
+  /** 1 : scale */
+  scale: number;
+  show: Record<MapPart, boolean>;
+}
+export interface LayoutText extends OnPage { type: 'text'; text: string; /** Letter height, mm. */ size: number; bold: boolean; align: 'left' | 'center' | 'right'; frame: boolean }
+export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
+export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
+export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'compass' | 'simple' }
+export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; tonnes: boolean; frame: boolean }
+export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
+export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
+export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
+export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1';
+export interface Layout {
+  id: string; name: string; paper: PaperSize; portrait: boolean;
+  /** Ground the maps and the table cover: an area id, 'all', or '*' for the whole model. */
+  area: string;
+  /** Level kept for this page; null follows the level bar. */
+  level: { lo: number; hi: number } | null;
+  items: LayoutItem[];
+}
+
+export type ToolKey = 'plan' | 'model' | 'compare';
 export interface CompareSetup { a: string | null; b: string | null; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
@@ -202,6 +234,7 @@ export interface Project {
   settings?: ProjectSettings;
   areas?: Area[];
   planned?: PlannedHole[];
+  layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
   ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
   /** Only on the demo project. */

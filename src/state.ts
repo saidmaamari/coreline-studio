@@ -61,7 +61,10 @@ export interface FieldInfo {
 export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'area' | 'planned' | 'layer' | 'model'; id: string };
 
 class AppState {
-  target: Target | null = null;
+  /** Everything selected; the last one leads. */
+  targets: Target[] = [];
+  private pickedHoles = new Set<string>();
+  get target(): Target | null { return this.targets[this.targets.length - 1] ?? null; }
   project: Project | null = null;
   paths = new Map<string, HolePath>();
   byHole = new Map<string, Map<string, IntervalRow[]>>(); // tableId -> hole -> rows
@@ -213,6 +216,8 @@ class AppState {
 
   /** Elevation maps are cut at, or null to look down on the top of the model. */
   get mapRl(): number | null { return this.picked ? this.level.rl : null; }
+  /** The same for any level: half-way up its top flitch. */
+  rlOf(l: { lo: number; hi: number } | null): number | null { return l ? l.hi - Math.min(l.hi - l.lo, flitchHeight(this.benching)) / 2 : null; }
 
   /** Short name of a level: 480, or 480-U / 480-L when flitches are called upper and lower. */
   levelName(lo: number, hi: number): string {
@@ -226,9 +231,9 @@ class AppState {
   }
 
   /** Dig block number of an area at the current level, e.g. RAK-480-U-03. */
-  digName(index: number): string {
+  digName(index: number, level: { lo: number; hi: number } | null = this.picked): string {
     const pre = this.project?.settings?.digPrefix?.trim();
-    return [pre || null, this.picked ? this.levelName(this.picked.lo, this.picked.hi) : null, String(index + 1).padStart(2, '0')].filter(Boolean).join('-');
+    return [pre || null, level ? this.levelName(level.lo, level.hi) : null, String(index + 1).padStart(2, '0')].filter(Boolean).join('-');
   }
 
   clearSlice() {
@@ -306,7 +311,7 @@ class AppState {
     this.models = [];
     this.activeModelId = null;
     this.selectedHole = null;
-    this.target = null;
+    this.targets = []; this.pickedHoles.clear();
     this.section = null; // no section until the user draws one
     this.rebuild();
     const fields = this.fields();
@@ -333,7 +338,7 @@ class AppState {
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
       if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
-      if (ui.tool !== undefined) this.tool = ui.tool;
+      if (ui.tool !== undefined) this.tool = (ui.tool as string) === 'layout' ? null : ui.tool; // 'layout' was a tool before it had its own tab
       if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
       this.showHoles = ui.showHoles ?? true;
       this.showStructures = ui.showStructures ?? false;
@@ -619,8 +624,31 @@ class AppState {
   }
 
   /** Select a hole; with focus=true the map and 3D view also move to it. */
-  setTarget(t: Target | null) { this.target = t; this.emit('target'); }
-  isTarget(kind: Target['kind'], id?: string): boolean { const t = this.target; return t?.kind === kind && (id === undefined || ('id' in t && t.id === id)); }
+  setTarget(t: Target | null) { this.targets = t ? [t] : []; this.pickedHoles = new Set(t?.kind === 'hole' ? [t.id] : []); this.emit('target'); }
+  isTarget(kind: Target['kind'], id?: string): boolean { return this.targets.some((t) => t.kind === kind && (id === undefined || ('id' in t && t.id === id))); }
+  /** Drawn as selected: picked alone or with others. */
+  holeSel(id: string): boolean { return this.selectedHole === id || this.pickedHoles.has(id); }
+
+  /** Select several things at once, on the map, in 3D or on a section. */
+  setTargets(list: Target[]) {
+    const holes = list.flatMap((t) => (t.kind === 'hole' ? [t.id] : [])), planned = list.flatMap((t) => (t.kind === 'planned' ? [t.id] : []));
+    this.targets = list;
+    this.pickedHoles = new Set(holes);
+    this.selectedHole = holes.length === 1 ? holes[0] : null;
+    const was = this.selectedPlanned;
+    this.selectedPlanned = planned.length === 1 ? planned[0] : null;
+    this.emit('selection');
+    this.emit('target');
+    if (was !== this.selectedPlanned) this.emit('mine');
+  }
+
+  /** A click on one item. With Shift it joins or leaves the selection. */
+  pick(t: Target | null, add = false) {
+    if (!add) { this.setTargets(t ? [t] : []); return; }
+    if (!t) return;
+    const same = (q: Target) => q.kind === t.kind && ('id' in q ? q.id : '') === ('id' in t ? t.id : '');
+    this.setTargets(this.targets.some(same) ? this.targets.filter((q) => !same(q)) : [...this.targets, t]);
+  }
 
   select(holeId: string | null, focus = false) {
     this.setTarget(holeId ? { kind: 'hole', id: holeId } : null);

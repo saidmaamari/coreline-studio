@@ -5,11 +5,11 @@ import { projector, type Projector } from '../core/crs';
 import { rgbToHex } from '../core/color';
 import { compositeNumeric, toNumber } from '../core/intervals';
 import { positionAt } from '../core/desurvey';
-import { state } from '../state';
+import { state, type Target } from '../state';
 import { h, toast } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
-import { isMove, MOVE_KEY, selectCursor } from '../ui/move';
+import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { DemLayer, LinesLayer } from '../core/types';
@@ -53,20 +53,24 @@ export class PlanView {
     this.el = h('div', { class: 'view plan-view' },
       h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
         h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
-          nav('fit', 'Fit', `Bring all holes back into view. To move the map, hold the mouse wheel or ${MOVE_KEY} and drag.`, () => this.fit()),
+          nav('fit', 'Fit', 'Bring all holes back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
     );
-    selectCursor(this.mapEl, () => !this.isDrawing);
-    // Leaflet drags with the left button; only let it when the press means "move".
+    bindPointer(this.mapEl, {
+      move: (dx, dy) => this.map?.panBy([-dx, -dy], { animate: false }),
+      box: (b) => this.boxSelect(b),
+      busy: () => this.busy(),
+    });
+    // Leaflet's own drag is only for fingers.
     const wrap = this.mapEl.parentElement!;
-    wrap.addEventListener('mousedown', (e) => { if (isMove(e)) this.map?.dragging.enable(); else this.map?.dragging.disable(); }, true);
+    wrap.addEventListener('mousedown', () => this.map?.dragging.disable(), true);
     wrap.addEventListener('touchstart', () => { if (!this.isDrawing) this.map?.dragging.enable(); }, { capture: true, passive: true });
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
     state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); });
     state.on('selection', () => this.draw());
-    state.on('target', () => { this.drawSection(); this.drawAreas(); });
+    state.on('target', () => { this.drawSection(); this.drawAreas(); this.drawPlanned(); });
     state.on('focus', () => {
       const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
@@ -270,7 +274,7 @@ export class PlanView {
     for (const c of p.collars) {
       const path = state.paths.get(c.holeId);
       if (!path) continue;
-      const sel = c.holeId === state.selectedHole;
+      const sel = state.holeSel(c.holeId);
       // Trace (projected)
       const pts: L.LatLng[] = [];
       for (let i = 0; i < path.md.length; i += Math.max(1, Math.floor(path.md.length / 60))) pts.push(this.toLL(path.x[i], path.y[i]));
@@ -307,7 +311,7 @@ export class PlanView {
       });
       const valTxt = v === null ? 'no data' : typeof v === 'number' ? `${f?.kind === 'numeric' ? 'best 10 m: ' : ''}${v.toFixed(3)} ${f?.unit ?? ''}` : v;
       m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${c.depth} m · az ${c.azimuth ?? '–'} / dip ${c.dip ?? '–'}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
-      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.select(c.holeId); });
+      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
       if (state.showLabels) {
         L.marker(this.toLL(c.x, c.y), {
@@ -342,7 +346,7 @@ export class PlanView {
     if (!this.map || !state.showAreas) return;
     state.areas.forEach((a, i) => {
       const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
-      const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.setTarget({ kind: 'area', id: a.id }); };
+      const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'area', id: a.id }, e.originalEvent.shiftKey); };
       L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: on ? 3.5 : 2, fill: true, fillOpacity: on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
       // A wide unseen edge makes the outline easy to click without covering the holes inside it.
       L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
@@ -356,14 +360,14 @@ export class PlanView {
     if (!this.map || !state.showPlanned) return;
     const editable = state.tool === 'plan', labels = state.planned.length <= 150;
     for (const p of state.planned) {
-      const sel = p.id === state.selectedPlanned;
+      const sel = p.id === state.selectedPlanned || state.isTarget('planned', p.id);
       const toe = plannedToe(p);
       const trace = Math.hypot(toe[0] - p.x, toe[1] - p.y) > 0.5 ? L.polyline([this.toLL(p.x, p.y), this.toLL(toe[0], toe[1])], { pane: 'areas', color: p.color, weight: 2.5, dashArray: '5 4', interactive: false }).addTo(this.plannedLayer) : null;
       const m = L.marker(this.toLL(p.x, p.y), {
         draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · ${p.depth} m · dip ${p.dip} · azimuth ${p.azimuth}`,
         icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${p.color}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       });
-      m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.selectedPlanned = sel ? null : p.id; state.setTarget(sel ? null : { kind: 'planned', id: p.id }); state.emit('mine'); });
+      m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.pick(sel && !e.originalEvent.shiftKey ? null : { kind: 'planned', id: p.id }, e.originalEvent.shiftKey); });
       m.on('drag', () => {
         const [x, y] = this.toXY(m.getLatLng());
         this.say(`${p.name}   E ${x.toFixed(1)}   N ${y.toFixed(1)}`);
@@ -372,8 +376,7 @@ export class PlanView {
       m.on('dragend', () => {
         const [x, y] = this.toXY(m.getLatLng());
         p.x = Math.round(x * 100) / 100; p.y = Math.round(y * 100) / 100;
-        state.selectedPlanned = p.id;
-        state.setTarget({ kind: 'planned', id: p.id });
+        state.pick({ kind: 'planned', id: p.id });
         this.say(null);
         state.emit('mine');
       });
@@ -430,6 +433,23 @@ export class PlanView {
     d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
   }
 
+  /** Everything shown on the map that the box takes. */
+  private boxSelect(b: Box) {
+    const map = this.map, p = state.project;
+    if (!map || !p) return;
+    const at = (x: number, y: number): [number, number] => { const q = map.latLngToContainerPoint(this.toLL(x, y)); return [q.x, q.y]; };
+    const out: Target[] = [];
+    if (state.holesVisible()) for (const c of p.collars) {
+      const t = state.paths.get(c.holeId), n = t ? t.md.length - 1 : 0;
+      // A hole is taken whole by its collar; a right-to-left box also takes holes whose trace it crosses.
+      if (boxTakes(b, b.touch && t ? [at(c.x, c.y), at(t.x[n >> 1], t.y[n >> 1]), at(t.x[n], t.y[n])] : [at(c.x, c.y)])) out.push({ kind: 'hole', id: c.holeId });
+    }
+    if (state.showPlanned) for (const q of state.planned) if (boxTakes(b, [at(q.x, q.y)])) out.push({ kind: 'planned', id: q.id });
+    if (state.showAreas) for (const a of state.areas) if (boxTakes(b, [...a.outline, a.outline[0]].map(([x, y]) => at(x, y)))) out.push({ kind: 'area', id: a.id });
+    if (state.section && boxTakes(b, this.sectionEnds(state.section).map(([x, y]) => at(x, y)))) out.push({ kind: 'section' });
+    state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out);
+  }
+
   /** A click means something else while drawing or placing. */
   busy(): boolean { return this.isDrawing || !!this.poly || (state.tool === 'plan' && !!this.onPlace); }
 
@@ -453,7 +473,7 @@ export class PlanView {
     const s = state.section;
     if (!s) return;
     const on = state.isTarget('section'), col = cssVar(on ? '--c-hl' : '--c-section');
-    const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.setTarget({ kind: 'section' }); };
+    const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'section' }, e.originalEvent.shiftKey); };
     const poly = L.polygon(this.sectionCorners(s), { renderer: this.renderer, color: col, weight: 1, dashArray: '4 4', fillOpacity: 0.07, interactive: false }).addTo(this.sectionLayer);
     const [p1, p2] = this.sectionEnds(s);
     const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: on ? 3.5 : 2, interactive: false }).addTo(this.sectionLayer);
@@ -496,7 +516,7 @@ export class PlanView {
         state.section = fn(x, y);
         place(state.section!, m);
       });
-      m.on('dragend', () => { state.target = { kind: 'section' }; state.emit('section'); state.emit('target'); });
+      m.on('dragend', () => { state.emit('section'); state.pick({ kind: 'section' }); });
     };
     onDrag(hA, (x, y) => fromEnds([x, y], this.sectionEnds(state.section!)[1]));
     onDrag(hB, (x, y) => fromEnds(this.sectionEnds(state.section!)[0], [x, y]));
@@ -562,7 +582,7 @@ export class PlanView {
 
   private bindDrawing(map: L.Map) {
     map.on('mousedown', (e: L.LeafletMouseEvent) => {
-      if (!this.isDrawing || isMove(e.originalEvent)) return;
+      if (!this.isDrawing || e.originalEvent.button !== 0) return;
       this.dragStart = e.latlng;
       this.preview = L.polyline([e.latlng, e.latlng], { renderer: this.renderer, color: cssVar('--c-section'), weight: 2, dashArray: '6 4', interactive: false }).addTo(map);
     });
@@ -579,16 +599,15 @@ export class PlanView {
       const base = state.section ?? state.defaultSection();
       if (!base) return;
       state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
-      state.target = { kind: 'section' };
       state.emit('section');
-      state.emit('target');
+      state.pick({ kind: 'section' });
       toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab.', 'ok', 6000);
     });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (this.isDrawing) return;
       if (this.poly) { this.addCorner(e.latlng); return; }
       if (state.tool === 'plan' && this.onPlace) { const [x, y] = this.toXY(e.latlng); this.onPlace(Math.round(x * 100) / 100, Math.round(y * 100) / 100); }
-      else if (state.target) { if (state.selectedPlanned) { state.selectedPlanned = null; state.emit('mine'); } state.select(null); }
+      else if ((state.target || state.selectedHole) && !e.originalEvent.shiftKey) state.setTargets([]);
     });
     map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= 3) this.finishOutline(false); });
     map.on('mousemove', (e: L.LeafletMouseEvent) => {

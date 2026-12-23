@@ -27,9 +27,9 @@ import { menu } from './ui/menu';
 import { Ribbon } from './ui/ribbon';
 import { looks, openSettings } from './ui/settings';
 import { tip } from './ui/tip';
-import { comparePanel, exportPlanned, fillArea, layoutPanel, placeHole, planDefaults, planPanel, saveDigPlan, saveSheetImage, saveSheetPdf, type ToolHost } from './ui/toolPanels';
+import { comparePanel, exportPlanned, fillArea, placeHole, planDefaults, planPanel, saveDigPlan, type ToolHost } from './ui/toolPanels';
 import { CompareView } from './views/compareView';
-import { SheetView } from './views/sheetView';
+import { LayoutView } from './layout/view';
 
 const plan = new PlanView();
 const three = new ThreeView();
@@ -38,7 +38,7 @@ const log = new LogView();
 const data = new DataView();
 const modelPanel = new ModelPanel();
 const compareView = new CompareView();
-const sheetView = new SheetView();
+const layout = new LayoutView();
 const levelBar = new LevelBar();
 
 /** `tool`: a screen that belongs to one tool, so its tab only shows while that tool is open. */
@@ -49,9 +49,8 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
   { key: 'compare', label: 'Comparison', icon: 'compare', el: compareView.el, activate: () => compareView.activate(), tool: 'compare' },
-  { key: 'sheet', label: 'Map sheet', icon: 'sheet', el: sheetView.el, activate: () => sheetView.activate(), tool: 'layout' },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', compare: 'Compare', layout: 'Map sheet' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', compare: 'Compare' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -120,7 +119,8 @@ const settings = (page?: 'project' | 'levels' | 'defaults' | 'look') => openSett
 // ---------- Ribbon ----------
 const view = () => state.activeView;
 const needHoles = () => (state.project?.collars.length ? null : 'Import your drill holes first.');
-const needModel = () => (state.models.some((m) => m.result) ? null : 'Build or import a block model first.');
+const needPage = () => (layout.shown ? null : 'Open a layout first: the tabs are at the bottom, next to Model.');
+const onPage = (id: Parameters<typeof layout.insert>[0], label: string, what: string, ico: IconName) => ({ id: `put-${id}`, label, what, icon: ico, run: () => layout.insert(id), on: () => layout.placing?.type === id, off: needPage });
 const showData = (p: DataPage) => { setView('data'); data.open(p); ribbon.sync(); };
 const dataTool = (id: DataPage, label: string, what: string, ico: IconName) => ({ id: `data-${id}`, label, what, icon: ico, run: () => showData(id), on: () => view() === 'data' && data.page_ === id, off: needHoles });
 const toggleTool = (t: ToolKey) => () => setTool(state.tool === t && toolOnScreen() ? null : t);
@@ -175,14 +175,26 @@ const ribbon = new Ribbon([
       compareTool, digTool,
     ] },
   ] },
-  { id: 'share', label: 'Share', groups: [
-    { label: 'Map sheet', tools: [
-      { id: 'sheet', label: 'Map sheet', what: 'A titled page with maps, legend and volumes, ready to print.', icon: 'sheet', run: toggleTool('layout'), on: toolLit('layout') },
-      { id: 'png', label: 'Image', what: 'Save the map sheet as a picture.', icon: 'image', run: saveSheetImage, off: needModel },
-      { id: 'pdf', label: 'PDF', what: 'Save the map sheet as a PDF page.', icon: 'pdf', run: saveSheetPdf, off: needModel },
+  { id: 'layout', label: 'Layout', groups: [
+    { label: 'Page', tools: [
+      { id: 'lay-new', label: 'New layout', more: true, what: 'A new page: two models with a table, one map, or blank.', icon: 'sheet', run: (b) => layout.startMenu(b) },
+      { id: 'lay-fit', label: 'Fit page', what: 'Show the whole page.', icon: 'fit', run: () => layout.fit(), off: needPage },
     ] },
-    { label: 'Field', tools: [digTool] },
-    { label: 'Screen', tools: [{ id: 'shot', label: 'Picture', what: 'Save what you see in the 3D or Section view as a picture.', icon: 'camera', run: () => (view() === 'section' ? section.exportPng() : three.screenshot()), off: () => (view() === '3d' || view() === 'section' ? null : 'Open the 3D or Section view first.') }] },
+    { label: 'Add to the page', tools: [
+      onPage('map', 'Map', 'A map frame. Choose its model, scale and what it shows.', 'map'),
+      onPage('text', 'Text', 'A title or note. It can fill in the level, scale or date by itself.', 'text'),
+      onPage('legend', 'Legend', 'Colours and names of the materials. You can write your own names.', 'legend'),
+      onPage('scale', 'Scale', 'A scale bar, the scale in numbers, or both.', 'ruler'),
+      onPage('north', 'North arrow', 'In three styles.', 'compass'),
+      onPage('table', 'Table', 'Volumes and grades of one model, or both compared.', 'table'),
+      { id: 'put-picture', label: 'Picture', more: true, what: 'The 3D view, the section, or a logo from a file.', icon: 'image', run: (b) => layout.insertPicture(b), off: needPage },
+      onPage('frame', 'Frame', 'A box to group things on the page.', 'frame'),
+    ] },
+    { label: 'Save', tools: [
+      { id: 'pdf', label: 'PDF', what: 'Save this page as a PDF at true size.', icon: 'pdf', run: () => void layout.save('pdf'), off: needPage },
+      { id: 'png', label: 'Image', what: 'Save this page as a picture.', icon: 'photo', run: () => void layout.save('png'), off: needPage },
+    ] },
+    { label: 'Field and screen', tools: [digTool, { id: 'shot', label: 'Save view', what: 'Save what you see in the 3D or Section view as a picture.', icon: 'camera', run: () => (view() === 'section' ? section.exportPng() : three.screenshot()), off: () => (!layout.shown && (view() === '3d' || view() === 'section') ? null : 'Open the 3D or Section view first.') }] },
   ] },
   { id: 'view', label: 'View', groups: [
     { label: 'Look from', tools: [
@@ -228,7 +240,8 @@ const toolTitle = h('b');
 const toolPanel = h('aside', { class: 'tool-panel', 'aria-label': 'Tool settings' },
   h('div', { class: 'tool-bar' }, toolTitle, h('button', { class: 'icon-btn', title: 'Close', 'aria-label': 'Close this tool', onclick: () => setTool(null) }, icon('close', 16))), toolBody);
 const main = h('main', { class: 'main' }, tabBar, h('div', { class: 'stage' }, viewHost, toolPanel));
-app.append(header, ribbon.strip, h('div', { class: 'body' }, tree.el, main, welcome), levelBar.el);
+app.append(header, ribbon.strip, h('div', { class: 'body' }, tree.el, main, layout.el, welcome), layout.tabs, levelBar.el);
+layout.tabs.classList.add('project-only');
 levelBar.el.classList.add('project-only');
 levelBar.onSettings = () => settings('project');
 plan.onDrawing = () => ribbon.sync();
@@ -246,6 +259,7 @@ const toolOnScreen = () => state.tool !== null && !wide(state.activeView);
 
 function setView(key: string) {
   const v = VIEWS.find((x) => x.key === key && (!x.tool || x.tool === state.tool)) ?? VIEWS[0];
+  if (layout.shown) layout.show(null);
   state.activeView = v.key;
   cursor.set(null);
   for (const x of VIEWS) x.el.classList.toggle('active', x === v);
@@ -281,7 +295,6 @@ function setTool(t: ToolKey | null) {
   renderTool();
   const here = VIEWS.find((v) => v.key === state.activeView);
   if (t === 'compare') setView('compare');
-  else if (t === 'layout') setView('sheet');
   else if (t === 'plan') setView('map');
   else if ((t && wide(state.activeView)) || here?.tool) setView('map');
   else setView(state.activeView);
@@ -313,10 +326,20 @@ const host: ToolHost = {
   setPlacing: (on) => { placing = on; plan.onPlace = on ? placeHole : null; if (on) setView('map'); plan.syncCursor(); renderTool(); },
   go: (t) => setTool(t),
   importModel: () => void openBlockImport(),
-  refreshSheet: () => sheetView.render(),
+  openLayout: () => { const l = state.project?.layouts; if (l?.length) layout.show(l[l.length - 1].id); else layout.add('compare'); },
 };
 compareView.actions = { importModel: () => void openBlockImport(), buildModel: () => setTool('model') };
-sheetView.actions = { compare: () => setTool('compare') };
+layout.capture = (what) => (what === '3d' ? three.picture(true) : section.ready ? section.picture() : null);
+layout.onPlacing = () => ribbon.sync();
+let ribbonBefore = 'explore';
+layout.onSpace = (on) => {
+  if (!state.project) return;
+  cursor.set(null);
+  if (on) { if (ribbon.current !== 'layout') ribbonBefore = ribbon.current; ribbon.open('layout'); levelBar.setLevels(true); return; }
+  if (ribbon.current === 'layout') ribbon.open(ribbonBefore);
+  syncShell();
+  requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
+};
 
 function renderTool() {
   const t = state.tool;
@@ -324,7 +347,7 @@ function renderTool() {
   toolTitle.textContent = TOOL_NAMES[t];
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
   const top = toolBody.scrollTop;
-  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'compare' ? comparePanel(host) : layoutPanel(host));
+  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : comparePanel(host));
   toolBody.scrollTop = top;
 }
 
@@ -460,7 +483,7 @@ state.on('project', () => {
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if ((state.tool === 'compare' || state.tool === 'layout') && idle(toolPanel)) renderTool();
+  if (state.tool === 'compare' && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => renderLegendAll());
@@ -472,7 +495,7 @@ state.on('selection', () => {
 });
 
 // In the Section view with nothing selected, Delete means the section you are looking at.
-bindDeleteKeys(() => state.target ?? (state.activeView === 'section' && section.shown === 'section' && state.section ? { kind: 'section' } : null), () => plan.drawing || plan.outlining);
+bindDeleteKeys(() => (state.targets.length ? state.targets : state.activeView === 'section' && section.shown === 'section' && state.section ? [{ kind: 'section' }] : []), () => layout.shown || plan.drawing || plan.outlining);
 
 // Global drag & drop: drop files anywhere to import
 document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });

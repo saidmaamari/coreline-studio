@@ -5,11 +5,11 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { positionAt } from '../core/desurvey';
 import { rampColor, normalise, rgbToHex, hexToRgb } from '../core/color';
 import { toNumber } from '../core/intervals';
-import { state } from '../state';
+import { state, type Target } from '../state';
 import { cursor } from '../ui/cursor';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
-import { MOVE_KEY, moveKey, selectCursor } from '../ui/move';
+import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
@@ -71,7 +71,7 @@ export class ThreeView {
       this.host,
       h('div', { class: 'nav-stack' }, this.cube.el,
         h('div', { class: 'nav-col' },
-          nav('iso', 'Angled view', `Look at everything from a corner. To turn the view, hold the mouse wheel or ${MOVE_KEY} and drag. Add Shift to slide it.`, () => this.viewPreset('iso')),
+          nav('iso', 'Angled view', 'Look at everything from a corner. Hold the wheel and drag to turn the view; drag with the right button to slide it.', () => this.viewPreset('iso')),
           nav('fit', 'Fit', 'Bring everything back into view.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(0.75)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(1.333)))),
@@ -121,11 +121,12 @@ export class ThreeView {
     this.labels.domElement.className = 'label-layer';
     this.host.append(this.labels.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    // The pointer selects. The wheel, or the move key with the left button, turns the view; with Shift added, or the right button, it slides.
-    // The controls swap turning and sliding when a modifier is held, so the left button is set to the opposite.
-    this.controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
-    selectCursor(this.host);
-    this.host.addEventListener('pointerdown', (e) => { if (e.button === 0) this.controls!.mouseButtons.LEFT = moveKey(e) ? (e.shiftKey ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN) : null; }, true);
+    // The mouse follows the app's own rules; the controls keep the scroll wheel and fingers.
+    this.controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: null };
+    bindPointer(this.host, {
+      move: (dx, dy, kind) => (kind === 'turn' ? this.spin(dx, dy, 0.006) : this.slide(dx, dy)),
+      box: (b) => this.boxSelect(b),
+    });
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
@@ -218,7 +219,7 @@ export class ThreeView {
     const linePos: number[] = [];
     const selPos: number[] = [];
     for (const path of state.paths.values()) {
-      const target = path.holeId === state.selectedHole ? selPos : linePos;
+      const target = state.holeSel(path.holeId) ? selPos : linePos;
       for (let i = 1; i < path.md.length; i++) {
         target.push(path.x[i - 1] - this.origin.x, path.y[i - 1] - this.origin.y, path.z[i - 1] - this.origin.z);
         target.push(path.x[i] - this.origin.x, path.y[i] - this.origin.y, path.z[i] - this.origin.z);
@@ -255,7 +256,7 @@ export class ThreeView {
       mtx.makeTranslation(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z);
       inst.setMatrixAt(i, mtx);
       if (showLabels) {
-        const div = h('div', { class: 'hole-label3d' + (c.holeId === state.selectedHole ? ' sel' : '') }, c.holeId);
+        const div = h('div', { class: 'hole-label3d' + (state.holeSel(c.holeId) ? ' sel' : '') }, c.holeId);
         const o = new CSS2DObject(div);
         o.position.set(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z + this.radius * 6);
         this.labelGroup.add(o);
@@ -317,7 +318,7 @@ export class ThreeView {
     for (const c of p.collars) {
       const path = state.paths.get(c.holeId);
       if (!path) continue;
-      const sel = c.holeId === state.selectedHole;
+      const sel = state.holeSel(c.holeId);
       const r = this.radius * radiusFactor * (sel ? 1.6 : 1);
       for (const row of state.rowsFor(ref, c.holeId)) {
         const rgb = state.colorOf(ref, row.values[f.column]);
@@ -824,11 +825,46 @@ export class ThreeView {
 
   fit() { this.viewPreset('fit'); }
 
-  /** Turn the model by a drag on the cube: its near side follows the pointer. */
-  private spin(dx: number, dy: number) {
+  /** Slide the model so the point under the pointer stays under it. */
+  private slide(dx: number, dy: number) {
     if (!this.controls) return;
     this.tween = null;
-    const t = this.controls.target, o = this.camera.position.clone().sub(t), r = o.length(), k = 0.015;
+    const t = this.controls.target, d = this.camera.position.distanceTo(t);
+    const px = (2 * d * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.host.clientHeight);
+    const e = this.camera.matrix.elements;
+    const by = new THREE.Vector3(e[0], e[1], e[2]).multiplyScalar(-dx * px).addScaledVector(new THREE.Vector3(e[4], e[5], e[6]), dy * px);
+    this.camera.position.add(by); t.add(by);
+    this.controls.update();
+    this.needsRender = true;
+  }
+
+  private boxSelect(b: Box) {
+    const p = state.project, W = this.host.clientWidth, H = this.host.clientHeight, v = new THREE.Vector3();
+    if (!p || !state.holesVisible()) return;
+    const at = (x: number, y: number, z: number): [number, number] | null => {
+      v.set(x - this.origin.x, y - this.origin.y, (z - this.origin.z) * this.exag);
+      if (this.clipPlanes.some((q) => q.distanceToPoint(v) < 0)) return null;
+      v.project(this.camera);
+      return v.z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H];
+    };
+    const ids: Target[] = [];
+    for (const c of p.collars) {
+      const t = state.paths.get(c.holeId);
+      if (!t) continue;
+      const n = t.md.length - 1, step = Math.max(1, Math.floor(n / 8)), pts: [number, number][] = [];
+      for (let i = 0; i <= n; i += step) { const q = at(t.x[i], t.y[i], t.z[i]); if (q) pts.push(q); }
+      const q = at(t.x[n], t.y[n], t.z[n]);
+      if (q) pts.push(q);
+      if (boxTakes(b, pts)) ids.push({ kind: 'hole', id: c.holeId });
+    }
+    state.setTargets(b.add ? [...state.targets, ...ids.filter((t) => 'id' in t && !state.isTarget('hole', t.id))] : ids);
+  }
+
+  /** Turn the model by a drag on the cube: its near side follows the pointer. */
+  private spin(dx: number, dy: number, k = 0.015) {
+    if (!this.controls) return;
+    this.tween = null;
+    const t = this.controls.target, o = this.camera.position.clone().sub(t), r = o.length();
     const turn = Math.atan2(o.y, o.x) - dx * k, tilt = Math.min(Math.PI - 0.001, Math.max(0.001, Math.acos(o.z / r) - dy * k));
     this.camera.position.set(t.x + r * Math.sin(tilt) * Math.cos(turn), t.y + r * Math.sin(tilt) * Math.sin(turn), t.z + r * Math.cos(tilt));
     this.controls.update();
@@ -871,10 +907,8 @@ export class ThreeView {
     this.infoEl.classList.add('hidden');
     const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint);
     const hit = ray.intersectObjects(seen, false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= -0.05));
-    if (!hit || !m?.result || !m.meta) { state.select(null); return; }
-    state.selectedHole = null;
-    state.emit('selection');
-    state.setTarget({ kind: 'model', id: m.id });
+    if (!hit || !m?.result || !m.meta) { state.setTargets([]); return; }
+    state.pick({ kind: 'model', id: m.id });
     const q = hit.point.clone().addScaledVector(ray.ray.direction, m.result.grid.dz * 0.05);
     const x = q.x + this.origin.x, y = q.y + this.origin.y, z = q.z / this.exag + this.origin.z, v = gradeAt(m, x, y, z);
     const lines: Node[] = [h('b', null, m.name)];
@@ -897,12 +931,12 @@ export class ThreeView {
     ray.setFromCamera(ndc, this.camera);
     const hits = (this.tubeMesh ? ray.intersectObject(this.tubeMesh, false) : []).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
     if (!hits.length || hits[0].faceIndex === undefined || hits[0].faceIndex === null) {
-      this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top);
+      if (!e.shiftKey) this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top);
       return;
     }
     const seg = this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))];
     if (!seg) return;
-    state.select(seg.holeId);
+    state.pick({ kind: 'hole', id: seg.holeId }, e.shiftKey);
     const row = seg.row;
     const lines: Node[] = [h('b', null, seg.holeId)];
     if (row) {
@@ -927,18 +961,24 @@ export class ThreeView {
   }
 
   screenshot() {
-    if (!this.renderer) return;
+    const out = this.picture();
+    out?.toBlob((b) => { if (b) download(`${state.project?.name ?? '3d'}-view.png`.replace(/[^\w.\- ]+/g, ''), b); else toast('Could not capture image', 'error'); });
+  }
+
+  /** The view as it looks now; `paper` leaves the background white. */
+  picture(paper = false): HTMLCanvasElement | null {
+    if (!this.renderer || !this.renderer.domElement.width) return null;
     this.renderer.render(this.scene, this.camera);
     const src = this.renderer.domElement;
     const out = document.createElement('canvas');
     out.width = src.width;
     out.height = src.height;
     const ctx = out.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = cssVar('--bg-3d', '#11161d');
+    if (!ctx) return null;
+    ctx.fillStyle = paper ? '#ffffff' : cssVar('--bg-3d', '#11161d');
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
-    out.toBlob((b) => { if (b) download(`${state.project?.name ?? '3d'}-view.png`.replace(/[^\w.\- ]+/g, ''), b); else toast('Could not capture image', 'error'); });
+    return out;
   }
 }
 

@@ -1,7 +1,7 @@
 import { cssVar, onThemeChange } from '../ui/theme';
 import { rgbToHex, normalise } from '../core/color';
 import { calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
-import { isMove, MOVE_KEY, selectCursor } from '../ui/move';
+import { bindPointer } from '../ui/move';
 import { state } from '../state';
 import { h, fmt } from '../ui/dom';
 import { niceStep } from './three3d';
@@ -30,7 +30,7 @@ export class LogView {
       state.select(ids[(i + d + ids.length) % ids.length]);
     };
     this.el = h('div', { class: 'view log-view' },
-      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, '◀ Prev'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next ▶'), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, `Scroll to zoom. Hold the wheel or ${MOVE_KEY} and drag to move.`)),
+      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, '◀ Prev'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next ▶'), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
       h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.tip), this.side));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     state.on('selection', () => { this.resetDepth(); this.draw(); });
@@ -52,16 +52,8 @@ export class LogView {
       }
       this.draw();
     }, { passive: false });
-    selectCursor(this.canvas);
-    let drag: { y: number; d0: number; d1: number } | null = null;
-    this.canvas.addEventListener('pointerdown', (e) => { if (isMove(e)) { drag = { y: e.clientY, d0: this.d0, d1: this.d1 }; this.canvas.setPointerCapture(e.pointerId); } });
-    this.canvas.addEventListener('pointerup', () => { drag = null; });
-    this.canvas.addEventListener('pointermove', (e) => {
-      if (!drag) { this.hover(e); return; }
-      const sh = ((e.clientY - drag.y) / Math.max(1, this.canvas.clientHeight - 56)) * (drag.d1 - drag.d0);
-      this.d0 = drag.d0 - sh; this.d1 = drag.d1 - sh;
-      this.draw();
-    });
+    bindPointer(this.canvas, { move: (_dx, dy) => { const sh = (dy / Math.max(1, this.canvas.clientHeight - 56)) * (this.d1 - this.d0); this.d0 -= sh; this.d1 -= sh; this.draw(); } });
+    this.canvas.addEventListener('pointermove', (e) => this.hover(e));
     this.canvas.addEventListener('pointerleave', () => this.tip.classList.add('hidden'));
   }
 

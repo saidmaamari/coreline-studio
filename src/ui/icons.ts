@@ -81,6 +81,14 @@ const P = {
   map: '<path class="f1 o" d="M2.5 7l9-3v21l-9 3z"/><path class="f3 o" d="M11.5 4l9 3.5v21l-9-3.5z"/><path class="f1 o" d="M20.5 7.5l9-3.5v21l-9 3.5z"/><path class="s" d="M4 20c4-1 4-7 8-7s5 6 8 5 4-6 8-7"/><path class="f6 h" d="M16 5.5a3.8 3.8 0 0 1 3.8 3.8c0 2.7-3.8 6.7-3.8 6.7s-3.8-4-3.8-6.7A3.8 3.8 0 0 1 16 5.5z"/><circle class="f1" cx="16" cy="9.3" r="1.4"/>',
   cube: box(16, 30, 15, 15, 14.5, 'f1 o', 'gb o', 'f5 o'),
   level: `${box(16, 30.5, 16, 16, 4.5, 'f2 o', 'f3 o', 'f4 o')}${box(16, 23, 16, 16, 3.5, 'f6 o', 'f5 o', 'f6 o')}${box(16, 16.5, 11, 11, 3, 'f1 o', 'f3 o', 'f4 o')}`,
+  // Layout
+  text: '<path class="f5" d="M4 6h26v23H4z" opacity=".4"/><path class="ga o" d="M2.5 4h26v23h-26z"/><path class="f6" d="M9.5 8.5h12.5v4h-1.7l-.5-1.7h-2.6v10.7l2 .5v1.5h-6.9v-1.5l2-.5V10.8h-2.6l-.5 1.7H9.5z"/>',
+  legend: '<path class="f5" d="M5 5h24v25H5z" opacity=".4"/><path class="f1 o" d="M3 3h24v25H3z"/><path class="f6 o" d="M6 6.5h5.5v4H6z"/><path class="f4 o" d="M6 13.5h5.5v4H6z"/><path class="f2 o" d="M6 20.5h5.5v4H6z"/><path class="s" d="M14.5 8.5h9M14.5 15.5h9M14.5 22.5h7"/>',
+  ruler: '<path class="gb o" d="M2 11h28v11H2z"/><path class="f1" d="M2.5 11.5h27v3h-27z" opacity=".5"/><path class="s" d="M6 11.5v6M11 11.5v4M16 11.5v6M21 11.5v4M26 11.5v6"/><path class="f1" d="M3 19.5h26v1.5H3z" opacity=".35"/>',
+  compass: '<circle class="gb o" cx="16" cy="17" r="12.5"/><circle class="f1 o" cx="16" cy="17" r="9.5"/><path class="f6 o" d="M16 8.5l3 8.5h-6z"/><path class="f3 o" d="M16 25.5l-3-8.5h6z"/><circle class="f1 o" cx="16" cy="17" r="1.5"/><path class="f4 o" d="M13.5 1.5h5v3.5h-5z"/>',
+  frame: '<path class="gb o" fill-rule="evenodd" d="M3 5h26v22H3zM7.5 9.5v13h17v-13z"/><path class="s thin" d="M3 5l4.5 4.5M29 5l-4.5 4.5M3 27l4.5-4.5M29 27l-4.5-4.5"/>',
+  fileBlank: page(''),
+  copy: '<path class="f3 o" d="M4 3h15v20H4z"/><path class="ga o" d="M11 9h11l5 5v15.5H11z"/><path class="f3 o" d="M22 9v5h5z"/>',
   // Layers
   holes: rod(6.5, 4, 24, 4.5) + rod(15, 4, 26, 4.5, -8, '<path class="f6" d="M12.75 14h4.5v7h-4.5z"/>') + rod(23, 4, 25, 4.5, -14, '<path class="f5" d="M20.75 9h4.5v5h-4.5z"/>'),
   disc: `${rod(16, 2.5, 27, 6)}<g transform="rotate(-24 16 16)"><ellipse class="f6" cx="16" cy="17.5" rx="13" ry="4.6"/><ellipse class="ga o" cx="16" cy="16" rx="13" ry="4.6"/><path class="gc" d="M13.5 8h5.5v7.5h-5.5z" opacity="0"/></g><path class="gc o" d="M13 3h6v11.8c-1.6.9-4 1.6-6 1.9z"/><ellipse class="f1 o" cx="16" cy="3" rx="3" ry="1.2"/>`,

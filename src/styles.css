@@ -316,7 +316,7 @@ table.grid.mini th, table.grid.mini td { padding: 3px 6px; }
 .recent-row .hint { margin-left: auto; }
 
 /* Toasts */
-#toasts { position: fixed; bottom: 56px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 2000; align-items: center; }
+#toasts { position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 2000; align-items: center; }
 .toast { background: var(--toast-bg); border: 1px solid var(--line-2); padding: 8px 14px; border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); opacity: 0; transform: translateY(10px); transition: all 0.25s; max-width: 80vw; }
 .toast.show { opacity: 1; transform: none; }
 .toast.error { border-color: var(--danger); }
@@ -584,9 +584,6 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 .compare-table tr.missing { color: var(--text-2); }
 .table-foot { display: flex; align-items: center; gap: 10px; padding: 8px 12px; flex-wrap: wrap; }
 
-/* Map sheet preview */
-.sheet-view { background: var(--bg-3); align-items: center; justify-content: center; }
-.sheet-view canvas { box-shadow: 0 6px 28px var(--shadow); background: #fff; }
 
 @media (max-width: 1180px) { .sidebar { width: 250px; } .tool-panel { width: 290px; } .compare-maps { gap: 10px; } }
 @media (max-width: 900px) {
@@ -777,3 +774,34 @@ button.caret { cursor: pointer; } button.caret:hover { color: var(--text); }
 .pick-area .sec-handle.side { cursor: ew-resize; }
 body.move-key .pick-area, body.move-key .pick-area * { cursor: grab !important; }
 .pick-area.moving, .pick-area.moving *, body.move-key .pick-area.moving * { cursor: grabbing !important; }
+
+.pick-box { position: fixed; z-index: 900; pointer-events: none; border: 1px solid var(--accent-2); background: color-mix(in srgb, var(--accent-2) 14%, transparent); }
+.pick-box.touch { border-style: dashed; border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.chosen { color: var(--text); font-weight: 600; font-size: 12px; } .chosen:empty { display: none; }
+
+/* ---------- Layout space ---------- */
+.space-tabs { display: flex; align-items: stretch; gap: 2px; height: 30px; flex: none; padding: 0 8px; background: var(--bg-3); border-top: 1px solid var(--line-2); overflow-x: auto; scrollbar-width: none; }
+.space-tab { display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border: none; border-radius: 0 0 7px 7px; background: none; color: var(--text-2); font-weight: 600; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.space-tab:hover { color: var(--text); background: var(--hover); }
+.space-tab.active { background: var(--bg-2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent), 0 0 0 1px var(--line); }
+.space-tab.add { padding: 0 10px; }
+body.in-layout .sidebar, body.in-layout .main { display: none; }
+.layout-view { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.lay-stage { flex: 1; position: relative; min-width: 0; overflow: hidden; background: color-mix(in srgb, var(--bg-3) 70%, var(--line-2)); touch-action: none; user-select: none; -webkit-user-select: none; }
+.lay-paper { position: absolute; background: #fff; box-shadow: 0 4px 26px var(--shadow); }
+.lay-item { position: absolute; }
+.lay-item canvas { position: absolute; pointer-events: none; }
+.pick-area .lay-item { cursor: move; } .pick-area .lay-item.inside { cursor: grab; }
+.lay-item:hover { outline: 1px solid color-mix(in srgb, #1f6fb2 55%, transparent); }
+.lay-item.sel { outline: 1.5px solid #1f6fb2; z-index: 5; }
+.lay-item.inside { outline: 2.5px solid #d07c00; }
+.lay-h { position: absolute; width: 10px; height: 10px; margin: -5px; background: #fff; border: 1.5px solid #1f6fb2; border-radius: 2px; z-index: 2; }
+.lay-h.nw { left: 0; top: 0; } .lay-h.n { left: 50%; top: 0; } .lay-h.ne { left: 100%; top: 0; } .lay-h.e { left: 100%; top: 50%; } .lay-h.se { left: 100%; top: 100%; } .lay-h.s { left: 50%; top: 100%; } .lay-h.sw { left: 0; top: 100%; } .lay-h.w { left: 0; top: 50%; }
+.pick-area .lay-h.nw, .pick-area .lay-h.se { cursor: nwse-resize; } .pick-area .lay-h.ne, .pick-area .lay-h.sw { cursor: nesw-resize; } .pick-area .lay-h.n, .pick-area .lay-h.s { cursor: ns-resize; } .pick-area .lay-h.e, .pick-area .lay-h.w { cursor: ew-resize; }
+.lay-guides { position: absolute; inset: 0; pointer-events: none; z-index: 9; }
+.lay-guides i { position: absolute; background: #d6246e; } .lay-guides .gx { top: -2000px; bottom: -2000px; width: 1px; } .lay-guides .gy { left: -2000px; right: -2000px; height: 1px; }
+.lay-side textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line-2); border-radius: 5px; padding: 6px 7px; }
+.lay-list { display: flex; flex-direction: column; margin: 0 -6px; } .lay-list .menu-item { padding: 5px 6px; } .lay-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lay-name { display: grid; grid-template-columns: 16px 1fr; align-items: center; gap: 8px; }
+@media (max-width: 900px) { .layout-view { flex-direction: column; } .lay-stage { min-height: 55vh; } }
+.lay-stage.placing, .lay-stage.placing * { cursor: crosshair !important; }

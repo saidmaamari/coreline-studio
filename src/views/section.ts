@@ -8,7 +8,7 @@ import { blockColour } from './blockDraw';
 import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
-import { isMove, MOVE_KEY, selectCursor } from '../ui/move';
+import { bindPointer, boxTakes } from '../ui/move';
 import { tip } from '../ui/tip';
 import { plannedToe } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
@@ -103,7 +103,7 @@ export class SectionView {
       h('label', { class: 'inline' }, mdl, 'Model'),
       h('label', { class: 'inline' }, ints, 'Intercepts'),
       h('span', { class: 'spacer' }),
-      tip(h('button', { class: 'btn small ib', onclick: () => this.fit() }, icon('fit', 16)), 'Fit', `Show the whole section. To move it, hold the mouse wheel or ${MOVE_KEY} and drag.`),
+      tip(h('button', { class: 'btn small ib', onclick: () => this.fit() }, icon('fit', 16)), 'Fit', 'Show the whole section. To move it, drag with the right button or the wheel.'),
     );
   }
 
@@ -111,6 +111,8 @@ export class SectionView {
 
   /** Switch between the cross-section and the level plan. */
   show(mode: Mode) { if (this.mode === mode) return; this.mode = mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); }
+  /** True once the view has been drawn. */
+  get ready(): boolean { return this.sized; }
   get shown(): Mode { return this.mode; }
 
   private resize() {
@@ -440,7 +442,7 @@ export class SectionView {
       .sort((x, y) => y.d - x.d);
     for (const { c, d: dist } of order) {
       const path = state.paths.get(c.holeId)!;
-      const sel = c.holeId === state.selectedHole;
+      const sel = state.holeSel(c.holeId);
       ctx.globalAlpha = this.mode === 'section' && !sel ? Math.max(0.3, 1 - 0.7 * Math.min(1, dist / Math.max(1, halfW))) : 1;
       // Trace
       let first: [number, number] | null = null;
@@ -554,9 +556,15 @@ export class SectionView {
   }
 
   private bindPanZoom() {
-    let drag: { x: number; y: number; u0: number; v0: number } | null = null;
-    let down: { x: number; y: number } | null = null;
-    selectCursor(this.canvas);
+    bindPointer(this.canvas, {
+      move: (dx, dy) => { this.u0 -= dx / this.scale; this.v0 += dy / this.scale; this.draw(); },
+      box: (b) => {
+        const by = new Map<string, [number, number][][]>();
+        for (const d of this.drawn) { const l = by.get(d.holeId) ?? []; l.push([[d.ax, d.ay], [d.bx, d.by]]); by.set(d.holeId, l); }
+        const ids = [...by].filter(([, l]) => (b.touch ? l.some((q) => boxTakes(b, q)) : l.every((q) => boxTakes(b, q)))).map(([id]) => ({ kind: 'hole' as const, id }));
+        state.setTargets(b.add ? [...state.targets, ...ids.filter((t) => !state.isTarget('hole', t.id))] : ids);
+      },
+    });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const rect = this.canvas.getBoundingClientRect();
@@ -567,24 +575,15 @@ export class SectionView {
       this.v0 = v - (this.H / 2 - py) / this.scale;
       this.draw();
     }, { passive: false });
-    this.canvas.addEventListener('pointerdown', (e) => {
-      if (isMove(e)) drag = { x: e.clientX, y: e.clientY, u0: this.u0, v0: this.v0 };
-      if (e.button === 0) down = { x: e.clientX, y: e.clientY };
-      this.canvas.setPointerCapture(e.pointerId);
-    });
+    let finger: { x: number; y: number } | null = null;
+    this.canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') finger = { x: e.clientX, y: e.clientY }; });
+    this.canvas.addEventListener('pointerup', () => { finger = null; });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (drag) {
-        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        this.u0 = drag.u0 - dx / this.scale;
-        this.v0 = drag.v0 + dy / this.scale;
-        this.draw();
-      } else this.hover(e);
+      if (finger) { this.u0 -= (e.clientX - finger.x) / this.scale; this.v0 += (e.clientY - finger.y) / this.scale; finger = { x: e.clientX, y: e.clientY }; this.draw(); return; }
+      this.hover(e);
       this.track(e);
     });
-    this.canvas.addEventListener('pointerup', (e) => {
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) state.select(this.hitTest(e)?.holeId ?? null);
-      drag = null; down = null;
-    });
+    this.canvas.addEventListener('click', (e) => { const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
     this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); });
   }
 
@@ -595,7 +594,7 @@ export class SectionView {
     else if (s) { const a = (s.azimuth * Math.PI) / 180; cursor.set({ x: s.cx + u * Math.sin(a), y: s.cy + u * Math.cos(a), z: v }); }
   }
 
-  private hitTest(e: PointerEvent): DrawnInterval | null {
+  private hitTest(e: MouseEvent): DrawnInterval | null {
     const rect = this.canvas.getBoundingClientRect();
     const px = e.clientX - rect.left, py = e.clientY - rect.top;
     let best: DrawnInterval | null = null, bd = 7;
@@ -621,13 +620,15 @@ export class SectionView {
     this.tip.classList.remove('hidden');
   }
 
-  exportPng() {
+  exportPng() { this.picture().toBlob((b) => b && download(`${this.mode}-${Date.now()}.png`, b)); }
+
+  picture(): HTMLCanvasElement {
     const out = document.createElement('canvas');
     out.width = this.canvas.width; out.height = this.canvas.height;
     const c = out.getContext('2d')!;
     c.fillStyle = cssVar('--bg-3d');
     c.fillRect(0, 0, out.width, out.height);
     c.drawImage(this.canvas, 0, 0);
-    out.toBlob((b) => b && download(`${this.mode}-${Date.now()}.png`, b));
+    return out;
   }
 }

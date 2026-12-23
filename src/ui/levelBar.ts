@@ -4,6 +4,7 @@ import { crsOptions } from '../core/crs';
 import { r2 } from '../compare';
 import { state } from '../state';
 import { gradeAt } from '../views/blockDraw';
+import { describe } from './remove';
 import { cursor } from './cursor';
 import { fmt, h, numInput, toast } from './dom';
 import { icon } from './icons';
@@ -12,6 +13,7 @@ import { tip } from './tip';
 export class LevelBar {
   readonly el = h('footer', { class: 'level-bar', 'aria-label': 'Position and level' });
   private read = h('div', { class: 'xyz' });
+  private chosen = h('span', { class: 'chosen' });
   private value = h('span', { class: 'under' });
   private host = h('div', { class: 'lv' });
   private right = h('div', { class: 'lv-right' });
@@ -24,13 +26,14 @@ export class LevelBar {
     this.read.append(
       ...([['x', 'X', 'Easting under the pointer, in metres.'], ['y', 'Y', 'Northing under the pointer, in metres.'], ['z', 'Z', 'Elevation (RL) under the pointer: the floor of the picked level, or the ground surface.']] as const)
         .map(([k, l, w]) => tip(h('span', { class: `ax ${k}` }, h('i', null, l), this.cells[k]), l === 'X' ? 'Easting' : l === 'Y' ? 'Northing' : 'Elevation', w, 'above')));
-    this.el.append(this.read, this.value, this.host, h('span', { class: 'spacer' }), this.right);
+    this.el.append(this.read, this.chosen, this.value, this.host, h('span', { class: 'spacer' }), this.right);
     cursor.listen((p) => {
       this.cells.x.textContent = p ? p.x.toFixed(1) : '–';
       this.cells.y.textContent = p ? p.y.toFixed(1) : '–';
       this.cells.z.textContent = p && p.z !== null ? p.z.toFixed(1) : '–';
       this.under(p);
     });
+    state.on('target', () => { this.chosen.textContent = state.targets.length > 1 ? `Selected: ${describe(state.targets)}` : ''; });
     for (const e of ['project', 'model', 'level'] as const) state.on(e, () => this.render());
     document.addEventListener('keydown', (e) => {
       if ((e.key !== 'PageUp' && e.key !== 'PageDown') || !state.project || document.querySelector('.modal-wrap') || (e.target as HTMLElement).closest?.('input, select, textarea')) return;
