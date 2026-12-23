@@ -1,5 +1,5 @@
 // The comparison itself: which models, which column of data, which outlines, which level. Used by the Compare screen, the layouts and the dig plan.
-import { areaRange, bbox, classOf, densityPerClass, hasDepth, mergeTotals, sumReports, volumeByClass, type BlockSource, type ClassTotal, type Pt, type Range, type VolumeReport } from './core/mine';
+import { areaRange, bbox, classOf, densityPerClass, hasDepth, mergeTotals, sumReports, volumeByClass, volumePair, type BlockSource, type ClassTotal, type Pt, type Range, type VolumeReport } from './core/mine';
 import type { Area } from './core/types';
 import { sharedAttrs, through, type Shared } from './models';
 import { state, type ModelEntry } from './state';
@@ -7,7 +7,7 @@ import { state, type ModelEntry } from './state';
 export interface Row { name: string; color: string | null; volume: [number, number]; grade: [number | null, number | null]; tonnes: [number | null, number | null] }
 export interface Comparison {
   /** Both models seen through the compared column. */
-  a: ModelEntry; b: ModelEntry; kind: 'grade' | 'geology'; areas: Area[]; whole: boolean; label: string; lo: number; hi: number; /** Words for the elevations covered. */ span: string; unit: string; field: string;
+  a: ModelEntry; b: ModelEntry; kind: 'grade' | 'geology'; areas: Area[]; whole: boolean; label: string; /** Only ground both models have is counted. */ fair: boolean; lo: number; hi: number; /** Words for the elevations covered. */ span: string; unit: string; field: string;
   reports: [VolumeReport, VolumeReport]; rows: Row[]; ore: Row; tonnesKnown: boolean; /** Tonnes shown, so grades are weighted by tonnes instead of volume. */ byTonnes: boolean;
 }
 export type Problem = 'no-model' | 'one-model' | 'nothing-shared' | 'no-overlap' | 'off-level';
@@ -27,9 +27,9 @@ export interface Pair { a: ModelEntry | null; b: ModelEntry | null; others: Mode
  */
 export function pickPair(want: string | null | undefined = state.compare.field): Pair {
   const all = state.builtModels();
-  const a = all.find((m) => m.id === state.compare.a) ?? all.find((m) => m.imported) ?? all[0] ?? null;
+  const a = all.find((m) => m.id === state.compare.a) ?? state.reserveModel() ?? all.find((m) => m.imported) ?? all[0] ?? null;
   const others = a ? all.filter((m) => m !== a) : [];
-  const b = others.find((m) => m.id === state.compare.b) ?? [...others].reverse().find((m) => sharedAttrs(a!, m).some((s) => s.ok)) ?? others[others.length - 1] ?? null;
+  const b = others.find((m) => m.id === state.compare.b) ?? others.find((m) => m.role === 'gc') ?? [...others].reverse().find((m) => sharedAttrs(a!, m).some((s) => s.ok)) ?? others[others.length - 1] ?? null;
   if (!a || !b) return { a: a && want ? through(a, want) ?? a : a, b: null, others, attrs: [], field: null };
   const attrs = sharedAttrs(a, b), ok = (f: string | null | undefined) => (f && attrs.some((s) => s.ok && s.field === f) ? f : null);
   const field = ok(want) ?? ok(state.modelMeta?.field) ?? attrs.find((s) => s.ok)?.field ?? null;
@@ -82,6 +82,16 @@ export function countAreas(m: ModelEntry, areas: Area[], level: Range, k: Classe
   const src = k.source(m), parts = areas.flatMap((x) => { const z = areaRange(x, level); return z ? [volumeByClass(src, x.outline as Pt[], z.lo, z.hi, k.breaks)] : []; });
   return parts.length ? sumReports(parts) : null;
 }
+let last: { key: unknown[]; out: [VolumeReport | null, VolumeReport | null] } | null = null;
+/** Volumes of both models on the ground they share. The last answer is kept, because several panels ask for it at once. */
+function countBoth(a: ModelEntry, b: ModelEntry, areas: Area[], level: Range, k: Classes): [VolumeReport | null, VolumeReport | null] {
+  const sa = k.source(a), sb = k.source(b), key = [sa.values, sb.values, k.breaks.join(), level.lo, level.hi, JSON.stringify(areas.map((x) => [x.outline, x.lo, x.hi]))];
+  if (last && last.key.every((v, i) => v === key[i])) return last.out;
+  const parts = areas.flatMap((x) => { const z = areaRange(x, level); return z ? [volumePair(sa, sb, x.outline as Pt[], z.lo, z.hi, k.breaks)] : []; });
+  const out: [VolumeReport | null, VolumeReport | null] = parts.length ? [sumReports(parts.map((q) => q[0])), sumReports(parts.map((q) => q[1]))] : [null, null];
+  last = { key, out };
+  return out;
+}
 /** Elevations that areas cover at a level, from the lowest to the highest. */
 export function coverOf(areas: Area[], level: Range): Range | null {
   const z = areas.map((x) => areaRange(x, level)).filter((q): q is Range => !!q);
@@ -100,8 +110,10 @@ export function compareNow(set: Setup = {}): Comparison | Problem {
   const pick = set.pick ?? chosenAreas(a, b, set.area);
   if (!pick) return 'no-overlap';
   const lv = set.level === undefined ? state.picked : set.level, level = lv ?? state.fullRange(), k = classesOf(a, b);
-  const ra = countAreas(a, pick.areas, level, k), rb = countAreas(b, pick.areas, level, k), cover = coverOf(pick.areas, level);
+  const fair = !state.compare.allGround;
+  const [ra, rb] = fair ? countBoth(a, b, pick.areas, level, k) : [countAreas(a, pick.areas, level, k), countAreas(b, pick.areas, level, k)], cover = coverOf(pick.areas, level);
   if (!ra || !rb || !cover) return 'off-level';
+  if (fair && ra.missing >= ra.total - 1e-6) return 'no-overlap';
   // Tonnes need real density: the model's own, or for a model without any, the other model's average for the same class.
   const own = (r: VolumeReport) => mergeTotals(r.classes).massVolume > 0;
   const da = own(ra) ? densityPerClass(ra) : own(rb) ? densityPerClass(rb) : null, db = own(rb) ? densityPerClass(rb) : own(ra) ? densityPerClass(ra) : null;
@@ -118,7 +130,7 @@ export function compareNow(set: Setup = {}): Comparison | Problem {
   };
   const f = state.field(field);
   return {
-    a, b, kind: a.kind, ...pick, ...cover, span: spanText(pick.areas, lv, level), unit: f?.unit ?? a.meta!.unit, field: f?.column ?? '', reports: [ra, rb], rows, tonnesKnown: !!da, byTonnes,
+    a, b, kind: a.kind, ...pick, fair, ...cover, span: spanText(pick.areas, lv, level), unit: f?.unit ?? a.meta!.unit, field: f?.column ?? '', reports: [ra, rb], rows, tonnesKnown: !!da, byTonnes,
     ore: { name: k.total, color: null, volume: [oa.volume, ob.volume], grade: [og(0, oa), og(1, ob)], tonnes: [ts(0), ts(1)] },
   };
 }

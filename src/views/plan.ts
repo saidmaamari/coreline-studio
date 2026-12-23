@@ -12,7 +12,7 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
-import type { DemLayer, LinesLayer } from '../core/types';
+import type { DemLayer, LinesLayer, Team } from '../core/types';
 import { r2 } from '../compare';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
@@ -124,6 +124,7 @@ export class PlanView {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
+      this.map.on('moveend', () => { if (state.showLabels && state.shownTeams.gc && state.teamCount('gc')) { const was = this.gcNames; this.namesFit(); if (was || this.gcNames) this.draw(); } });
       this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
@@ -276,11 +277,13 @@ export class PlanView {
     this.layer.clearLayers();
     const p = state.project;
     if (!p || !state.holesVisible()) return;
+    // Hundreds of close-spaced holes would hide the map under their names, so those names wait until they fit.
+    const named = this.namesFit();
     const ref = state.holeField;
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
-    for (const c of p.collars) {
-      const path = state.paths.get(c.holeId);
+    for (const c of state.shownCollars()) {
+      const path = state.paths.get(c.holeId), gc = c.team === 'gc';
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
       // Trace (projected)
@@ -311,9 +314,9 @@ export class PlanView {
       const col = ref ? state.colorOf(ref, v) : null;
       const m = L.circleMarker(this.toLL(c.x, c.y), {
         renderer: this.renderer,
-        radius: sel ? 8 : 5,
+        radius: sel ? 8 : gc ? 3.5 : 5,
         color: sel ? cssVar('--c-hl') : cssVar('--c-collar-edge'),
-        weight: sel ? 4 : 1.2,
+        weight: sel ? 4 : gc ? 0.8 : 1.2,
         fillColor: col ? rgbToHex(col) : '#9aa4b2',
         fillOpacity: 1,
       });
@@ -321,7 +324,7 @@ export class PlanView {
       m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${c.depth} m · az ${c.azimuth ?? '–'} / dip ${c.dip ?? '–'}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
       m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
-      if (state.showLabels) {
+      if (state.showLabels && (named(c) || sel)) {
         L.marker(this.toLL(c.x, c.y), {
           icon: L.divIcon({ className: 'hole-label' + (sel ? ' sel' : ''), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
           interactive: false,
@@ -330,6 +333,15 @@ export class PlanView {
       }
     }
   }
+
+  /** Which names to write: exploration holes always, grade control holes once they are far enough apart on screen. */
+  private namesFit(): (c: { team?: Team; x: number; y: number }) => boolean {
+    if (!this.map || !this.fitted || !state.teamCount('gc')) return (c) => c.team !== 'gc';
+    const o = state.project!.collars[0], s = state.holeSpacing('gc'), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
+    this.gcNames = px > 55;
+    return (c) => c.team !== 'gc' || (this.gcNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
+  }
+  private gcNames = false;
 
   /** Width of one block on screen; 0 before the map has a position. */
   private blockPx(g: GridDef): number {
@@ -454,7 +466,7 @@ export class PlanView {
     if (!map || !p) return;
     const at = (x: number, y: number): [number, number] => { const q = map.latLngToContainerPoint(this.toLL(x, y)); return [q.x, q.y]; };
     const out: Target[] = [];
-    if (state.holesVisible()) for (const c of p.collars) {
+    for (const c of state.shownCollars()) {
       const t = state.paths.get(c.holeId), n = t ? t.md.length - 1 : 0;
       // A hole is taken whole by its collar; a right-to-left box also takes holes whose trace it crosses.
       if (boxTakes(b, b.touch && t ? [at(c.x, c.y), at(t.x[n >> 1], t.y[n >> 1]), at(t.x[n], t.y[n])] : [at(c.x, c.y)])) out.push({ kind: 'hole', id: c.holeId });

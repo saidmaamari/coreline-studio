@@ -32,7 +32,7 @@ export function entryFromBlocks(r: ReadBlocks, name: string, cols: ColumnChoice[
 }
 
 /** `asTable`: what to do when the user says this file is not a block model. */
-export async function openBlockImport(files?: File[], asTable?: (f: File) => void): Promise<void> {
+export async function openBlockImport(files?: File[], asTable?: (f: File) => void, role?: ModelEntry['role']): Promise<void> {
   if (!state.project) { toast('Open a project or import your drill holes first, then add the block model.', 'info', 6000); return; }
   const picked = files ?? (await pickFiles('.csv,.txt', true));
   if (!picked.length) return;
@@ -45,12 +45,15 @@ export async function openBlockImport(files?: File[], asTable?: (f: File) => voi
   if (!csv) { toast('No X, Y and Z columns found. Export the block model as CSV with block centres.', 'error', 7000); return; }
   const rot = statedRotation(`${csv.preamble}\n${side}`);
   if (rot) { toast(`This block model is rotated (${rot}). Only unrotated models can be read for now.`, 'error', 8000); return; }
-  dialog(csv, file, asTable ? () => asTable(picked[0]) : undefined);
+  dialog(csv, file, asTable ? () => asTable(picked[0]) : undefined, role ?? (state.reserveModel() ? undefined : 'reserve'));
 }
 
-function dialog(csv: BlockCsv, file: string, asTable?: () => void) {
+/** What a model that comes from a file is to the project. */
+export const rolePick = (role: ModelEntry['role'], set: (r: ModelEntry['role']) => void) => field('This is', select([{ value: 'reserve', label: `The reserve model, from exploration${state.reserveModel() ? ` (replaces ${state.reserveModel()!.name} in that place)` : ''}` }, { value: 'gc', label: 'The grade control model' }, { value: '', label: 'Another block model' }], role ?? '', (v) => set((v || undefined) as ModelEntry['role'])));
+
+function dialog(csv: BlockCsv, file: string, asTable: (() => void) | undefined, role: ModelEntry['role']) {
   const map = autoBlockMap(csv), fields = state.fields();
-  const name = h('input', { type: 'text', value: file.replace(/\.[^.]+$/, '') });
+  const name = h('input', { type: 'text', value: role === 'reserve' ? 'Reserve model' : file.replace(/\.[^.]+$/, '') });
   const all = csv.headers.map((x, i) => ({ value: String(i), label: x })), none = { value: '-1', label: 'Not in this file' };
   let cols: ColumnChoice[] = [];
   const guess = () => { const taken = new Set<string>(); cols = map.attrs.map((a) => { const n = csv.headers[a.col], f = matchField(n, a.kind, fields), ref = f && !taken.has(f.ref) ? f.ref : ''; if (ref) taken.add(ref); return { ...a, name: n, on: true, ref }; }); };
@@ -82,6 +85,7 @@ function dialog(csv: BlockCsv, file: string, asTable?: () => void) {
   const close = modal('Import a block model', h('div', { class: 'block-import' },
     h('div', { class: 'hint' }, `${file}, ${csv.headers.length} columns`),
     h('div', { class: 'row2' }, field('Name', name), asTable ? field('Use this file as', use) : field('Density column', col('density'))),
+    rolePick(role, (r) => { role = r; }),
     asTable ? field('Density column', col('density')) : null,
     h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Data in this model'), list, h('span', { class: 'hint' }, 'Two models can be compared on a column only when both are matched to the same data in your holes, or have the same name.')),
     more,
@@ -94,7 +98,7 @@ function dialog(csv: BlockCsv, file: string, asTable?: () => void) {
         const r = readBlocks(csv, { ...map, attrs: on.map((c) => ({ col: c.col, kind: c.kind, factor: factorOf(c)?.by })) }), m = entryFromBlocks(r, name.value.trim() || file, on, file), e = state.extent(), g = r.grid;
         state.models.push(m);
         state.colourAttrs(m);
-        state.compare.a = m.id;
+        if (role) state.setRole(m.id, role);
         const far = e && (g.ox > e.maxX || g.ox + g.nx * g.dx < e.minX || g.oy > e.maxY || g.oy + g.ny * g.dy < e.minY);
         const mid = g.oz + (g.nz * g.dz) / 2;
         state.showModel(m.id);

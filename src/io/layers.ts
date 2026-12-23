@@ -2,6 +2,7 @@
 // Everything happens in the browser; big rasters are downsampled so projects stay light.
 import { fromBlob, type GeoTIFFImage } from 'geotiff';
 import DxfParser from 'dxf-parser';
+import { linesFromObj } from './solids';
 import { transformer } from '../core/crs';
 import { boxesOverlap, layerBounds } from '../core/layers';
 import { newId } from '../store/db';
@@ -20,13 +21,13 @@ export interface LayerContext {
   colorOffset?: number;
 }
 
-export const LAYER_ACCEPT = '.tif,.tiff,.dxf';
+export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj';
 export function isLayerFile(name: string): boolean {
-  return /\.(tif|tiff|dxf)$/i.test(name);
+  return /\.(tif|tiff|dxf|obj)$/i.test(name);
 }
 
 export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
-  const layer = /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
+  const layer = /\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
   if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
     layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");
   }
@@ -201,7 +202,7 @@ const ACI: Record<number, string> = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 
 interface DxfPoint { x: number; y: number; z?: number }
 interface DxfEntity {
   type: string; layer?: string; colorIndex?: number; color?: number;
-  vertices?: (DxfPoint & { bulge?: number })[]; elevation?: number; shape?: boolean;
+  vertices?: (DxfPoint & { bulge?: number; threeDPolylineMesh?: boolean; faceA?: number; faceB?: number; faceC?: number; faceD?: number })[]; elevation?: number; shape?: boolean;
   center?: DxfPoint; radius?: number; startAngle?: number; endAngle?: number;
   controlPoints?: DxfPoint[]; fitPoints?: DxfPoint[];
   isPolyfaceMesh?: boolean; is3dPolygonMesh?: boolean;
@@ -253,7 +254,10 @@ export function linesFromEntities(entities: DxfEntity[], name: string, layerTabl
         if (e.vertices) push(e.vertices, e.shape ? 1 : 0, e, e.elevation ?? 0);
         break;
       case 'POLYLINE':
-        if (e.vertices && !e.isPolyfaceMesh) push(e.vertices, e.shape ? 1 : 0, e);
+        if (e.vertices && e.isPolyfaceMesh) { // corners first, then faces that name them by number; how most mining packages write wireframes
+          const v = e.vertices.filter((q) => q.threeDPolylineMesh);
+          for (const f of e.vertices) if (f.faceA !== undefined && !f.threeDPolylineMesh) push([f.faceA, f.faceB, f.faceC, f.faceD].flatMap((i) => (i && v[Math.abs(i) - 1] ? [v[Math.abs(i) - 1]] : [])), 2, e);
+        } else if (e.vertices) push(e.vertices, e.shape ? 1 : 0, e);
         break;
       case '3DFACE':
       case 'SOLID': {

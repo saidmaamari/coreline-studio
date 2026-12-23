@@ -21,3 +21,11 @@ export function classSolid(r: ModelResult, lo: number, hi: number): MeshData {
 
 /** One solid per class, waste first. */
 export const classSolids = (r: ModelResult, breaks: number[]): MeshData[] => [-Infinity, ...breaks].map((lo, i) => classSolid(r, lo, breaks[i] ?? Infinity));
+
+const rocks = new WeakMap<Float32Array, MeshData[]>();
+/** One solid per rock unit, made from the blocks. For models that were stored without their solids. */
+export function codeSolids(r: ModelResult): MeshData[] {
+  let m = rocks.get(r.values);
+  if (!m) rocks.set(r.values, (m = r.categories.map((label, c) => ({ label, ...surfaceNets(Float32Array.from(r.values, (v) => (v < 0 ? -Infinity : v === c ? 1 : -1)), r.grid, 3) }))));
+  return m;
+}

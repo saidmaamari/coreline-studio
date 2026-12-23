@@ -1,5 +1,5 @@
 // The layer list: everything in the project as a tree of tick boxes, with the settings of the selected layer below it.
-import type { LinesLayer, MapLayer } from '../core/types';
+import type { LinesLayer, MapLayer, Team } from '../core/types';
 import { projectDem } from '../core/layers';
 import { removeTarget } from './remove';
 import { state, type ModelEntry, type Target } from '../state';
@@ -35,7 +35,7 @@ export class LayerTree {
   readonly el = h('aside', { class: 'sidebar', 'aria-label': 'Layers' });
   private tree = h('div', { class: 'tree', role: 'tree', 'aria-label': 'Layers' });
   private props = h('div', { class: 'props' });
-  private open = new Set(['holes', 'models', 'surfaces', 'areas']);
+  private open = new Set(['exp', 'gc', 'models', 'surfaces', 'areas', 'display']);
   private sel: string | null = 'drill';
   private due = 0;
   private shown: string | null = null;
@@ -91,7 +91,7 @@ export class LayerTree {
     this.nodes.set(n.id, n);
     const kids = n.kids ?? [], open = this.open.has(n.id);
     const cb = h('input', { type: 'checkbox', checked: n.on, 'aria-label': `Show ${n.name}`, tabindex: -1 });
-    if (kids.length && depth === 0 && n.id !== 'holes') { const some = kids.some((k) => k.on), all = kids.every((k) => k.on); cb.checked = n.id === 'models' ? some : all; cb.indeterminate = n.id !== 'models' && some && !all; }
+    if (kids.length && depth === 0 && !['exp', 'gc', 'display'].includes(n.id)) { const some = kids.some((k) => k.on), all = kids.every((k) => k.on); cb.checked = n.id === 'models' ? some : all; cb.indeterminate = n.id !== 'models' && some && !all; }
     cb.addEventListener('change', () => n.set(cb.checked));
     let col: HTMLInputElement | null = null;
     if (n.colour) {
@@ -130,34 +130,47 @@ export class LayerTree {
   // ---------- What is in the project ----------
   private build(): Node_[] {
     const p = state.project!, styl = p.style;
-    const drill: Node_ = { id: 'drill', name: 'Drill holes', icon: 'holes', on: state.holesVisible(), set: (v) => state.setHolesShown(v), count: String(p.collars.length), props: () => this.holeProps() };
-    const holes: Node_[] = [drill,
+    // Two teams work on the same deposit: exploration drills wide and gives the reserve model, grade control drills close and makes its own.
+    const n = { exp: state.teamCount('exp'), gc: state.teamCount('gc') };
+    const holesOf = (t: Team): Node_ => ({ id: t === 'exp' ? 'drill' : 'gcdrill', name: t === 'exp' && !n.gc && !state.reserveModel() ? 'Drill holes' : t === 'exp' ? 'Exploration holes' : 'Grade control holes', icon: t === 'exp' ? 'holes' : 'gcholes', on: state.shownTeams[t], set: (v) => state.setHolesShown(v, t), count: String(n[t]), props: () => this.holeProps(t) });
+    const exp: Node_[] = n.exp ? [holesOf('exp')] : [], gc: Node_[] = [];
+    const display: Node_[] = [
       { id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
       { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.emit('view'); state.emit('style'); }, props: () => this.stripProps() }];
     const types = state.structureTypes();
-    if (types.length) holes.push({ id: 'struct', name: 'Structures', target: { kind: 'structures' }, remove: () => removeTarget({ kind: 'structures' }), icon: 'disc', on: state.showStructures, count: String(p.structures?.rows.length ?? 0), what: 'Discs in 3D and ticks on sections, tilted as measured in the core',
+    if (types.length) exp.push({ id: 'struct', name: 'Structures', target: { kind: 'structures' }, remove: () => removeTarget({ kind: 'structures' }), icon: 'disc', on: state.showStructures, count: String(p.structures?.rows.length ?? 0), what: 'Discs in 3D and ticks on sections, tilted as measured in the core',
       set: (v) => { state.showStructures = v; if (v) this.open.add('struct'); state.emit('structures'); },
       kids: types.map((t) => ({ id: `struct:${t}`, name: t, on: state.showStructures && !state.hiddenStructureTypes.has(t), count: String(p.structures!.rows.filter((r) => r.type === t).length),
         colour: { get: structureColor(t), set: (v: string) => { (styl.structureColors ??= {})[t] = v; state.emit('structures'); } },
         set: (v: boolean) => { if (v) { if (!state.showStructures) for (const q of types) state.hiddenStructureTypes.add(q); state.hiddenStructureTypes.delete(t); state.showStructures = true; } else state.hiddenStructureTypes.add(t); state.emit('structures'); } })) });
-    if (state.section) holes.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
-    if (state.planned.length) holes.push({ id: 'planned', name: 'Planned holes', target: { kind: 'allPlanned' }, remove: () => removeTarget({ kind: 'allPlanned' }), icon: 'drill', on: state.showPlanned, set: (v) => { state.showPlanned = v; state.emit('mine'); }, count: String(state.planned.length) });
-    const models = state.models.filter((m) => m.result && m.meta).map((m) => this.modelNode(m));
+    if (state.section) display.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
+    const drilled = state.planned.filter((q) => state.teamOf(q.name) === 'gc' && state.paths.has(q.name)).length;
+    if (state.planned.length) gc.push({ id: 'planned', name: 'Planned holes', target: { kind: 'allPlanned' }, remove: () => removeTarget({ kind: 'allPlanned' }), icon: 'drill', on: state.showPlanned, set: (v) => { state.showPlanned = v; state.emit('mine'); }, count: drilled ? `${drilled} of ${state.planned.length} drilled` : String(state.planned.length) });
+    if (n.gc) gc.push(holesOf('gc'));
+    const built = state.models.filter((m) => m.result && m.meta), r = state.reserveModel(), g = state.gcModel();
+    if (r && built.includes(r)) exp.push(this.modelNode(r));
+    if (g && built.includes(g)) gc.push(this.modelNode(g));
+    const models = built.filter((m) => m !== r && m !== g).map((m) => this.modelNode(m));
     const surf: Node_[] = p.mapLayers?.map((l) => this.layerNode(l)) ?? [];
     if (!projectDem(p.mapLayers)) surf.unshift({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
     const areas: Node_[] = state.areas.map((a, i) => ({ id: `area:${a.id}`, name: a.name, icon: 'area', on: !a.hidden, set: (v) => state.setAreasShown(v, a.id), count: state.digName(i),
       rename: (n) => { a.name = n; state.emit('mine'); }, target: { kind: 'area', id: a.id }, remove: () => removeTarget({ kind: 'area', id: a.id }),
       props: () => areaProps(a) }));
     const each = (list: Node_[]) => (v: boolean) => list.forEach((k) => { if (k.on !== v) k.set(v); });
-    const main = holes.filter((k) => k.id === 'drill' || k.id === 'planned');
+    const main = (list: Node_[]) => list.filter((k) => k.id !== 'struct');
+    const team = (id: string, name: string, kids: Node_[]): Node_ => ({ id, name, on: main(kids).some((k) => k.on), set: (v) => { for (const k of main(kids)) if (k.on !== v && (!v || !this.isModel(k.id) || !state.model)) k.set(v); }, kids });
     const out: Node_[] = [
-      { id: 'holes', name: 'Holes', on: main.some((k) => k.on), set: each(main), kids: holes },
-      { id: 'models', name: 'Block models', on: models.some((k) => k.on), set: (v) => state.showModel(v ? (state.activeModel()?.result ? state.activeModelId : state.models.find((m) => m.result)?.id ?? null) : null), kids: models },
+      team('exp', 'Exploration', exp),
+      team('gc', 'Grade control', gc),
+      { id: 'models', name: exp.length + gc.length > 1 && (r || g) ? 'Other block models' : 'Block models', on: models.some((k) => k.on), set: (v) => state.showModel(v ? built.find((m) => m !== r && m !== g)?.id ?? null : null), kids: models },
       { id: 'surfaces', name: 'Lines and surfaces', on: false, set: each(surf), kids: surf },
       { id: 'areas', name: 'Areas and dig blocks', on: areas.some((k) => k.on), set: (v) => state.setAreasShown(v), kids: areas },
+      { id: 'display', name: 'On the holes', on: state.showLabels || !!state.secondary, set: (v) => { state.showLabels = v; if (!v) state.secondary = null; state.emit('view'); state.emit('style'); }, kids: display },
     ];
     return out.filter((n) => n.kids!.length);
   }
+
+  private isModel(id: string): boolean { return state.models.some((m) => m.id === id); }
 
   private modelNode(m: ModelEntry): Node_ {
     const ref = m.meta!.field, shown = m.visible;
@@ -201,7 +214,7 @@ export class LayerTree {
   private opts() { return state.fields().map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` })); }
   private stripField() { const fs = state.fields(), other = fs.filter((f) => f.ref !== state.colorBy); return (other.find((f) => f.kind === 'numeric') ?? other[0])?.ref ?? null; }
 
-  private holeProps(): HTMLElement {
+  private holeProps(team: Team): HTMLElement {
     const p = state.project!, w = h('div'), meta = state.modelMeta;
     if (meta) {
       const other = this.opts().filter((o) => o.value !== meta.field);
@@ -211,8 +224,8 @@ export class LayerTree {
       w.append(field('Colour by', select([{ value: '', label: 'None' }, ...this.opts()], state.displayField ?? '', (v) => { state.colorBy = v || null; state.emit('style'); this.renderProps(); })));
       if (state.displayField) w.append(styleEditor(state.displayField));
     }
-    const list = h('div', { class: 'hole-list' }), find = h('input', { type: 'search', placeholder: `Search ${p.collars.length} holes`, 'aria-label': 'Search holes' });
-    const fill = () => list.replaceChildren(...p.collars.filter((c) => c.holeId.toLowerCase().includes(find.value.toLowerCase())).slice(0, 300).map((c) => h('button', { class: `hole-item ${c.holeId === state.selectedHole ? 'sel' : ''}`, onclick: () => state.select(c.holeId, true) }, h('span', { class: 'hole-dot', 'aria-hidden': 'true' }), h('span', { class: 'hole-name' }, c.holeId), h('span', { class: 'hint' }, `${Math.round(c.depth)} m`))));
+    const list = h('div', { class: 'hole-list' }), find = h('input', { type: 'search', placeholder: `Search ${state.teamCount(team)} holes`, 'aria-label': 'Search holes' });
+    const fill = () => list.replaceChildren(...p.collars.filter((c) => (c.team ?? 'exp') === team && c.holeId.toLowerCase().includes(find.value.toLowerCase())).slice(0, 300).map((c) => h('button', { class: `hole-item ${c.holeId === state.selectedHole ? 'sel' : ''}`, onclick: () => state.select(c.holeId, true) }, h('span', { class: 'hole-dot', 'aria-hidden': 'true' }), h('span', { class: 'hole-name' }, c.holeId), h('span', { class: 'hint' }, `${Math.round(c.depth)} m`))));
     find.addEventListener('input', fill);
     fill();
     w.append(h('details', { class: 'side-sub', open: !!state.selectedHole }, h('summary', null, 'Find a hole'), h('div', { class: 'side-sub-body' }, find, list)));
@@ -226,15 +239,16 @@ export class LayerTree {
 
   private modelProps(m: ModelEntry): HTMLElement {
     const w = h('div', null, m.note || m.summary ? h('div', { class: 'hint' }, m.note ?? m.summary) : null), meta = m.meta!;
+    w.append(field('This is', select([{ value: 'reserve', label: 'The reserve model, from exploration' }, { value: 'gc', label: 'The grade control model' }, { value: '', label: 'Another block model' }], m.role ?? '', (v) => state.setRole(m.id, (v || undefined) as ModelEntry['role']))));
     w.append(field('Data shown', select(m.attrs.map((a) => ({ value: a.meta.field, label: a.meta.label })), meta.field, (v) => state.setAttr(m.id, v))));
     if (m.kind === 'grade') w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Material classes for ${meta.label}`), classEditor(meta.field, () => this.later()));
     else w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Colours for ${meta.label}`), styleEditor(meta.field));
-    if (!m.imported && m.visible) {
+    if (m.visible) {
       const look = this.host.modelLook(), op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(look.opacity) });
       op.addEventListener('change', () => this.host.modelLook({ opacity: parseFloat(op.value) }));
       w.append(field('Opacity in 3D', op));
-      if (m.kind === 'grade') { const b = h('input', { type: 'checkbox', checked: look.blocks }); b.addEventListener('change', () => this.host.modelLook({ blocks: b.checked })); w.append(h('label', { class: 'inline' }, b, 'Show blocks in 3D')); }
-      w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.buildModel(m.id) }, 'Change or rebuild')));
+      { const b = h('input', { type: 'checkbox', checked: look.blocks }); b.addEventListener('change', () => this.host.modelLook({ blocks: b.checked })); w.append(h('label', { class: 'inline' }, b, 'Draw as blocks in 3D')); }
+      if (!m.imported) w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.buildModel(m.id) }, 'Change or rebuild')));
     }
     return w;
   }

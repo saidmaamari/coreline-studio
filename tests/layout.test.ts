@@ -6,10 +6,10 @@ vi.stubGlobal('window', globalThis);
 const { state } = await import('../src/state');
 const { makeLayout, makeItem } = await import('../src/layout/make');
 const { fillFields, legendRows, paperOf, tableOf, viewOf } = await import('../src/layout/draw');
-const { buildDemoProject } = await import('../src/demo/synth');
+const { buildDemo } = await import('../src/demo/load');
 
 let p: Project;
-beforeEach(() => { p ??= buildDemoProject(); p.layouts = []; p.areas = [{ id: 'A', name: 'Area 1', outline: [[431900, 2620900], [432000, 2620900], [432000, 2621000], [431900, 2621000]] }]; state.setProject(p); state.setSlice(390, 400); });
+beforeEach(async () => { p ??= await buildDemo(); p.layouts = []; p.areas = [{ id: 'A', name: 'Area 1', outline: [[431900, 2620900], [432000, 2620900], [432000, 2621000], [431900, 2621000]] }]; state.setProject(p); state.setSlice(390, 400); });
 
 describe('layout pages', () => {
   it('starts with a full page, and every item stays on the paper', () => {

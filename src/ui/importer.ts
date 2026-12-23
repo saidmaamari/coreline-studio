@@ -1,7 +1,8 @@
 import { importLayerFiles, isLayerFile } from './layersPanel';
 import { crsOptions } from '../core/crs';
 import { validateProject } from '../core/validate';
-import type { ColumnKind, Project } from '../core/types';
+import { addIntervals } from '../core/merge';
+import type { ColumnKind, Project, Team } from '../core/types';
 import { autoMap, buildCollars, buildIntervalTable, buildSurveys, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId, saveProject } from '../store/db';
@@ -27,7 +28,7 @@ const REQUIRED: Record<TableKind, FieldKey[]> = {
 const FIELD_LABEL: Record<FieldKey, string> = { holeId: 'Hole ID', x: 'Easting (X)', y: 'Northing (Y)', z: 'Elevation (Z/RL)', depth: 'Depth', azimuth: 'Azimuth', dip: 'Dip', from: 'From', to: 'To' };
 
 /** `asTable`: read these files as drill hole tables even if they look like blocks. */
-export function openImport(files?: File[], asTable = false, add = false) {
+export function openImport(files?: File[], asTable = false, add = false, team: Team = 'exp') {
   const items: Item[] = [];
   const list = h('div', { class: 'import-list' });
   const drop = h('div', { class: 'dropzone' },
@@ -38,10 +39,12 @@ export function openImport(files?: File[], asTable = false, add = false) {
   );
   const p = state.project;
   const target = h('select', null, h('option', { value: 'new' }, 'Create a new project'), p ? h('option', { value: 'add' }, `Add to "${p.name}"`) : null);
+  const whose = select([{ value: 'exp', label: 'Exploration' }, { value: 'gc', label: 'Grade control' }], team, (v) => { team = v as Team; });
   const name = h('input', { type: 'text', value: 'My drilling project', placeholder: 'Project name' });
   const crs = select(crsOptions(), p?.crs ?? '', () => {});
   const opts = h('div', { class: 'import-opts' },
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Import into'), target),
+    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'These holes are from'), whose),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Project name'), name),
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Coordinate system (for online basemaps only)'), crs),
   );
@@ -115,7 +118,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
     );
   };
 
-  const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add));
+  const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add, team));
   const addFiles = async (all: File[]) => {
     // DEM / orthophoto / DXF are map layers, not tables: hand them to the Map layers panel.
     const layerFiles = all.filter((f) => isLayerFile(f.name));
@@ -164,9 +167,14 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const proj: Project = target.value === 'add' && state.project ? state.project : emptyProject(name.value.trim() || 'Untitled project');
         proj.crs = crs.value || null;
         const notes: string[] = [];
+        // One name, one hole: results must never overwrite a hole of the other team.
+        const theirs = new Set(proj.collars.filter((c) => (c.team ?? 'exp') !== team).map((c) => c.holeId));
+        const clash = usable.filter((it) => it.map.kind === 'collar').flatMap((it) => buildCollars(it.raw, it.map).collars).filter((c) => theirs.has(c.holeId));
+        if (clash.length) { toast(`${clash[0].holeId}${clash.length > 1 ? ` and ${clash.length - 1} more` : ''} already exist as ${team === 'gc' ? 'exploration' : 'grade control'} holes. Choose the right team, or rename them in the file.`, 'error', 9000); return false; }
         for (const it of usable) {
           if (it.map.kind === 'collar') {
             const { collars, dipFlipped } = buildCollars(it.raw, it.map);
+            if (team === 'gc') for (const c of collars) c.team = 'gc';
             const ids = new Set(collars.map((c) => c.holeId));
             proj.collars = [...proj.collars.filter((c) => !ids.has(c.holeId)), ...collars];
             if (dipFlipped) notes.push('Collar dips were positive-down; converted to negative-down.');
@@ -176,7 +184,9 @@ export function openImport(files?: File[], asTable = false, add = false) {
             proj.surveys = [...proj.surveys.filter((s) => !ids.has(s.holeId)), ...surveys];
             if (dipFlipped) notes.push('Survey dips were positive-down; converted to negative-down.');
           } else {
-            proj.tables.push(buildIntervalTable(it.raw, it.map, newId()));
+            const m = addIntervals(proj.tables, buildIntervalTable(it.raw, it.map, newId()));
+            if (m.into) notes.push(`${it.raw.source} was added to ${m.into.name}${m.added.length ? `, with new data: ${m.added.join(', ')}` : ''}.`);
+            for (const c of m.changed) notes.push(`Changed ${c} to match your other data.`);
           }
         }
         // Holes without a collar depth: use deepest interval
@@ -188,10 +198,11 @@ export function openImport(files?: File[], asTable = false, add = false) {
         state.snapshotInto(proj);
         await saveProject(proj);
         state.setProject(proj);
+        state.setHolesShown(true, team); // what was just brought in must be on screen
         const issues = validateProject(proj);
         const errs = issues.filter((i) => i.severity === 'error').length;
         const warns = issues.filter((i) => i.severity === 'warning').length;
-        toast(`Imported ${proj.collars.length} holes${errs || warns ? ` · ${errs} errors, ${warns} warnings (see Data › Validation)` : ' · no issues found'}`, errs ? 'error' : 'ok', 6000);
+        toast(`${proj.collars.length} holes in the project${errs || warns ? `, ${errs} errors, ${warns} warnings (see Data › Validation)` : ', no issues found'}`, errs ? 'error' : 'ok', 6000);
         for (const n of notes) toast(n, 'info', 6000);
         return true;
       },
@@ -201,10 +212,12 @@ export function openImport(files?: File[], asTable = false, add = false) {
 }
 
 /** Straight to the file window, then the mapping. */
-export async function pickTables(add = false) { const f = await pickFiles('.csv,.txt,.tsv,.xlsx', true); if (f.length) openImport(f, false, add); }
+export async function pickTables(add = false, team: Team = 'exp') { const f = await pickFiles('.csv,.txt,.tsv,.xlsx', true); if (f.length) openImport(f, false, add || team === 'gc', team); }
 
 function downloadTemplates() {
-  const p = buildDemoProject();
+  const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only
+  p.collars = p.collars.filter(ours); p.surveys = p.surveys.filter(ours);
+  for (const t of p.tables) { t.rows = t.rows.filter(ours); t.columns = t.columns.filter((c) => t.rows.some((r) => (r.values[c.name] ?? null) !== null)); }
   download('example_collars.csv', toCsv(['HoleID', 'Easting', 'Northing', 'RL', 'Depth', 'Azimuth', 'Dip'], p.collars.map((c) => [c.holeId, c.x, c.y, c.z, c.depth, c.azimuth, c.dip])));
   setTimeout(() => download('example_surveys.csv', toCsv(['HoleID', 'Depth', 'Azimuth', 'Dip'], p.surveys.map((s) => [s.holeId, s.depth, s.azimuth, s.dip]))), 300);
   const a = p.tables[0], l = p.tables[1];

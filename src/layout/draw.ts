@@ -146,7 +146,7 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
     c.beginPath(); c.arc(sx(x), sy(y), 0.85 * k, 0, 7); c.fillStyle = fill; c.fill(); c.strokeStyle = INK; c.lineWidth = 0.25 * k; c.stroke();
     if (it.show.holeNames) p.text(name, sx(x) / k + 1.3, sy(y) / k + 0.8, 2.1);
   };
-  if (it.show.holes) for (const q of state.project!.collars) dot(q.x, q.y, '#ffffff', q.holeId);
+  if (it.show.holes) for (const q of state.shownCollars()) dot(q.x, q.y, '#ffffff', q.holeId);
   if (it.show.planned) for (const q of state.planned) dot(q.x, q.y, q.color, q.name);
   if (it.show.areas && it.show.labels) for (const a of shown) {
     const L = [state.digName(state.areas.indexOf(a), lv)], s = 2.7;
@@ -294,8 +294,8 @@ function both(c: Comparison): Grid {
   const rows: Grid['rows'] = c.rows.map((r) => ({ c: cells(r), color: r.color }));
   rows.push({ c: cells(c.ore), bold: true });
   const [ma, mb] = c.reports.map((r) => Math.round(r.missing));
-  if (ma || mb) rows.push({ c: ['No blocks, m³', int(ma), ...only(''), int(mb), ...only(''), ''] });
-  return { head: [c.field, `${shortName(c.a.name, 14)}, ${un}`, ...only(g), `${shortName(c.b.name, 14)}, ${un}`, ...only(g), 'Change'], rows, w: [1.7, 1.5, ...only(0.6), 1.5, ...only(0.6), 0.8], note: `${c.label}, ${c.span}. ${graded ? `Grades weighted by ${t ? 'tonnes' : 'volume'}. ` : ''}${t ? 'Density from the models.' : 'Volumes in place.'}` };
+  if (ma || mb) rows.push({ c: [c.fair ? 'Left out, m³' : 'No blocks, m³', int(ma), ...only(''), int(mb), ...only(''), ''] });
+  return { head: [c.field, `${shortName(c.a.name, 14)}, ${un}`, ...only(g), `${shortName(c.b.name, 14)}, ${un}`, ...only(g), 'Change'], rows, w: [1.7, 1.5, ...only(0.6), 1.5, ...only(0.6), 0.8], note: `${c.label}, ${c.span}${c.fair ? ', ground in both models' : ''}. ${graded ? `Grades weighted by ${t ? 'tonnes' : 'volume'}. ` : ''}${t ? 'Density from the models.' : 'Volumes in place.'}` };
 }
 function drawTable(p: Pen, l: Layout, it: LayoutTable) {
   const t = tableOf(l, it), pad = it.frame ? 2.5 : 0, W = it.w - 2 * pad;

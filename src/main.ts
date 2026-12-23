@@ -2,13 +2,13 @@ import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
 
 initTheme();
-import { buildDemoProject, DEMO_VERSION } from './demo/synth';
+import { buildDemo, DEMO_VERSION } from './demo/load';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
 import { state, type ModelEntry } from './state';
 import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
 import { bindDeleteKeys } from './ui/remove';
 import { openImport, pickTables } from './ui/importer';
-import { importLayerFiles, isLayerFile, pickLayerFiles } from './ui/layersPanel';
+import { importLayerFiles, isLayerFile, pickLayerFiles, pickReserve } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
 import { DataView, type Section as DataPage } from './views/data';
@@ -160,21 +160,28 @@ const ribbon = new Ribbon([
     { label: 'Calculate', tools: [{ id: 'calc', label: 'New column', what: 'Make a column from a formula, a metal equivalent or a grouping.', icon: 'formula', run: () => openCalcField(), off: () => needHoles() ?? (state.project?.tables.length ? null : 'Import assays or logging first.') }] },
   ] },
   { id: 'model', label: 'Model', groups: [
-    { label: 'Create', tools: [
-      { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from your holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
-      { id: 'blocks2', label: 'Import CSV', what: 'Open a block model exported as .csv, with all its data: grades, rock types and more.', icon: 'fileCsv', run: () => void openBlockImport() },
+    { label: 'From exploration', tools: [
+      { id: 'reserve', label: 'Reserve model', what: 'Bring in the model exploration handed over: blocks from .csv, or solids from .dxf or .obj. Leapfrog, Datamine, Surpac and Vulcan can all save one of these.', icon: 'reserve', run: () => void pickReserve() },
+    ] },
+    { label: 'From your holes', tools: [
+      { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from the grade control or exploration holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
     ] },
     { label: 'Check', tools: [compareTool] },
+    { label: 'Other', tools: [{ id: 'blocks2', label: 'Import CSV', what: 'Open any other block model saved as .csv, with all its data.', icon: 'fileCsv', run: () => void openBlockImport(undefined, undefined, undefined) }] },
   ] },
-  { id: 'mine', label: 'Mine', groups: [
-    { label: 'Drill', tools: [
-      { id: 'plan', label: 'Place holes', what: 'Click the map to plan grade control or blast holes, and drag them to move.', icon: 'drill', run: toggleTool('plan'), on: toolLit('plan') },
+  { id: 'mine', label: 'Mine', groups: [ // in the order the work is done
+    { label: 'Plan', tools: [
+      { id: 'plan', label: 'Place holes', what: 'Click the map to plan grade control or blast holes over the reserve model, and drag them to move.', icon: 'drill', run: toggleTool('plan'), on: toolLit('plan') },
       { id: 'fill', label: 'Fill area', what: 'Draw an outline and fill it with an evenly spaced pattern.', icon: 'pattern', run: () => { setTool('plan'); host.setPlacing(false); void fillArea(host); } },
       { id: 'csv', label: 'Holes CSV', what: 'Collar and survey files of the planned holes, for the rig or your database.', icon: 'csv', run: exportPlanned, off: () => (state.planned.length ? null : 'Place some holes first.') },
     ] },
+    { label: 'Drill and sample', tools: [
+      { id: 'results', label: 'Drill results', what: 'Bring in the drilled grade control holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => void pickTables(true, 'gc') },
+    ] },
+    { label: 'Model', tools: [{ id: 'build-gc', label: 'Build model', what: 'Make the grade control model from the drilled holes.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles }, { ...compareTool, label: 'Compare' }] },
     { label: 'Dig', tools: [
       { id: 'area', label: 'Draw area', what: 'Outline a dig block and give it a top and a bottom. Volumes and grades are worked out inside it.', icon: 'area', run: () => void host.drawArea() },
-      compareTool, digTool,
+      digTool,
     ] },
   ] },
   { id: 'layout', label: 'Layout', groups: [
@@ -271,7 +278,7 @@ function syncModes() {
     if (s) out.push({ label: `Level ${s.lo} to ${s.hi} m`, out: 'Show all levels', leave: () => state.clearSlice() });
     if (s && state.cut.on) out.push({ label: '3D cut', out: 'Stop cutting the 3D view', leave: () => { state.cut.on = false; state.emit('level'); } });
     if (three.corridor) out.push({ label: 'Section only', out: 'Show everything in 3D again', leave: () => { three.setCorridor(false); ribbon.sync(); syncModes(); } });
-    if (!state.showHoles) out.push({ label: 'Drill holes hidden', action: 'Show', out: 'Show the drill holes', leave: () => state.setHolesShown(true) });
+    for (const [t, name] of [['exp', state.teamCount('gc') ? 'Exploration holes' : 'Drill holes'], ['gc', 'Grade control holes']] as const) if (!state.shownTeams[t] && state.teamCount(t)) out.push({ label: `${name} hidden`, action: 'Show', out: `Show the ${name.toLowerCase()}`, leave: () => state.setHolesShown(true, t) });
     const gone = state.areas.filter((a) => a.hidden);
     if (gone.length) out.push({ label: gone.length === 1 ? `${gone[0].name} hidden` : `${gone.length} areas hidden`, action: 'Show', out: 'Show these areas', leave: () => state.setAreasShown(true) });
     const off = state.mapLayers.filter((l) => !l.visible);
@@ -365,7 +372,7 @@ const host: ToolHost = {
   openLayout: () => { const l = state.project?.layouts; if (l?.length) layout.show(l[l.length - 1].id); else layout.add('compare'); },
 };
 compareView.actions = { importModel: () => void openBlockImport(), buildModel: () => setTool('model') };
-layout.capture = (what) => (what === '3d' ? three.picture(true) : section.ready ? section.picture() : null);
+layout.capture = (what) => (what === 'compare' ? compareView.picture() : what === '3d' ? three.picture(true) : section.ready ? section.picture() : null);
 layout.modelWindow = () => plan.window();
 layout.onPlacing = () => ribbon.sync();
 let ribbonBefore = 'explore';
@@ -439,28 +446,27 @@ function welcomeFooter(): HTMLElement {
 }
 
 async function loadDemo() {
-  const p = buildDemoProject();
+  const p = await buildDemo();
   await saveProject(p);
   state.setProject(p);
-  toast('Demo project loaded. Try the 3D view, or pick a bench in the bar below', 'ok');
+  toast('Demo loaded: a reserve model from exploration, and a grade control model from the mine. Open Compare to see them together', 'ok');
 }
 
 /** Demo projects saved before the deposit was redrawn get the new data; anything the user added stays. */
 async function renewDemo(old: Project): Promise<Project> {
-  if (old.demoVersion === 3 || old.demoVersion === 4) { // same holes; the reserve model and the way models are built are better
-    const fresh = buildDemoProject(), now = fresh.style.numericRanges, had = old.style.numericRanges;
-    old.models = [fresh.models![0], ...((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve')];
-    had['model::RQD'] ??= now['model::RQD'];
-    for (const f of ['assays::Au_ppm', 'assays::Mo_ppm']) if (!had[f]?.breaks || (had[f].breaks!.length === 2 && (had[f].names ?? []).join() === 'Waste,Low grade,High grade')) had[f] = now[f]; // cut-offs nobody chose
-    old.demoVersion = DEMO_VERSION;
-    await saveProject(old);
-    return old;
-  }
-  const p = buildDemoProject();
+  const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings;
+  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.qc = old.qc;
+  // Holes the user added stay, with their data.
+  p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
+  for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
+  // Colours and cut-offs the user chose stay; the ones the app once guessed for gold do not.
+  for (const [f, st] of Object.entries(old.style.numericRanges)) if (st.breaks && !(st.breaks.length === 2 && (st.names ?? []).join() === 'Waste,Low grade,High grade')) p.style.numericRanges[f] = st;
+  for (const [f, c] of Object.entries(old.style.categoryColors)) p.style.categoryColors[f] = { ...p.style.categoryColors[f], ...c };
   p.mapLayers = [...(p.mapLayers ?? []), ...(old.mapLayers ?? []).filter((l) => !l.name.endsWith('(demo)'))];
-  p.models = [...(p.models ?? []), ...((old.models ?? []) as ModelEntry[]).filter((m) => m.imported && m.id !== 'demo-reserve')];
+  const others = ((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve' && m.id !== 'demo-gc');
+  for (const m of others) { m.visible = false; m.role = undefined; if (m.name === 'Grade control model') m.name = 'My earlier model'; }
+  p.models = [...(p.models ?? []), ...others];
   await saveProject(p);
   return p;
 }
@@ -468,7 +474,7 @@ async function renewDemo(old: Project): Promise<Project> {
 async function openProject(id: string) {
   const p = await loadProject(id);
   if (!p) { toast('Project not found', 'error'); return; }
-  if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo was updated with a more accurate reserve model', 'ok', 6000); void modelPanel.refreshAll(); return; }
+  if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo now has both teams: exploration with the reserve model, and grade control with its own holes and model', 'ok', 8000); return; }
   state.setProject(p);
 }
 

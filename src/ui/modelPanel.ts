@@ -5,6 +5,7 @@ import { positionAt } from '../core/desurvey';
 import { autoAnisotropy, type Aniso, type GridDef, type ModelRequest, type ModelResult } from '../model/engine';
 import { runModelAsync } from '../model/client';
 import { removeTarget } from './remove';
+import type { Team } from '../core/types';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
@@ -13,7 +14,7 @@ import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
 import { int, r2 } from '../compare';
-import { classSolids } from '../views/shells';
+import { classSolids, codeSolids } from '../views/shells';
 
 type Res = 'draft' | 'standard' | 'fine';
 const TARGET: Record<Res, number> = { draft: 100000, standard: 400000, fine: 1400000 };
@@ -50,6 +51,8 @@ interface Plan {
   /** 'auto' = size from Resolution; 'match' = exactly the blocks of the imported model; 'size' = blockSize metres. */
   blocks: 'auto' | 'match' | 'size';
   blockSize: number;
+  /** Whose holes are used. */
+  team: Team | 'all';
   /** Only use holes whose name starts with this (empty = all). */
   holePrefix: string;
   per: Record<string, Settings>;
@@ -126,16 +129,17 @@ export class ModelPanel {
     const old = (m.settings ?? {}) as Partial<Plan> & Partial<Settings> & { field?: string };
     if (!old.per) {
       const f = old.field ?? m.meta?.field ?? '';
-      m.settings = { fields: f ? [f] : [], res: old.res ?? 'standard', blocks: old.blocks ?? 'auto', blockSize: old.blockSize ?? 5, holePrefix: old.holePrefix ?? '', per: f ? { [f]: { ...this.defaults(f), ...(old as Partial<Settings>) } } : {} } satisfies Plan;
+      m.settings = { fields: f ? [f] : [], res: old.res ?? 'standard', blocks: old.blocks ?? 'auto', blockSize: old.blockSize ?? 5, holePrefix: old.holePrefix ?? '', team: 'all', per: f ? { [f]: { ...this.defaults(f), ...(old as Partial<Settings>) } } : {} } satisfies Plan;
     }
     const p = m.settings as Plan;
+    p.team ??= 'all'; // built before holes belonged to a team
     p.fields = p.fields.filter((f) => state.fields().some((q) => q.ref === f));
     return p;
   }
   private per(p: Plan, ref: string): Settings {
-    const s = (p.per[ref] ??= this.defaults(ref));
+    const s = (p.per[ref] ??= this.defaults(ref, p.team));
     if (s.v !== 2) { // settings from before directions were tested hole against hole: keep only what the user chose
-      const d = this.defaults(ref), a = s.anisoSet ? JSON.stringify(this.shape(ref, s, p.holePrefix)) === JSON.stringify(s.aniso) : true;
+      const d = this.defaults(ref, p.team), a = s.anisoSet ? JSON.stringify(this.shape(ref, s, p)) === JSON.stringify(s.aniso) : true;
       if (a) s.anisoSet = false;
       if (s.neighbours === 16) s.neighbours = d.neighbours;
       if (s.maxDist === Math.round(Math.max(20, state.holeSpacing() * 1.6))) s.maxDist = d.maxDist;
@@ -145,9 +149,9 @@ export class ModelPanel {
   }
   private kindOf(ref: string): Kind { return state.field(ref)?.kind === 'categorical' ? 'geology' : 'grade'; }
 
-  private defaults(ref: string): Settings {
+  private defaults(ref: string, team: Plan['team'] = 'all'): Settings {
     const f = state.field(ref), lens: number[] = [];
-    for (const r of f?.table.rows.slice(0, 5000) ?? []) lens.push(r.to - r.from);
+    for (const r of f?.table.rows ?? []) { if (team !== 'all' && state.teamOf(r.holeId) !== team) continue; if (lens.push(r.to - r.from) >= 5000) break; }
     lens.sort((a, b) => a - b);
     const med = lens[Math.floor(lens.length / 2)] ?? 2;
     return {
@@ -156,7 +160,7 @@ export class ModelPanel {
       v: 2,
       neighbours: 12,
       perHole: 3,
-      maxDist: Math.round(Math.max(20, state.holeSpacing() * 1.1)),
+      maxDist: Math.round(Math.max(15, state.holeSpacing(team === 'all' ? undefined : team) * 1.1)),
       power: 2,
       aniso: { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 0.6 },
       anisoSet: false,
@@ -170,7 +174,7 @@ export class ModelPanel {
 
   private importedModel(): ModelEntry | null {
     const all = state.models.filter((m) => m.imported && m.result);
-    return all.find((m) => m.id === state.compare.a) ?? all[0] ?? null;
+    return all.find((m) => m.role === 'reserve') ?? all[0] ?? null;
   }
 
   private freeName(base: string): string {
@@ -180,8 +184,9 @@ export class ModelPanel {
   }
 
   private newDraft(): ModelEntry {
-    const p: Plan = { fields: [], res: 'standard', blocks: this.importedModel() ? 'match' : 'auto', blockSize: 5, holePrefix: '', per: {} };
-    return { id: newId(), kind: 'grade', name: this.freeName(this.importedModel() ? 'Grade control model' : 'Block model'), visible: false, attrs: [], result: null, meta: null, settings: p, summary: '' };
+    // The mine's own model comes from its own holes; without any, from whatever holes there are.
+    const gc = state.teamCount('gc') > 0, p: Plan = { fields: [], res: 'standard', blocks: this.importedModel() ? 'match' : 'auto', blockSize: 5, holePrefix: '', team: gc ? 'gc' : 'all', per: {} };
+    return { id: newId(), kind: 'grade', name: this.freeName(gc ? 'Grade control model' : 'Block model'), visible: false, attrs: [], result: null, meta: null, settings: p, summary: '' };
   }
 
   // ---------- Rendering ----------
@@ -197,11 +202,13 @@ export class ModelPanel {
     el.append(this.form(m, built));
   }
 
+  private uses(p: Plan, holeId: string): boolean { return (p.team === 'all' || state.teamOf(holeId) === p.team) && (!p.holePrefix || holeId.startsWith(p.holePrefix)); }
+
   /** Samples behind a column, in the holes this model uses. */
-  private count(ref: string, prefix: string): number {
+  private count(ref: string, p: Plan): number {
     const f = state.field(ref);
     let n = 0;
-    for (const r of f?.table.rows ?? []) { const v = r.values[f!.column]; if (v !== null && v !== undefined && v !== '' && (!prefix || r.holeId.startsWith(prefix))) n++; }
+    for (const r of f?.table.rows ?? []) { const v = r.values[f!.column]; if (v !== null && v !== undefined && v !== '' && this.uses(p, r.holeId)) n++; }
     return n;
   }
 
@@ -217,9 +224,12 @@ export class ModelPanel {
     name.addEventListener('change', () => { m.name = name.value.trim() || m.name; if (!isDraft) { state.touch(); state.emit('model'); } });
     wrap.append(field('Name', name));
 
+    const holes = h('div');
+    wrap.append(holes);
+
     // What goes in it
     const on = new Set(p.fields), items = (kind: 'numeric' | 'categorical') => state.fields().filter((f) => f.kind === kind).map((f) => {
-      const n = this.count(f.ref, p.holePrefix);
+      const n = this.count(f.ref, p);
       return { value: f.ref, label: f.label, hint: n < LEAST ? 'not enough data' : `${n.toLocaleString('en-US')} samples`, disabled: n < LEAST };
     });
     const names = () => [...on].map((f) => state.field(f)?.column ?? '').join(', ');
@@ -239,9 +249,10 @@ export class ModelPanel {
     ], how, (v) => { p.blocks = v as Plan['blocks']; rerender(); })));
     if (how === 'size') wrap.append(field('Block size, m', numInput(p.blockSize, (v) => { if (v > 0) p.blockSize = v; })));
     if (how === 'auto') wrap.append(field('Detail', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], p.res, (v) => { p.res = v as Res; })));
-    const pre = h('input', { type: 'text', value: p.holePrefix, placeholder: 'All holes' });
+    if (state.teamCount('gc') && state.teamCount('exp')) holes.append(field('Holes used', select([{ value: 'gc', label: `Grade control holes (${state.teamCount('gc')})` }, { value: 'exp', label: `Exploration holes (${state.teamCount('exp')})` }, { value: 'all', label: 'All holes together' }], p.team, (v) => { p.team = v as Plan['team']; p.per = {}; p.fields = p.fields.filter((f) => this.count(f, p) >= LEAST); rerender(); })));
+    const pre = h('input', { type: 'text', value: p.holePrefix, placeholder: 'All of them' });
     pre.addEventListener('change', () => { p.holePrefix = pre.value.trim(); for (const s of Object.values(p.per)) s.anisoSet = false; rerender(); });
-    wrap.append(field('Only holes whose name starts with', pre, 'For example GC- to leave exploration holes out'));
+    wrap.append(field('Only holes whose name starts with', pre));
 
     if (this.cur === null || !p.fields.includes(this.cur)) this.cur = (m.meta && p.fields.includes(m.meta.field) ? m.meta.field : p.fields[0]) ?? null;
     const isRunning = this.running?.id === m.id, ref = this.cur;
@@ -340,7 +351,7 @@ export class ModelPanel {
   }
 
   // ---------- Modelling ----------
-  private samples(ref: string, comp: number, kind: 'numeric' | 'categorical', prefix = '') {
+  private samples(ref: string, comp: number, kind: 'numeric' | 'categorical', p: Plan) {
     const f = state.field(ref)!;
     const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [];
     let holeNo = 0;
@@ -348,7 +359,7 @@ export class ModelPanel {
     const cats = kind === 'categorical' ? state.categories(ref).filter((c) => met.has(c)) : []; // only codes that were logged
     const ci = new Map(cats.map((c, i) => [c, i]));
     for (const c of state.project!.collars) {
-      if (prefix && !c.holeId.startsWith(prefix)) continue;
+      if (!this.uses(p, c.holeId)) continue;
       const path = state.paths.get(c.holeId);
       if (!path) continue;
       const rows = state.rowsFor(ref, c.holeId);
@@ -366,15 +377,10 @@ export class ModelPanel {
   }
 
   /** Direction from the shape of the logged units (geology), or of the richest samples (earlier grade models). */
-  private shape(ref: string, s: Settings, prefix: string): Aniso {
-    const geo = this.kindOf(ref) === 'geology', smp = this.samples(ref, s.composite, geo ? 'categorical' : 'numeric', prefix);
+  private shape(ref: string, s: Settings, p: Plan): Aniso {
+    const geo = this.kindOf(ref) === 'geology', smp = this.samples(ref, s.composite, geo ? 'categorical' : 'numeric', p);
     const w = geo ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals; // all units but the commonest are the signal
-    return autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing() * 0.5));
-  }
-
-  /** Build every model again with today's method and settings. */
-  async refreshAll() {
-    for (const m of state.models.filter((q) => !q.imported)) await this.run(m, true);
+    return autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing(p.team === 'all' ? undefined : p.team) * 0.5));
   }
 
   /** The one block grid every column of the model is estimated on. */
@@ -408,24 +414,23 @@ export class ModelPanel {
     return n > 3_000_000 ? `${(n / 1e6).toFixed(1)} million blocks is too many here. Use a larger block size.` : grid;
   }
 
-  /** `quiet`: built in the background, so what is on screen stays. */
-  private async run(m: ModelEntry, quiet = false): Promise<void> {
+  private async run(m: ModelEntry): Promise<void> {
     const p = this.plan(m);
     if (!state.project || !p.fields.length) return;
     if (this.running) this.cancelRun();
     const all: { ref: string; f: FieldInfo; s: Settings; kind: Kind; smp: ReturnType<ModelPanel['samples']> }[] = [];
     for (const ref of p.fields) {
       const f = state.field(ref)!, s = this.per(p, ref), kind = this.kindOf(ref);
-      const smp = this.samples(ref, s.composite, kind === 'grade' ? 'numeric' : 'categorical', p.holePrefix);
+      const smp = this.samples(ref, s.composite, kind === 'grade' ? 'numeric' : 'categorical', p);
       if (smp.vals.length < LEAST) { toast(`Not enough ${f.label} samples${p.holePrefix ? ` in holes that start with "${p.holePrefix}"` : ''}. Untick it, or use more holes.`, 'error', 6000); return; }
-      if (!s.anisoSet && kind === 'geology') s.aniso = this.shape(ref, s, p.holePrefix);
+      if (!s.anisoSet && kind === 'geology') s.aniso = this.shape(ref, s, p);
       all.push({ ref, f, s, kind, smp });
     }
     const grid = this.gridFor(p, all);
     if (typeof grid === 'string') { toast(grid, 'error', 7000); return; }
     const { nx, ny, nz } = grid, surface = new Float32Array(nx * ny);
     for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(grid.ox + ix * grid.dx, grid.oy + iy * grid.dy);
-    const shown = m.meta?.field, made: ModelAttr[] = [], t0 = performance.now();
+    const made: ModelAttr[] = [], t0 = performance.now();
     try {
       for (const [n, { ref, f, s, kind, smp }] of all.entries()) {
         const { composites: _c, made: _m, aniso, ...how } = s, sum = smp.vals.reduce((a, v, i) => a + v * ((i % 97) + 1), 0);
@@ -463,8 +468,8 @@ export class ModelPanel {
     this.running = null; this.progress = null;
     if (m === this.draft) { state.models.push(m); this.draft = null; } else if (!state.models.includes(m)) return; // deleted meanwhile
     m.attrs = made;
-    m.summary = `Built from your holes${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
-    if (quiet) { useAttr(m, shown); state.emit('model'); state.emit('style'); return; }
+    if (p.team === 'gc' && !state.gcModel()) m.role = 'gc';
+    m.summary = `Built from ${p.team === 'gc' ? 'grade control' : p.team === 'exp' ? 'exploration' : 'all'} holes${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
     useAttr(m, this.cur);
     this.open = m.id;
     state.showModel(m.id);
@@ -499,7 +504,7 @@ export class ModelPanel {
     el.append(
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn small', onclick: () => download(`block_model_${safe}.csv`, blockModelCsv(m.attrs.map((q) => ({ name: columnOf(q.meta.field), result: q.result })))) }, 'Block model CSV'),
-        h('button', { class: 'btn small', onclick: () => download(`${safe}_${columnOf(meta.field)}.obj`.replace(/[^\w.\-]+/g, '_'), meshesObj(r.kind === 'geology' ? r : { ...r, meshes: classSolids(r, state.materials(meta.field).breaks).map((q, i) => ({ ...q, label: state.materials(meta.field).names[i] })) }), 'text/plain') }, `${columnOf(meta.field)} solids OBJ`),
+        h('button', { class: 'btn small', onclick: () => download(`${safe}_${columnOf(meta.field)}.obj`.replace(/[^\w.\-]+/g, '_'), meshesObj(r.kind === 'geology' ? { ...r, meshes: r.meshes.length ? r.meshes : codeSolids(r) } : { ...r, meshes: classSolids(r, state.materials(meta.field).breaks).map((q, i) => ({ ...q, label: state.materials(meta.field).names[i] })) }), 'text/plain') }, `${columnOf(meta.field)} solids OBJ`),
       ),
       h('div', { class: 'disclaimer' }, 'Visual model for interpretation only, not a Mineral Resource estimate.'),
     );

@@ -6,6 +6,7 @@
   "type": "module",
   "description": "Local-first drillhole data management, mapping and 3D geology modelling in the browser. No login, no uploads.",
   "scripts": {
+    "demo": "vite build --config scripts/demo.config.ts && node .demo/demo-models.js",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

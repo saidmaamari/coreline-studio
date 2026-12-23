@@ -7,10 +7,12 @@ export interface ModelAttr { kind: 'grade' | 'geology'; result: ModelResult; met
 
 /** Columns that exist only in block models, not in the drill data, are named model::<name>. */
 export const MODEL_ONLY = 'model::';
-export const isModelOnly = (ref: string) => ref.startsWith(MODEL_ONLY);
+/** Grade zones drawn as solids: zones::<grade column>, holding material class names instead of numbers. */
+export const ZONES = 'zones::';
+export const isModelOnly = (ref: string) => ref.startsWith(MODEL_ONLY) || ref.startsWith(ZONES);
 export const modelOnlyRef = (name: string) => MODEL_ONLY + name.trim();
 /** Plain column name of a field reference. */
-export const columnOf = (ref: string) => ref.slice(ref.indexOf('::') + 2);
+export const columnOf = (ref: string): string => (ref.startsWith(ZONES) ? `${columnOf(ref.slice(ZONES.length))} zones` : ref.slice(ref.indexOf('::') + 2));
 
 /** Put one column of the model on screen. */
 export function useAttr(m: ModelEntry, field: string | null | undefined): void {
@@ -29,7 +31,23 @@ export function adopt(m: ModelEntry): ModelEntry {
 /** What is written to storage: every column once, and which one was on screen. */
 export const packed = (m: ModelEntry): ModelEntry => ({ ...m, shown: m.meta?.field, result: null, meta: null });
 
-export const attrOf = (m: ModelEntry, field: string): ModelAttr | null => m.attrs.find((a) => a.meta.field === field) ?? null;
+/** Set by the store: material classes of a grade column. */
+let classesFor: (ref: string) => { breaks: number[]; names: string[] } = () => ({ breaks: [], names: [] });
+export const onClasses = (f: typeof classesFor) => { classesFor = f; };
+const zoned = new WeakMap<Float32Array, { key: string; attr: ModelAttr }>();
+/** A column of a model. Zones can also be read from a model that has the grade itself, by putting each block in its material class. */
+export function attrOf(m: ModelEntry, field: string): ModelAttr | null {
+  const own = m.attrs.find((a) => a.meta.field === field);
+  if (own || !field.startsWith(ZONES)) return own ?? null;
+  const from = m.attrs.find((a) => a.kind === 'grade' && a.meta.field === field.slice(ZONES.length));
+  if (!from) return null;
+  const { breaks, names } = classesFor(from.meta.field), key = [...breaks, ...names].join('|'), had = zoned.get(from.result.values);
+  if (had?.key === key) return had.attr;
+  const values = Float32Array.from(from.result.values, (v) => { if (Number.isNaN(v)) return -1; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return i; });
+  const attr: ModelAttr = { kind: 'geology', meta: { field, label: columnOf(field), unit: '', sg: 0, method: 'Material class of each block' }, result: { kind: 'geology', grid: from.result.grid, values, meshes: [], variogram: null, elapsedMs: 0, categories: names, proportions: [] } };
+  zoned.set(from.result.values, { key, attr });
+  return attr;
+}
 
 /** The same model seen through one of its columns, or null when it does not have it. The model itself is not changed. */
 export function through(m: ModelEntry, field: string): ModelEntry | null {

@@ -46,7 +46,7 @@ const SHOOTS = [
 const STRIKE = (50 * Math.PI) / 180, SLOPE = 1 / Math.tan((68 * Math.PI) / 180);
 
 /** True rock and grade at a point of the made-up deposit, in metres from its centre. */
-export function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number } {
+export function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number; soluble: number; fe: number; zn: number } {
   const dbs = topo(u, v) - w;
   const depthC = TOP_C - w;
   // Diorite stock with an uneven contact, plunging NE
@@ -95,11 +95,15 @@ export function geology(u: number, v: number, w: number, noise: number): { lith:
   if (lith === 'OVB') cu = 0.006;
   const au = cu * 0.5 + (inBx ? 0.3 : 0);
   const mo = 4 + (inPorph ? 22 : 3) + 60 * Math.min(1, ore);
-  return { lith, weath, cu, au, mo };
+  // What only the mine's lab reports: acid soluble copper as a share of the total, iron and zinc.
+  const soluble = Math.max(2, Math.min(95, (weath === 'OX' ? 76 : weath === 'TR' ? 34 : 6) + 12 * bumps(u, v, w, 30, 30)));
+  const fe = (lith === 'SED' ? 3.2 : lith === 'DYK' ? 6.5 : lith === 'OVB' ? 4 : 4.6) + 2.2 * Math.min(1.5, ore) + (weath === 'OX' ? 1.2 : 0) + 0.8 * bumps(u, v, w, 50, 31);
+  const zn = 70 + 900 * halo * (1 + 0.6 * bumps(u, v, w, 45, 32)) + 160 * Math.min(1, ore);
+  return { lith, weath, cu, au, mo, soluble, fe, zn };
 }
 
 /** Raised when the demo deposit changes, so saved demo projects can be brought up to date. */
-export const DEMO_VERSION = 5;
+export const DEMO_VERSION = 6;
 
 export function buildDemoProject(): Project {
   const rnd = mulberry32(1234);
@@ -175,8 +179,10 @@ export function buildDemoProject(): Project {
   const p = emptyProject('Demo: Wadi Nahas copper (synthetic)');
   p.crs = 'EPSG:32640';
   p.demoVersion = DEMO_VERSION;
-  p.collars = collars;
-  p.surveys = surveys;
+  const gc = demoGradeControl();
+  p.collars = [...collars, ...gc.collars];
+  p.surveys = [...surveys, ...gc.surveys];
+  p.ui = { showHoles: true, showGcHoles: false };
   const tA: IntervalTable = {
     id: 'assays',
     name: 'Assays',
@@ -185,8 +191,11 @@ export function buildDemoProject(): Project {
       { name: 'Cu_pct', kind: 'numeric', unit: '%' },
       { name: 'Au_ppm', kind: 'numeric', unit: 'g/t' },
       { name: 'Mo_ppm', kind: 'numeric', unit: 'ppm' },
+      { name: 'CuAS_ratio', kind: 'numeric', unit: '%' },
+      { name: 'Fe_pct', kind: 'numeric', unit: '%' },
+      { name: 'Zn_ppm', kind: 'numeric', unit: 'ppm' },
     ],
-    rows: assays,
+    rows: [...assays, ...gc.assays],
   };
   const tL: IntervalTable = {
     id: 'lithology',
@@ -196,12 +205,11 @@ export function buildDemoProject(): Project {
       { name: 'Lith', kind: 'categorical' },
       { name: 'Weathering', kind: 'categorical' },
     ],
-    rows: lith,
+    rows: [...lith, ...gc.lith],
   };
   p.tables = [tA, tL];
   p.mapLayers = demoMapLayers();
   p.structures = demoStructures(p);
-  p.models = [demoReserve(p)];
   p.style.categoryColors = {
     'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
@@ -210,7 +218,9 @@ export function buildDemoProject(): Project {
     'assays::Cu_pct': { min: 0.02, max: 2, log: true, ramp: 'geo', breaks: [0.3, 0.6, 1], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
     'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo', breaks: [0.2, 0.4, 0.8], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
     'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis', breaks: [30, 50, 70], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
-    'model::RQD': { min: 0, max: 100, log: false, ramp: 'viridis', mode: 'classes', breaks: [25, 50, 75], colors: ['#c0504d', '#e0a03c', '#8fbf5a', '#3f8f6a'], names: ['Very poor', 'Poor', 'Fair', 'Good'] },
+    'assays::CuAS_ratio': { min: 0, max: 100, log: false, ramp: 'viridis', breaks: [10, 40, 70], colors: ['#5f7f9f', '#6fae8f', '#e0b04a', '#c9653f'], names: ['Sulphide', 'Mixed', 'Mostly oxide', 'Oxide'] },
+    'assays::Fe_pct': { min: 2, max: 9, log: false, ramp: 'heat', breaks: [4, 5.5, 7], colors: ['#8d97a3', '#c9a878', '#b8743f', '#8a3f24'], names: ['Low iron', 'Normal', 'Raised', 'High iron'] },
+    'assays::Zn_ppm': { min: 50, max: 400, log: true, ramp: 'viridis', breaks: [120, 180, 260], colors: ['#8d97a3', '#7fa7c4', '#4d86b0', '#2c5f8a'], names: ['Background', 'Low', 'Medium', 'High'] },
   };
   return p;
 }
@@ -253,46 +263,34 @@ export function demoQcCsv(p: Project): string {
 }
 
 /**
- * A made-up reserve model on 5 m blocks: the same deposit as an earlier, wider-spaced estimate would see it (smoother and slightly shifted).
- * Blocks exist only within reach of the drill holes, so its edge follows the drilling instead of a box.
- * It holds several columns, as real ones do. RQD is in this model only, so it cannot be compared with a model built from the holes.
+ * The mine's own holes, drilled later: RC on about 10 x 10 m over the ore zone, down to the pit floor, sampled every 2.5 m.
+ * They see the same rock as the exploration holes, only much closer together, and the lab was asked for more elements.
  */
-export function demoReserve(p: Pick<Project, 'collars' | 'surveys'>) {
-  const d = 5, nx = 120, ny = 120, nz = 39, u0 = -300, v0 = -300, w0 = 270, n = nx * ny * nz, LITH = ['AND', 'DIO', 'BX', 'DYK', 'SED', 'OVB'], WEATH = ['OX', 'TR', 'FR'];
-  const num = () => new Float32Array(n).fill(NaN), cus = num(), aus = num(), mos = num(), rqd = num(), density = num(), lith = new Float32Array(n).fill(-1), weath = new Float32Array(n).fill(-1);
-  // Blocks within 48 m of a hole, the reach a model built here has
-  const known = new Uint8Array(n), R = 48, q0 = Math.ceil(R / d);
-  for (const path of desurveyAll(p.collars, p.surveys).values()) for (let m = 0; m <= path.depth; m += 10) {
-    const q = positionAt(path, m), a = q.x - E0 - u0, b = q.y - N0 - v0, c = q.z - w0, i0 = Math.floor(a / d), j0 = Math.floor(b / d), k0 = Math.floor(c / d);
-    for (let k = Math.max(0, k0 - q0); k <= Math.min(nz - 1, k0 + q0); k++) for (let j = Math.max(0, j0 - q0); j <= Math.min(ny - 1, j0 + q0); j++) {
-      const rest = R * R - ((k + 0.5) * d - c) ** 2 - ((j + 0.5) * d - b) ** 2;
-      if (rest <= 0) continue;
-      const w = Math.sqrt(rest), i1 = Math.max(0, Math.ceil((a - w) / d - 0.5)), i2 = Math.min(nx - 1, Math.floor((a + w) / d - 0.5));
-      if (i2 >= i1) known.fill(1, (k * ny + j) * nx + i1, (k * ny + j) * nx + i2 + 1);
+function demoGradeControl(): { collars: Collar[]; surveys: SurveyStation[]; assays: IntervalRow[]; lith: IntervalRow[] } {
+  const rnd = mulberry32(4321), gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += rnd(); return (s - 3) / Math.sqrt(0.5); };
+  const out: ReturnType<typeof demoGradeControl> = { collars: [], surveys: [], assays: [], lith: [] };
+  const AZ = (320 * Math.PI) / 180, DIP = (60 * Math.PI) / 180, floor = 305, len = 2.5, r3 = (v: number) => Math.round(v * 1000) / 1000;
+  for (let ga = -215; ga <= 265; ga += 10) for (let gc = -130; gc <= 240; gc += 10) {
+    const a = ga + (rnd() - 0.5) * 1.5, c0 = gc + (rnd() - 0.5) * 1.5, u = a * Math.sin(STRIKE) + c0 * Math.cos(STRIKE), v = a * Math.cos(STRIKE) - c0 * Math.sin(STRIKE), top = topo(u, v);
+    const depth = Math.min(150, Math.floor((top - floor) / Math.sin(DIP) / len) * len);
+    if (depth < 20) continue;
+    const at = (d: number): [number, number, number] => [u + d * Math.cos(DIP) * Math.sin(AZ), v + d * Math.cos(DIP) * Math.cos(AZ), top - d * Math.sin(DIP)];
+    // Only where the reserve model shows ore: the pattern was planned on it.
+    let hits = 0;
+    for (let d = 5; d < depth; d += 5) if (geology(...at(d), 0).cu > 0.3) hits++;
+    if (hits < 2) continue;
+    const holeId = `RC${String(out.collars.length + 1).padStart(4, '0')}`;
+    out.collars.push({ holeId, team: 'gc', x: Math.round((E0 + u) * 10) / 10, y: Math.round((N0 + v) * 10) / 10, z: Math.round(top * 10) / 10, depth, azimuth: 320, dip: -60, extra: { Year: 2026, Type: 'RC' } });
+    out.surveys.push({ holeId, depth: 0, azimuth: 320, dip: -60 });
+    let run: IntervalRow | null = null;
+    for (let d = 0; d < depth; d += len) {
+      const g = geology(...at(d + len / 2), 0), near = (q: number, sd: number) => q * Math.exp(sd * gauss());
+      if (run && run.values.Lith === g.lith && run.values.Weathering === g.weath) run.to = d + len;
+      else out.lith.push((run = { holeId, from: d, to: d + len, values: { Lith: g.lith, Weathering: g.weath } }));
+      out.assays.push({ holeId, from: d, to: d + len, values: { Cu_pct: r3(Math.max(0.002, near(g.cu, 0.22))), Au_ppm: r3(Math.max(0.005, near(g.au, 0.35))), CuAS_ratio: Math.round(Math.max(1, Math.min(98, g.soluble + 3 * gauss())) * 10) / 10, Fe_pct: Math.round(Math.max(0.5, near(g.fe, 0.05)) * 100) / 100, Zn_ppm: Math.round(near(g.zn, 0.15)) } });
     }
   }
-  const at3 = (v: number) => Math.round(v * 1000) / 1000;
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
-    if (!known[(k * ny + j) * nx + i] || w > topo(u, v)) continue;
-    let cu = 0, au = 0, mo = 0;
-    for (const [a, b, c] of [[3, -3, 0], [-3, 3, 0], [2, 2, 3], [-2, -2, -3]]) { const q = geology(u + a - 3, v + b + 2, Math.min(w + c, topo(u, v) - 1), 0); cu += q.cu / 4; au += q.au / 4; mo += q.mo / 4; }
-    const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);
-    cus[at] = at3(cu); aus[at] = at3(au); mos[at] = Math.round(mo);
-    lith[at] = LITH.indexOf(g.lith); weath[at] = WEATH.indexOf(g.weath);
-    rqd[at] = g.lith === 'OVB' ? 0 : Math.round(Math.max(5, Math.min(100, (g.weath === 'OX' ? 38 : g.weath === 'TR' ? 62 : 84) - (g.lith === 'BX' ? 14 : 0) + 14 * bumps(u, v, w, 35, 8))));
-    density[at] = g.lith === 'OVB' ? 1.9 : g.weath === 'OX' ? 2.45 : g.lith === 'BX' ? 2.8 : 2.65;
-  }
-  const grid = { ox: E0 + u0 + d / 2, oy: N0 + v0 + d / 2, oz: w0 + d / 2, nx, ny, nz, dx: d, dy: d, dz: d };
-  const attr = (field: string, label: string, unit: string, values: Float32Array, categories: string[] = []) => {
-    const kind = categories.length ? 'geology' as const : 'grade' as const;
-    return { kind, meta: { field, label, unit, sg: 0, method: 'Imported' }, result: { kind, grid, values, meshes: [], variogram: null, elapsedMs: 0, categories, proportions: [] } };
-  };
-  const attrs = [attr('assays::Cu_pct', 'Cu_pct (%)', '%', cus), attr('assays::Au_ppm', 'Au_ppm (g/t)', 'g/t', aus), attr('assays::Mo_ppm', 'Mo_ppm', 'ppm', mos), attr('lithology::Lith', 'Lith', '', lith, LITH), attr('lithology::Weathering', 'Weathering', '', weath, WEATH), attr('model::RQD', 'RQD (%)', '%', rqd)];
-  return {
-    id: 'demo-reserve', name: 'Reserve model', visible: false, imported: true, density, settings: null, summary: '', note: 'Demo, made up. Blocks of 5 × 5 × 5 m, has density',
-    attrs, ...attrs[0],
-  };
+  return out;
 }
 
 /** Demo map layers: a 5 m DEM of the synthetic ground surface and a CAD pit design (benches + licence boundary). */
@@ -348,7 +346,7 @@ export function demoStructures(p: Project): { source: string; rows: StructureRow
     { type: 'Joint', dip: 0, dd: 0, sd: 0, every: 25 },
   ];
   for (const c of p.collars) {
-    if (Math.abs(c.dip ?? -90) > 85) continue; // vertical holes are not oriented
+    if (c.team === 'gc' || Math.abs(c.dip ?? -90) > 85) continue; // vertical holes are not oriented
     const path = paths.get(c.holeId);
     if (!path) continue;
     for (const s of sets) {

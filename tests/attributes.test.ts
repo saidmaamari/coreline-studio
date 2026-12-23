@@ -12,7 +12,7 @@ const { autoBlockMap, openBlockCsv, plainName, readBlocks, unitFactor, unitIn } 
 const { entryFromBlocks, matchField } = await import('../src/ui/blockImport');
 const { makeLayout } = await import('../src/layout/make');
 const { fillFields, pagePick, tableOf } = await import('../src/layout/draw');
-const { buildDemoProject } = await import('../src/demo/synth');
+const { buildDemo } = await import('../src/demo/load');
 type Entry = ReturnType<typeof adopt>;
 
 const CU = 'assays::Cu_pct', LITH = 'lithology::Lith', RQD = 'model::RQD';
@@ -22,8 +22,14 @@ const reserve = () => state.models.find((m) => m.id === 'demo-reserve')!;
 const second = (...fields: string[]): Entry => adopt({ ...reserve(), id: 'gc', name: 'GC', imported: false, density: null, visible: false, shown: undefined, meta: null, result: null, attrs: reserve().attrs.filter((a) => fields.includes(a.meta.field)).map((a) => ({ ...a, result: { ...a.result, values: a.result.values.slice() } })) });
 const sum = (r: { classes: { volume: number }[] }) => r.classes.reduce((s, c) => s + c.volume, 0);
 
-beforeEach(() => {
-  p ??= buildDemoProject();
+beforeEach(async () => {
+  if (!p) {
+    p = await buildDemo();
+    const m = (p.models as Entry[])[0], cu = m.attrs[0];
+    m.attrs.push({ ...cu, meta: { ...cu.meta, field: RQD, label: 'RQD (%)' }, result: { ...cu.result, values: cu.result.values.map((v) => v * 50) } }); // a column no hole has
+    p.models = [m];
+    p.collars = p.collars.filter((c) => c.team !== 'gc');
+  }
   p.layouts = [];
   p.areas = [{ id: 'A', name: 'Area 1', outline: [[431900, 2620900], [432000, 2620900], [432000, 2621000], [431900, 2621000]], lo: 352, hi: 367 }, { id: 'B', name: 'Area 2', outline: [[432010, 2620900], [432040, 2620900], [432040, 2620940]] }];
   p.ui = {};
@@ -34,7 +40,7 @@ beforeEach(() => {
 describe('models with several columns', () => {
   it('shows one column at a time and keeps the rest', () => {
     const m = reserve();
-    expect(m.attrs.map((a) => a.meta.field)).toEqual([CU, 'assays::Au_ppm', 'assays::Mo_ppm', LITH, 'lithology::Weathering', RQD]);
+    expect(m.attrs.map((a) => a.meta.field)).toEqual([CU, 'assays::Au_ppm', LITH, 'lithology::Weathering', RQD]);
     state.setAttr(m.id, LITH);
     expect([m.kind, m.meta!.label]).toEqual(['geology', 'Lith']);
     expect(through(m, CU)!.kind).toBe('grade');
@@ -44,7 +50,7 @@ describe('models with several columns', () => {
   it('is saved once per column and comes back as it was; older one-column models still open', () => {
     state.setAttr('demo-reserve', LITH);
     const back = adopt(structuredClone(packed(reserve())));
-    expect([back.meta!.field, back.attrs.length]).toEqual([LITH, 6]);
+    expect([back.meta!.field, back.attrs.length]).toEqual([LITH, 5]);
     expect(packed(reserve()).result).toBeNull();
     const a = reserve().attrs[0], old = adopt({ id: 'x', kind: 'grade', name: 'Old', visible: true, result: a.result, meta: a.meta, settings: null, summary: '' } as unknown as Entry);
     expect(old.attrs).toHaveLength(1);

@@ -176,13 +176,15 @@ export function comparePanel(host: ToolHost): HTMLElement {
     return el;
   }
   el.append(areaPicker(host));
+  el.append(h('div', null, check('Only ground both models have', !state.compare.allGround, (v) => { state.compare.allGround = !v; state.emit('mine'); }), h('div', { class: 'hint' }, c.fair ? 'Ground that only one model covers is left out, so the difference is about grade and not about where each team drilled.' : 'Every block is counted, even where the other model has nothing.')));
   el.append(h('div', null, check('Show tonnes', state.compare.tonnes && c.tonnesKnown, (v) => { state.compare.tonnes = v; state.emit('mine'); }, !c.tonnesKnown),
     h('div', { class: 'hint' }, !c.tonnesKnown ? 'Neither model has a density column, so only volumes are shown.' : c.a.density && c.b.density ? 'Density comes from each model.' : `Density comes from ${(c.a.density ? c.a : c.b).name}: the average of each material inside the area.`)));
   const [ra, rb] = c.reports, sum = (r: typeof ra) => r.classes.reduce((s, q) => s + q.volume, 0);
   const pct = (r: typeof ra) => (r.total > 0 ? (r.missing / r.total) * 100 : 0), bad = Math.max(pct(ra), pct(rb)), over = Math.max(sum(ra) / ra.total, sum(rb) / rb.total) > 1.0001;
   el.append(h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, 'Volume check'),
     h('div', { class: 'facts plain' }, h('span', null, `Area, ${c.span}`), h('b', null, `${int(ra.total)} m³`), h('span', null, c.a.name), h('b', null, `${int(sum(ra))} m³`), h('span', null, c.b.name), h('b', null, `${int(sum(rb))} m³`)),
-    over ? h('div', { class: 'verdict bad' }, 'A model has more volume than the area. Its blocks overlap.')
+    c.fair && !over && bad >= 0.05 ? h('div', { class: 'verdict ok' }, `Both are measured on the same ${int(sum(ra))} m³. The other ${bad.toFixed(1)}% of the area is above ground, or not in both models.`)
+      : over ? h('div', { class: 'verdict bad' }, 'A model has more volume than the area. Its blocks overlap.')
       : bad < 0.05 ? h('div', { class: 'verdict ok' }, 'All volumes match. No empty blocks.')
       : h('div', { class: 'verdict warn' }, `${bad.toFixed(1)}% of the area has no blocks in ${pct(ra) > pct(rb) ? c.a.name : c.b.name}: it is above ground, or too far from the holes. ${bad > 5 ? 'Compare with care, or draw a tighter area.' : 'It is listed on its own row.'}`),
     state.compare.area === 'all' ? h('div', { class: 'hint' }, 'Where areas overlap, that ground is counted twice.') : null));

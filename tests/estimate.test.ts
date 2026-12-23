@@ -36,7 +36,7 @@ describe('grade estimate', () => {
   const p = buildDemoProject();
   state.setProject(p);
   const S = { x: [] as number[], y: [] as number[], z: [] as number[], v: [] as number[], h: [] as number[] };
-  p.collars.forEach((c, h) => { for (const q of compositeNumeric(state.rowsFor('assays::Cu_pct', c.holeId), 'Cu_pct', 2)) { const a = positionAt(state.paths.get(c.holeId)!, (q.from + q.to) / 2); S.x.push(a.x); S.y.push(a.y); S.z.push(a.z); S.v.push(q.value); S.h.push(h); } });
+  p.collars.filter((c) => c.team !== 'gc').forEach((c, h) => { for (const q of compositeNumeric(state.rowsFor('assays::Cu_pct', c.holeId), 'Cu_pct', 2)) { const a = positionAt(state.paths.get(c.holeId)!, (q.from + q.to) / 2); S.x.push(a.x); S.y.push(a.y); S.z.push(a.z); S.v.push(q.value); S.h.push(h); } });
   const [xs, ys, zs] = [S.x, S.y, S.z].map((q) => Float64Array.from(q)), values = Float32Array.from(S.v), hole = Int32Array.from(S.h);
 
   it('finds the dip of the demo shoots from the holes alone', () => {

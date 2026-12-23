@@ -41,7 +41,7 @@ export class LayoutView {
   onSpace: (inLayout: boolean) => void = () => {};
   /** Ground the model window shows. */
   modelWindow: () => Layout['view'] = () => null;
-  capture: (what: '3d' | 'section') => HTMLCanvasElement | null = () => null;
+  capture: (what: '3d' | 'section' | 'compare') => HTMLCanvasElement | null = () => null;
 
   constructor() {
     this.stage.append(this.paper);
@@ -194,11 +194,12 @@ export class LayoutView {
       const c = out.getContext('2d')!;
       if (!png) { c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height); }
       c.drawImage(cv, 0, 0, out.width, out.height);
-      const mm = 90; this.insert('picture', { src: out.toDataURL(png ? 'image/png' : 'image/jpeg', 0.9), w: w >= q ? mm : (mm * w) / q, h: w >= q ? (mm * q) / w : mm });
+      const mm = w > 1.6 * q ? 180 : 90; this.insert('picture', { src: out.toDataURL(png ? 'image/png' : 'image/jpeg', 0.9), w: w >= q ? mm : (mm * w) / q, h: w >= q ? (mm * q) / w : mm });
     };
-    const view = (what: '3d' | 'section') => () => { const cv = this.capture(what); if (cv) put(cv, cv.width, cv.height, false); else toast(`Open the ${what === '3d' ? '3D' : 'Section'} view once in Model first, then add it here.`, 'info', 5000); };
+    const view = (what: '3d' | 'section' | 'compare') => () => { const cv = this.capture(what); if (cv) put(cv, cv.width, cv.height, false); else toast(what === 'compare' ? 'Open Compare in Model first, set it to 3D, then add it here.' : `Open the ${what === '3d' ? '3D' : 'Section'} view once in Model first, then add it here.`, 'info', 5000); };
     menu(anchor, [
       { label: '3D view', hint: 'As it looks now', icon: 'cube', run: view('3d') },
+      { label: '3D comparison', hint: 'Both models, as Compare shows them', icon: 'compare', run: view('compare') },
       { label: 'Section view', hint: 'As it looks now', icon: 'crosscut', run: view('section') },
       { label: 'Picture or logo', hint: '.png  .jpg', icon: 'image', run: () => void pickFiles('.png,.jpg,.jpeg,.svg', false).then(([f]) => {
         if (!f) return;

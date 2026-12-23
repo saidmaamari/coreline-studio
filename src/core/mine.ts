@@ -182,6 +182,40 @@ export function volumeByClass(m: BlockSource, poly: Pt[], lo: number, hi: number
   return { classes, total, missing: Math.max(0, total - covered) };
 }
 
+/**
+ * Exact volumes per class of two models on the ground both of them have, whatever their block sizes.
+ * The ground is cut along the sides of both sets of blocks, so every piece lies in exactly one block of each.
+ */
+export function volumePair(a: BlockSource, b: BlockSource, poly: Pt[], lo: number, hi: number, breaks: number[]): [VolumeReport, VolumeReport] {
+  const [bx0, by0, bx1, by1] = bbox(poly), empty = (): ClassTotal[] => Array.from({ length: breaks.length + 1 }, () => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 }));
+  const cuts = (p0: number, p1: number, k: 0 | 1 | 2) => {
+    const at: number[] = [p0, p1];
+    for (const { grid: g } of [a, b]) { const o = [g.ox, g.oy, g.oz][k], d = [g.dx, g.dy, g.dz][k], n = [g.nx, g.ny, g.nz][k], e = o - d / 2; for (let i = Math.max(0, Math.floor((p0 - e) / d)); i <= n; i++) { const v = e + i * d; if (v >= p1) break; if (v > p0) at.push(v); } }
+    at.sort((x, y) => x - y);
+    const lines = at.filter((v, i) => !i || v - at[i - 1] > 1e-6);
+    return lines.slice(1).map((v, i) => { const m = (v + lines[i]) / 2, find = (g: GridDef) => { const o = [g.ox, g.oy, g.oz][k], d = [g.dx, g.dy, g.dz][k], q = Math.floor((m - o) / d + 0.5); return q >= 0 && q < [g.nx, g.ny, g.nz][k] ? q : -1; }; return { lo: lines[i], hi: v, a: find(a.grid), b: find(b.grid) }; }).filter((q) => q.a >= 0 && q.b >= 0);
+  };
+  const X = cuts(bx0, bx1, 0), Y = cuts(by0, by1, 1), Z = cuts(lo, hi, 2), out = [empty(), empty()], total = polyArea(poly) * Math.max(0, hi - lo);
+  let both = 0;
+  for (const y of Y) for (const x of X) {
+    const area = clipArea(poly, x.lo, y.lo, x.hi, y.hi);
+    if (area <= 0) continue;
+    for (const z of Z) {
+      const i = (z.a * a.grid.ny + y.a) * a.grid.nx + x.a, j = (z.b * b.grid.ny + y.b) * b.grid.nx + x.b, va = a.values[i], vb = b.values[j];
+      if (Number.isNaN(va) || Number.isNaN(vb)) continue;
+      const vol = area * (z.hi - z.lo);
+      both += vol;
+      for (const [k, v, d] of [[0, va, a.density?.[i]], [1, vb, b.density?.[j]]] as const) {
+        const c = out[k][classOf(breaks, v)];
+        c.volume += vol; c.metal += vol * v;
+        if (d !== undefined && d > 0) { c.mass += vol * d; c.massVolume += vol; c.massMetal += vol * d * v; }
+      }
+    }
+  }
+  const missing = Math.max(0, total - both);
+  return [{ classes: out[0], total, missing }, { classes: out[1], total, missing }];
+}
+
 export interface Range { lo: number; hi: number }
 /** Part of a level that an area covers: null when the area has no ground there. */
 export function areaRange(a: { lo?: number; hi?: number }, level: Range): Range | null {

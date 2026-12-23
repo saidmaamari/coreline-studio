@@ -6,11 +6,14 @@ import { download, fmt, h } from '../ui/dom';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { toCsv } from '../io/parse';
 import { drawBlocks, gradeAt } from './blockDraw';
+import { Compare3D } from './compare3d';
+import { renderLegend } from '../ui/legend';
 
 export class CompareView {
   readonly el = h('div', { class: 'view compare-view' });
   private maps: { cv: HTMLCanvasElement; read: HTMLElement; m: ModelEntry }[] = [];
   private now: Comparison | null = null;
+  readonly solid = new Compare3D();
   private tf = { s: 1, x0: 0, y1: 0 };
   /** Buttons in the empty state. */
   actions = { importModel: () => {}, buildModel: () => {} };
@@ -28,16 +31,27 @@ export class CompareView {
     const c = compareNow();
     if (typeof c === 'string') { this.now = null; this.maps = []; this.el.replaceChildren(this.empty(c)); return; }
     this.now = c;
-    this.maps = [c.a, c.b].map((m) => {
+    const set = state.compare, three = set.view === '3d', show = set.show ?? 'both', shown = show === 'a' ? [c.a] : show === 'b' ? [c.b] : [c.a, c.b];
+    const pick = <T extends string>(label: string, now: T, list: [T, string][], put: (v: T) => void) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, ...list.map(([v, t]) => h('button', { class: v === now ? 'active' : '', 'aria-pressed': String(v === now), onclick: () => { put(v); state.touch(); this.render(); } }, t)));
+    const holes = h('input', { type: 'checkbox', checked: this.solid.holes });
+    holes.addEventListener('change', () => { this.solid.holes = holes.checked; this.solid.show(c); });
+    const bar = h('div', { class: 'compare-bar' },
+      pick('View', three ? '3d' : 'map', [['map', 'Map'], ['3d', '3D']], (v) => { set.view = v; }),
+      pick('Models shown', show, [['both', 'Side by side'], ['a', shortName(c.a.name, 24)], ['b', shortName(c.b.name, 24)]], (v) => { set.show = v; }),
+      three ? h('label', { class: 'inline' }, holes, 'Drill holes') : null);
+    this.maps = three ? [] : shown.map((m) => {
       const cv = h('canvas', { role: 'img', 'aria-label': `${m.name}, ${c.field}, ${c.span}` }), read = h('span', { class: 'coords' });
       cv.addEventListener('pointermove', (e) => this.hover(e, cv));
       cv.addEventListener('pointerleave', () => { this.maps.forEach((q) => { q.read.textContent = ''; }); this.paint(); });
       return { cv, read, m };
     });
-    this.el.replaceChildren(h('div', { class: 'compare-body' },
-      h('div', { class: 'compare-maps' }, ...this.maps.map((q) => h('figure', null, h('figcaption', null, h('b', null, q.m.name), h('span', { class: 'hint' }, q.m.meta!.label), q.read), q.cv))),
-      this.table(c),
-    ));
+    const legend = h('div', { class: 'map-legend' });
+    renderLegend(legend, c.a.meta!.field, c.a.meta!.label);
+    const pics = three
+      ? h('div', { class: 'compare-solid' }, h('div', { class: `compare-heads n${shown.length}` }, ...shown.map((m) => h('div', null, h('b', null, m.name), h('span', { class: 'hint' }, m.meta!.label)))), h('div', { class: 'c3-wrap' }, this.solid.el, legend))
+      : h('div', { class: `compare-maps n${shown.length}` }, ...this.maps.map((q) => h('figure', null, h('figcaption', null, h('b', null, q.m.name), h('span', { class: 'hint' }, q.m.meta!.label), q.read), q.cv)));
+    this.el.replaceChildren(bar, h('div', { class: 'compare-body' }, pics, this.table(c)));
+    if (three) { this.solid.side = show; this.solid.show(c); }
     this.paint();
   }
 
@@ -65,7 +79,7 @@ export class CompareView {
       h('table', { class: 'grid' },
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, `${c.field}, ${c.span}`)), ...[`${shortName(c.a.name)}, ${unit}`, ...(graded ? [g] : []), `${shortName(c.b.name)}, ${unit}`, ...(graded ? [g] : []), `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
         h('tbody', null, ...c.rows.map((r) => row(r)), row(c.ore, true),
-          Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, 'No blocks (air or not estimated), m³'), num(int(ma)), graded && num(''), num(int(mb)), graded && num(''), num(''), num('')) : null)),
+          Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, c.fair ? 'Left out: air, or not in both models, m³' : 'No blocks (air or not estimated), m³'), num(int(ma)), graded && num(''), num(int(mb)), graded && num(''), num(''), num('')) : null)),
       h('div', { class: 'table-foot' },
         h('span', { class: 'hint' }, `${state.picked ? '' : `Maps are seen from above; numbers cover ${c.span}. `}${!graded ? 'Volumes in place.' : t ? 'Grades are weighted by tonnes.' : 'Volumes in place. Grades are weighted by volume.'}`),
         h('span', { class: 'spacer' }),
@@ -73,19 +87,22 @@ export class CompareView {
     );
   }
 
+  /** The 3D comparison as a picture for a layout, or null when it is not open. */
+  picture(): HTMLCanvasElement | null { return this.now && state.compare.view === '3d' ? this.solid.picture([this.now.a, this.now.b].map((m) => `${m.name}, ${m.meta!.label}`)) : null; }
+
   private csv(c: Comparison) {
     const graded = c.kind === 'grade';
     const head = [graded ? 'Material' : c.field, `${c.a.name} m3`, ...(graded ? [`${c.a.name} ${c.field}`] : []), `${c.b.name} m3`, ...(graded ? [`${c.b.name} ${c.field}`] : []), 'Difference m3', ...(c.byTonnes ? [`${c.a.name} t`, `${c.b.name} t`] : [])];
     const n = (v: number | null, d = 0) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
     const rows = [...c.rows, c.ore].map((r) => [r.name, n(r.volume[0]), ...(graded ? [n(r.grade[0], 4)] : []), n(r.volume[1]), ...(graded ? [n(r.grade[1], 4)] : []), n(r.volume[1] - r.volume[0]), ...(c.byTonnes ? [n(r.tonnes[0]), n(r.tonnes[1])] : [])]);
-    rows.push(['No blocks (air or not estimated)', n(c.reports[0].missing), ...(graded ? [null] : []), n(c.reports[1].missing), ...(graded ? [null] : []), null, ...(c.byTonnes ? [null, null] : [])]);
+    rows.push([c.fair ? 'Left out: air, or not in both models' : 'No blocks (air or not estimated)', n(c.reports[0].missing), ...(graded ? [null] : []), n(c.reports[1].missing), ...(graded ? [null] : []), null, ...(c.byTonnes ? [null, null] : [])]);
     download(`comparison ${c.field} ${c.label} ${c.span}.csv`.replace(/[^\w.\- ]+/g, ''), toCsv(head, rows));
   }
 
   private paint(cross?: [number, number]) {
     const c = this.now;
     if (!c || !this.maps.length) return;
-    const W = this.maps[0].cv.parentElement!.clientWidth, H = Math.max(220, Math.min(W * 0.85, this.el.clientHeight - 330));
+    const W = this.maps[0].cv.parentElement!.clientWidth, H = Math.max(220, Math.min(W * 0.85, this.el.clientHeight - 370));
     if (!W) return;
     const win = windowOf(c.areas), s = Math.min(W / (win[2] - win[0]), H / (win[3] - win[1]));
     const x0 = (win[0] + win[2]) / 2 - W / 2 / s, y1 = (win[1] + win[3]) / 2 + H / 2 / s;

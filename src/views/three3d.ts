@@ -13,10 +13,9 @@ import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
-import type { ModelResult } from '../model/engine';
-import { classSolids } from './shells';
+import { addModel } from './modelMesh';
 import { demSample, layerBounds, projectDem } from '../core/layers';
-import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
+import type { Collar, DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
 import type { IntervalRow } from '../core/types';
@@ -223,6 +222,7 @@ export class ThreeView {
     const linePos: number[] = [];
     const selPos: number[] = [];
     for (const path of state.paths.values()) {
+      if (!state.holeShown(path.holeId)) continue;
       const target = state.holeSel(path.holeId) ? selPos : linePos;
       for (let i = 1; i < path.md.length; i++) {
         target.push(path.x[i - 1] - this.origin.x, path.y[i - 1] - this.origin.y, path.z[i - 1] - this.origin.z);
@@ -249,17 +249,18 @@ export class ThreeView {
       if (sec) this.holesGroup.add(sec);
     }
     // Collars + labels
-    const showLabels = state.showLabels && p.collars.length <= 600;
+    const list = state.shownCollars(), names = (c: Collar) => state.showLabels && (c.team !== 'gc' || state.teamCount('gc') <= 150 || state.holeSel(c.holeId));
     const cg = new THREE.ConeGeometry(this.radius * 2.2, this.radius * 4, 8);
     cg.rotateX(-Math.PI / 2);
     cg.translate(0, 0, this.radius * 2);
     const cm = new THREE.MeshLambertMaterial({ color: cssHex('--c-collar'), clippingPlanes: this.clipPlanes });
-    const inst = new THREE.InstancedMesh(cg, cm, p.collars.length);
+    const inst = new THREE.InstancedMesh(cg, cm, list.length);
     const mtx = new THREE.Matrix4();
-    p.collars.forEach((c, i) => {
-      mtx.makeTranslation(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z);
+    list.forEach((c, i) => {
+      const q = c.team === 'gc' ? 0.45 : 1; // close-spaced holes get smaller collars
+      mtx.makeScale(q, q, q).setPosition(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z);
       inst.setMatrixAt(i, mtx);
-      if (showLabels) {
+      if (names(c)) {
         const div = h('div', { class: 'hole-label3d' + (state.holeSel(c.holeId) ? ' sel' : '') }, c.holeId);
         const o = new CSS2DObject(div);
         o.position.set(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z + this.radius * 6);
@@ -319,11 +320,11 @@ export class ThreeView {
     const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
     const A = new THREE.Vector3(), B = new THREE.Vector3(), d = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), tmp = new THREE.Vector3(), side = new THREE.Vector3();
     const c3 = new THREE.Color();
-    for (const c of p.collars) {
+    for (const c of state.shownCollars()) {
       const path = state.paths.get(c.holeId);
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
-      const r = this.radius * radiusFactor * (sel ? 1.6 : 1);
+      const r = this.radius * radiusFactor * (sel ? 1.6 : 1) * (c.team === 'gc' ? 0.5 : 1);
       for (const row of state.rowsFor(ref, c.holeId)) {
         const rgb = state.colorOf(ref, row.values[f.column]);
         if (!rgb) continue;
@@ -651,86 +652,10 @@ export class ThreeView {
   private buildModel() {
     if (!this.renderer) return;
     this.disposeGroup(this.modelGroup);
-    const r = state.model;
-    const meta = state.modelMeta;
-    if (r && meta) {
-      // A cut level is shown as filled blocks; shells cut that thin would only be outlines.
-      const cut = !!this.band();
-      const list = cut ? [] : displayMeshes(r, meta.field);
-      const nShell = list.length, ore = list.some((m) => m.shown && !m.below);
-      list.forEach((m, i) => {
-        if (!m.indices.length) return;
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(m.positions.slice(), 3));
-        g.setIndex(new THREE.BufferAttribute(m.indices, 1));
-        g.translate(-this.origin.x, -this.origin.y, -this.origin.z);
-        g.computeVertexNormals();
-        // Waste is only a hint around the ore. On its own it stays see-through, so the gaps left by the ore can be seen.
-        const op = m.below ? this.opacity * (ore ? 0.12 : 0.4) : r.kind === 'grade' ? Math.min(1, this.opacity * (0.45 + 0.55 * ((i + 1) / nShell))) : this.opacity;
-        const mat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(m.hex), roughness: 0.65, metalness: 0.05, transparent: op < 1, opacity: op,
-          side: THREE.DoubleSide, depthWrite: op >= 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: 1,
-        });
-        const mesh = new THREE.Mesh(g, mat);
-        mesh.name = m.key;
-        mesh.visible = m.shown;
-        mesh.renderOrder = 10 + i;
-        this.modelGroup.add(mesh);
-      });
-      if (cut || (r.kind === 'grade' && (this.showBlocks || state.activeModel()?.imported))) this.buildBlocks();
-    }
+    const m = state.activeModel();
+    if (m && state.model) addModel(this.modelGroup, m, { origin: this.origin, clip: this.clipPlanes, band: this.band(), opacity: this.opacity, blocks: this.showBlocks, corridor: this.clipCorridor });
     this.applyExag();
     this.needsRender = true;
-  }
-
-  private buildBlocks() {
-    const r = state.model, meta = state.modelMeta;
-    if (!r || !meta) return;
-    const g = r.grid;
-    const V = r.values, sx = 1, sy = g.nx, sz = g.nx * g.ny;
-    const band = this.band();
-    const k0 = band ? Math.max(0, Math.floor((band.lo - (g.oz - g.dz / 2)) / g.dz + 1e-6)) : 0, k1 = band ? Math.min(g.nz - 1, Math.ceil((band.hi - (g.oz - g.dz / 2)) / g.dz - 1e-6) - 1) : g.nz - 1;
-    // Whole model: richer material is solid and poorer material is glass around it, so the ore inside shows. Cut to a level: all solid.
-    const geo = r.kind === 'geology', unit = state.project?.style.categoryColors[meta.field] ?? {};
-    const { breaks, colors } = geo ? { breaks: [], colors: r.categories.map((c) => unit[c] ?? '#999999') } : state.materials(meta.field);
-    const n = colors.length, on = colors.map((_, i) => state.classShown(meta.field, geo ? r.categories[i] : i));
-    const cls = (v: number) => { if (geo) return v; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return i; };
-    const alpha = (c: number) => (band || geo || c === n - 1 ? 1 : c === 0 ? 0.07 : 0.14 + 0.5 * ((c - 1) / Math.max(1, n - 2)));
-    // Class of every block, -1 for empty or hidden.
-    const K = new Int16Array(V.length);
-    for (let i = k0 * sz; i < (k1 + 1) * sz; i++) { const c = Number.isNaN(V[i]) || V[i] < 0 && geo ? -1 : cls(V[i]); K[i] = c >= 0 && on[c] ? c : -1; }
-    // Only blocks touching something else can be seen; skipping the rest keeps big models smooth. Glass needs its edge against richer blocks left out.
-    const open = (i: number, c: number) => (alpha(c) < 1 ? K[i] < c : K[i] < 0 || alpha(K[i]) < 1);
-    const seenFrom = (i: number, c: number, ix: number, iy: number, iz: number) => ix === 0 || iy === 0 || iz === k0 || ix === g.nx - 1 || iy === g.ny - 1 || iz === k1
-      || open(i - sx, c) || open(i + sx, c) || open(i - sy, c) || open(i + sy, c) || open(i - sz, c) || open(i + sz, c) || (this.clipCorridor && alpha(c) === 1);
-    const list: number[][] = colors.map(() => []);
-    for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) { const c = K[i]; if (c >= 0 && seenFrom(i, c, ix, iy, iz)) list[c].push(i); }
-    const total = list.reduce((q, l) => q + l.length, 0), stride = Math.max(1, Math.ceil(total / 250000));
-    const m4 = new THREE.Matrix4();
-    const sizes = { solid: new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94), glass: new THREE.BoxGeometry(g.dx, g.dy, g.dz) };
-    for (let c = n - 1; c >= 0; c--) {
-      const a = alpha(c), ids = list[c], count = Math.ceil(ids.length / stride);
-      if (!count) continue;
-      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: this.clipPlanes, transparent: a < 1, opacity: a });
-      const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);
-      for (let k = 0; k < count; k++) {
-        const i = ids[k * stride], iz = Math.floor(i / sz), iy = Math.floor((i - iz * sz) / sy), ix = i - iz * sz - iy * sy;
-        m4.makeTranslation(g.ox + ix * g.dx - this.origin.x, g.oy + iy * g.dy - this.origin.y, g.oz + iz * g.dz - this.origin.z);
-        inst.setMatrixAt(k, m4);
-      }
-      inst.name = '__blocks';
-      inst.userData.faint = a < 0.1;
-      inst.renderOrder = 40 + (n - c) * 2;
-      if (a < 1) {
-        // First only depth, then colour: every class shows one clean skin instead of stacked faces.
-        const depth = new THREE.InstancedMesh(sizes.glass, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, clippingPlanes: this.clipPlanes }), count);
-        depth.instanceMatrix = inst.instanceMatrix;
-        depth.name = '__depth';
-        depth.renderOrder = inst.renderOrder - 1;
-        this.modelGroup.add(depth);
-      }
-      this.modelGroup.add(inst);
-    }
   }
 
   private buildSectionPlane() {
@@ -877,7 +802,7 @@ export class ThreeView {
       return v.z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H];
     };
     const ids: Target[] = [];
-    for (const c of p.collars) {
+    for (const c of state.shownCollars()) {
       const t = state.paths.get(c.holeId);
       if (!t) continue;
       const n = t.md.length - 1, step = Math.max(1, Math.floor(n / 8)), pts: [number, number][] = [];
@@ -1009,16 +934,6 @@ export class ThreeView {
     ctx.drawImage(src, 0, 0);
     return out;
   }
-}
-
-interface DisplayMesh { shown: boolean; key: string; hex: string; below: boolean; positions: Float32Array; indices: Uint32Array }
-
-/** Solids to draw for a model: one per rock unit, or one per material class. */
-function displayMeshes(r: ModelResult, field: string): DisplayMesh[] {
-  if (r.kind === 'geology') return r.meshes.map((m) => ({ shown: state.classShown(field, m.label), key: m.label, hex: state.project?.style.categoryColors[field]?.[m.label] ?? '#999999', below: false, positions: m.positions, indices: m.indices }));
-  if (state.activeModel()?.imported) return []; // imported models are drawn as blocks
-  const { breaks, colors } = state.materials(field);
-  return classSolids(r, breaks).map((m, i) => ({ shown: state.classShown(field, i), key: String(i), hex: colors[i], below: i === 0, positions: m.positions, indices: m.indices }));
 }
 
 export function niceStep(raw: number): number {

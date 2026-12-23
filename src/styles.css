@@ -849,3 +849,16 @@ body.in-layout .sidebar, body.in-layout .main { display: none; }
 .form-card .colour-box { padding: 0; border: none; background: none; }
 .legend-range { margin-left: auto; padding-left: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .area-label3d { z-index: 2000 !important; }
+.import-row.solid { grid-template-columns: minmax(0, 1.4fr) 110px minmax(0, 1.2fr); } .import-row .num { text-align: right; font-variant-numeric: tabular-nums; }
+.name-layers { display: flex; flex-direction: column; gap: 10px; }
+/* Compare: map or 3D, both models or one */
+.compare-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 16px 0; }
+.compare-bar .seg { width: auto; margin: 0; } .compare-bar .seg button { padding: 6px 13px; white-space: nowrap; }
+.compare-maps.n1 { grid-template-columns: 1fr; }
+.compare-heads { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; padding-bottom: 6px; } .compare-heads.n1 { grid-template-columns: 1fr; }
+.compare-heads > div { display: flex; gap: 10px; align-items: baseline; }
+.c3-wrap { position: relative; } .compare-3d { position: relative; height: clamp(320px, 58vh, 720px); border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.compare-3d .c3-host { position: absolute; inset: 0; } .compare-3d canvas { display: block; }
+.c3-wrap .map-legend { position: absolute; right: 12px; bottom: 12px; }
+.compare-bar .seg { display: inline-flex; }
+.filters { display: flex; gap: 14px; flex: none; } .log-side .filters { flex-direction: column; gap: 8px; margin-bottom: 8px; } .log-side .filters .area-filter { margin: 0; } .log-side .area-filter > span { width: 42px; }

@@ -28,8 +28,10 @@ Then either click **Explore the demo project** or **Import my data** (or drag fi
 | **Delete and undo** | Delete or Backspace removes whatever is selected: section line, area, planned hole, layer or model. Drill holes ask first. Ctrl/Cmd+Z, or the Undo button, brings it back. |
 | **Project settings** | Coordinate system, bench height, flitches and their names, planned hole and dig block names, company and author for map sheets, theme. |
 | **Place holes** | Click the map to place holes, drag to move them, or fill an area with a pattern. Export collar and survey CSV with either dip sign. |
-| **Block models** | A model holds several columns on the same blocks: grades, rock types, weathering, anything in the file. Import a CSV with all of them (units are matched to your holes), or build one from your holes. Pick the column to show in the layer list. |
-| **Compare** | Two models side by side, only on data both of them hold: exact volumes and grade per material class, or volumes per rock type, inside any area, by flitch or bench. Tonnes only when a model has density. |
+| **Reserve model** | What exploration hands over, from **CSV** (blocks with all their columns; units are matched to your holes), **DXF** or **OBJ** (closed solids of rock types or grade zones, turned into blocks with their volumes checked). Leapfrog, Datamine, Surpac and similar can all export one of these; their own project files are closed formats and cannot be read. |
+| **Exploration and grade control** | Two groups in the layer list, each with its own holes and model. **Drill results** (Mine) brings in the mine's holes: samples join the matching table, units are converted, and new lab columns such as acid soluble copper, Fe or Zn are added. The grade control model uses grade control holes only, unless you choose otherwise. Hole log and Data can show one team at a time. |
+| **Block models** | A model holds several columns on the same blocks: grades, rock types, weathering, anything in the file. Build one from your holes, or import it. Pick the column to show in the layer list, and say whether it is the reserve model, the grade control model or another. |
+| **Compare** | Two models on data both of them hold, as maps or in 3D, side by side or one at a time from the same point of view. Exact volumes and grade per material class, or volumes per rock type, inside any area, by flitch or bench. Only ground that both models have is counted unless you choose otherwise. Tonnes only when a model has density. The 3D comparison can go on a layout. |
 | **Areas** | An outline with a top and a bottom, shown on the map, in 3D and on sections. Hole log and Data can show only what is inside one. |
 | **Layout** | Tabs at the bottom switch between **Model** and your layouts, as in CAD. Start from two models with a table, one map, or a blank page; it opens on the ground and level of the model window. Add, move and resize maps, titles, legends, scales, north arrows, tables, pictures and frames; each map has its own model, scale and layers, and the legend can use your own names. A4 to A1, portrait or landscape, saved as PDF or image. A dig plan DXF for survey comes from Compare or Mine. |
 | **Models** | Tick the data to model in one list; everything shares the same blocks. Holes take the colours of the data shown. **Grades**: ordinary kriging with automatic variogram fit, or IDW. The direction of the ore is found by predicting each hole from its neighbours, no hole can decide a block alone, and blocks stop where the drilling stops. In 3D each material is its own solid, so waste has a hole where the ore is. **Geology model**: implicit modelling by default: every logged contact becomes a zero point of a signed-distance field per unit, fitted with a smooth radial basis function (compact Wendland kernel, equivalent to dual kriging) and solved with conjugate gradients, so contacts come out smooth like Leapfrog; a contact smoothness slider lets surfaces relax over noisy logging. The classic indicator (probability) model is still available. **Auto-fit orientation**: learns trend/plunge/shape of the mineralisation from your data (PCA of declustered high values). Topography masking, max-reach limit, top-cut, compositing, smooth surfaces, block display, indicative grade–tonnage, block model CSV + solids OBJ export. Runs in a background thread; ~1–3 s for 200k blocks. |
@@ -79,6 +81,7 @@ npm install
 npm run dev        # local dev server with hot reload
 npm test           # unit tests (desurvey, intercepts, import mapping, kriging, surface nets)
 npm run build      # → dist/index.html (single self-contained file)
+npm run demo       # rebuild the two demo models (src/demo/models.ts) after changing the demo or the engine
 ```
 
 Stack: TypeScript (strict) + Vite, Three.js (3D), Leaflet (map), PapaParse + read-excel-file (import), proj4 (UTM → lat/lon for basemaps). No UI framework.
@@ -100,7 +103,6 @@ The compute-heavy part (`src/model/engine.ts`) is already written on flat typed 
 
 - Rust/WASM engine for very large grids; implicit (RBF) contact surfaces for stratigraphy
 - Structural data (alpha/beta → planes on traces), downhole geophysics
-- DXF/OBJ import of pits, topography and existing wireframes; GeoTIFF/DEM topography
 - Multi-element ratios and calculated fields; QA/QC (standards, blanks, duplicates)
 - Optional desktop wrapper (Tauri) for very large projects
 

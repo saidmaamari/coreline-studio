@@ -83,7 +83,7 @@ export class SectionView {
     c.append(modeSel);
     if (this.mode === 'section' && s) {
       const upd = (patch: Partial<typeof s>) => { state.section = { ...s, ...patch }; state.emit('section'); };
-      const spacing = Math.max(5, Math.round(state.holeSpacing()));
+      const spacing = Math.max(5, Math.round(state.holeSpacing(state.teamCount('exp') ? 'exp' : undefined)));
       const a = (s.azimuth * Math.PI) / 180;
       const step = (dir: number) => upd({ cx: s.cx + Math.cos(a) * spacing * dir, cy: s.cy - Math.sin(a) * spacing * dir });
       c.append(
@@ -440,7 +440,6 @@ export class SectionView {
 
   private drawHoles() {
     const ctx = this.ctx;
-    const p = state.project!;
     if (!state.holesVisible()) return;
     const ref = state.holeField, f = state.field(ref);
     const ref2 = state.stripField, f2 = state.field(ref2);
@@ -459,7 +458,7 @@ export class SectionView {
     // so holes on the line stand out and neighbours projected from the corridor read as "behind".
     const halfW = this.mode === 'section' && state.section ? state.section.halfWidth : 1;
     const seen = new Set<string>();
-    const order = p.collars
+    const order = state.shownCollars()
       .filter((c) => { if (seen.has(c.holeId)) return false; seen.add(c.holeId); return state.paths.has(c.holeId); })
       .map((c) => {
         const path = state.paths.get(c.holeId)!;

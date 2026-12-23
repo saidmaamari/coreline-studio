@@ -35,6 +35,8 @@ const P = {
   // Files
   fileCsv: page('<path class="s thin" d="M9 11.5h14M9 15h14M13.5 9v9M18.5 9v9"/>', 'CSV'),
   fileDxf: page('<path class="s" d="M9 16l3-6.5 5 4 4-3"/><g class="f6"><path d="M8 15h2v2H8zM11 8.5h2v2h-2zM16 12.5h2v2h-2zM20 9.5h2v2h-2z"/></g>', 'DXF'),
+  fileObj: page('<path class="f3 o" d="M9 16l5-6.5 8 2 1 5.5-7 1.5z"/><path class="s thin" d="M9 16l8-1 5-3.5M14 9.5l3 5.5-1 3.5"/>', 'OBJ'),
+  gcholes: [5, 11, 17, 23, 29].map((x) => rod(x - 1, 4, 24, 3)).join(''),
   fileTif: page('<path class="f3" d="M8.5 17.5l4-6 3 3 3-4.5 5 7.5z"/><path class="f5" d="M12.5 11.5l3 3 3-4.5v7.5h-4z" opacity=".6"/>', 'TIF'),
   csv: `${page('<path class="f3" d="M9 9h8v3H9z"/><path class="s thin" d="M9 9h8v13H9zM9 12h8M9 15.3h8M9 18.6h8M13 9v13"/>')}${arrow(24, 23, 90, 1.05)}`,
   importData: `${page('<path class="s thin" d="M10 11h12M10 15h12M10 19h7"/>')}${arrow(24, 23, 180, 1.05)}`,
@@ -55,6 +57,7 @@ const P = {
   // Models
   blocks: cubes(16, 30.5, 4.8, 3, (i, j, k) => (k === 2 && i === 0 && j === 0 ? null : k === 2 && i + j === 1 ? (i ? 1 : null) : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0)),
   model: '<path class="s thin x" d="M16 2l12 6.9v14L16 30 4 22.9v-14zM4 8.9l12 7 12-7M16 15.9V30" opacity=".6"/><path class="gr o" d="M8 20c-1.5-4 1.5-6.5 4.5-7.5 2.5-.9 3-4 6.5-4.5 4-.5 6.5 3 5 7-1.2 3.2-4 3.5-6 6-2.3 2.8-8.3 3.5-10-1z"/><path class="f5" d="M10.5 22.3c3 .5 5-.6 6.6-2.6 2-2.5 5-2.7 6.3-5.7.4 4.5-3.4 4.7-5.4 7.2-1.8 2.3-5.5 3.1-7.5 1.1z" opacity=".7"/>',
+  reserve: `${cubes(13, 30, 4.6, 3, (i, j, k) => (k === 2 && i + j < 2 ? null : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0))}${arrow(25, 8, 180, 1.2)}`,
   compare: `${cubes(9, 25, 4.3, 2, (i, j, k) => (i + k) % 2)}${cubes(23, 25, 4.3, 2, (i, j, k) => (k === 1 && !i && !j ? null : (j + k) % 2 ? 2 : 0))}<path class="s thin x" d="M16 4v24" stroke-dasharray="2 2"/>`,
   // Mine
   drill: '<path class="f5 o" d="M4 25.5h17a2.3 2.3 0 0 1 0 4.5H4a2.3 2.3 0 0 1 0-4.5z"/><g class="f2"><circle cx="5" cy="27.75" r="1.2"/><circle cx="10" cy="27.75" r="1.2"/><circle cx="15" cy="27.75" r="1.2"/><circle cx="20" cy="27.75" r="1.2"/></g><path class="gb o" d="M3 19h13v6.5H3z"/><path class="ga o" d="M9 13h7v8H9z"/><path class="f5" d="M10.5 14.5h4v3.5h-4z"/><path class="f2 o" d="M20 2h5v26h-5z"/><path class="s thin" d="M20 7l5-5M20 12l5-5M20 17l5-5M20 22l5-5M20 27l5-5"/><path class="gb o" d="M19 9h7v4h-7z"/><path class="xf" d="M21.7 13h1.6v17h-1.6z"/><path class="s x" d="M16 16l4-4"/>',

@@ -65,9 +65,9 @@ export class LogView {
   activate() { this.resize(); }
 
   /** Holes to choose from: all, or those that pass through the chosen area. */
-  private ids(): string[] { const s = state.scope(); return (state.project?.collars.map((c) => c.holeId) ?? []).filter((id) => !s || s.holes.has(id)); }
+  private ids(): string[] { const s = state.scope(); return (state.project?.collars.map((c) => c.holeId) ?? []).filter((id) => state.ofTeam(id) && (!s || s.holes.has(id))); }
   /** When the open hole is outside the area just chosen, open the first one inside. */
-  private keepInside() { const s = state.scope(); if (s && !(state.selectedHole && s.holes.has(state.selectedHole)) && this.el.classList.contains('active')) state.select(this.ids()[0] ?? null); }
+  private keepInside() { const ok = new Set(this.ids()); if ((state.scope() || state.inTeam) && !(state.selectedHole && ok.has(state.selectedHole)) && this.el.classList.contains('active')) state.select(this.ids()[0] ?? null); }
 
   private resetDepth() {
     const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
@@ -113,9 +113,10 @@ export class LogView {
     }
     const top = 46, bottom = H - 10;
     const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);
-    const fields = state.fields();
+    // Only what was measured in this hole: the two teams do not send the lab the same list.
+    const fields = state.fields().filter((f) => state.rowsFor(f.ref, id).some((r) => { const v = r.values[f.column]; return v !== null && v !== undefined && v !== ''; }));
     const cats = fields.filter((f) => f.kind === 'categorical').slice(0, 4);
-    const nums = fields.filter((f) => f.kind === 'numeric').slice(0, 5);
+    const nums = fields.filter((f) => f.kind === 'numeric').slice(0, 8);
     let x = 52;
     // Depth axis
     ctx.font = '10px system-ui';
