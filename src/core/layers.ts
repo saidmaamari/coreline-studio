@@ -87,7 +87,7 @@ export function traceLines(
   const v = (i: number): [number, number, number] => { const x = P[3 * i], y = P[3 * i + 1]; return [x, y, zOf(x, y, P[3 * i + 2])]; };
   for (let k = 0; k < n; k++) {
     const a = L.starts[k], b = L.starts[k + 1];
-    if (b - a < 2) continue;
+    if (b - a < 2 || L.hiddenGroups?.includes(L.group[k])) continue;
     const col = L.group[k];
     const kind = L.kinds[k];
     const closed = kind !== 0;

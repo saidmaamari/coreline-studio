@@ -1,5 +1,5 @@
 // Layout: a print-ready map sheet that fills itself from the comparison. Always on white paper, in both themes.
-import { digNumber, labelPoint, volumeByClass, mergeTotals, type Pt } from '../core/mine';
+import { labelPoint, volumeByClass, mergeTotals, type Pt } from '../core/mine';
 import type { LinesLayer } from '../core/types';
 import { change, compareNow, int, levelText, meanGrade, pickPair, source, windowOf, type Comparison } from '../compare';
 import { state, type ModelEntry } from '../state';
@@ -18,7 +18,7 @@ export function digBlocks(c: Comparison) {
   const br = state.materials(c.a.meta!.field).breaks;
   return state.areas.filter((a) => c.whole || c.areas.includes(a)).map((a) => {
     const t = [c.a, c.b].map((m) => mergeTotals(volumeByClass(source(m), a.outline as Pt[], c.lo, c.hi, br).classes));
-    return { number: digNumber(c.lo, state.areas.indexOf(a)), outline: a.outline as Pt[], label: labelPoint(a.outline), a: { volume: t[0].volume, grade: meanGrade(t[0]) }, b: { volume: t[1].volume, grade: meanGrade(t[1]) } };
+    return { number: state.digName(state.areas.indexOf(a)), outline: a.outline as Pt[], label: labelPoint(a.outline), a: { volume: t[0].volume, grade: meanGrade(t[0]) }, b: { volume: t[1].volume, grade: meanGrade(t[1]) } };
   });
 }
 
@@ -57,7 +57,7 @@ export function drawSheet(ctx: CanvasRenderingContext2D, c: Comparison, k: numbe
     text(`${m.name}, ${levelText(c.lo, c.hi)}`, fx, M + 5.5 * u, 5, true, 'left', INK, mw);
     ctx.save();
     ctx.beginPath(); ctx.rect(mm(fx), mm(fy), mm(mw), mm(mh)); ctx.clip();
-    drawBlocks(ctx, m, state.level.rl, sx, sy, view, k > 6);
+    drawBlocks(ctx, m, state.mapRl, sx, sy, view, k > 6, true);
     ctx.globalAlpha = 0.4;
     for (let x = Math.ceil(view[0] / step) * step; x < view[2]; x += step) line(sx(x) / k, fy, sx(x) / k, fy + mh, 0.15);
     for (let y = Math.ceil(view[1] / step) * step; y < view[3]; y += step) line(fx, sy(y) / k, fx + mw, sy(y) / k, 0.15);
@@ -125,7 +125,7 @@ export function drawSheet(ctx: CanvasRenderingContext2D, c: Comparison, k: numbe
   ctx.strokeStyle = INK; ctx.lineWidth = mm(0.4 * u); ctx.strokeRect(mm(bx), mm(fy - 1 * u), mm(bw2), mm(foot - 4 * u));
   const g = c.a.result!.grid, g2 = c.b.result!.grid, sz = (q: typeof g) => `${fmt(q.dx, 1)} × ${fmt(q.dy, 1)} × ${fmt(q.dz, 1)} m`;
   text(sheet.title || defaultTitle(c), bx + 4 * u, fy + 7 * u, 4.9, true, 'left', INK, bw2 - 8 * u);
-  [state.project!.name, `Level ${levelText(c.lo, c.hi)}`, `Blocks: ${short(c.a)} ${sz(g)}, ${short(c.b)} ${sz(g2)}`, `Grid: ${state.project!.crs ?? 'local mine grid'}`, `${sheet.by ? `Prepared by ${sheet.by}, ` : ''}${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`]
+  [[state.project!.settings?.company, state.project!.name].filter(Boolean).join(', '), state.picked ? `Level ${levelText(c.lo, c.hi)}` : 'All levels, seen from above', `Blocks: ${short(c.a)} ${sz(g)}, ${short(c.b)} ${sz(g2)}`, `Grid: ${state.project!.crs ?? 'local mine grid'}`, `${sheet.by || state.project!.settings?.preparedBy ? `Prepared by ${sheet.by || state.project!.settings!.preparedBy}, ` : ''}${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`]
     .forEach((s, i) => text(s, bx + 4 * u, fy + (14.5 + i * 6.3) * u, 3.4, false, 'left', INK, bw2 - 8 * u));
   text('Indicative comparison, not a Mineral Resource or Ore Reserve estimate.', bx + 4 * u, H - M - 5.5 * u, 2.5, false, 'left', '#4a5765', bw2 - 6 * u);
 }
@@ -137,9 +137,9 @@ function design(ctx: CanvasRenderingContext2D, L: LinesLayer, c: Comparison, sx:
   const pad = state.benching.height;
   ctx.strokeStyle = '#5b3a8c'; ctx.lineWidth = w;
   for (let n = 0; n < L.starts.length - 1; n++) {
-    if (L.kinds[n] === 2) continue;
+    if (L.kinds[n] === 2 || L.hiddenGroups?.includes(L.group[n])) continue;
     const a = L.starts[n], b = L.starts[n + 1], z = L.xyz[3 * a + 2];
-    if (!L.draped && Number.isFinite(z) && (z < c.lo - pad || z > c.hi + pad)) continue;
+    if (!L.draped && Number.isFinite(z) && state.picked && (z < c.lo - pad || z > c.hi + pad)) continue;
     ctx.beginPath();
     for (let i = a; i < b; i++) { const X = sx(L.xyz[3 * i]), Y = sy(L.xyz[3 * i + 1]); if (i === a) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
     if (L.kinds[n] === 1) ctx.closePath();

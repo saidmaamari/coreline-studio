@@ -75,9 +75,13 @@ class AppState {
   showPlanned = true;
   showAreas = true;
   /** Open tool on the right, or none. */
-  tool: ToolKey | null = 'model';
-  /** Flitch or bench picked on the level ladder. */
-  slice: { lo: number; hi: number } = { lo: 0, hi: 5 };
+  tool: ToolKey | null = null;
+  /** Bench, flitch or slab the user picked; null = all levels. */
+  picked: { lo: number; hi: number } | null = null;
+  /** 3D shows only the picked level, plus this much ground above and below it. */
+  cut = { on: false, above: 0, below: 0 };
+  /** Material classes and rock units switched off: `${field}|${class index or rock code}`. */
+  hiddenClasses = new Set<string>();
   compare: CompareSetup = { a: null, b: null, area: '*', tonnes: false };
   selectedPlanned: string | null = null;
   selectedHole: string | null = null;
@@ -189,13 +193,56 @@ class AppState {
   setBenching(b: Benching) {
     if (!this.project) return;
     this.project.benching = b;
-    const lo = flitchFloor(b, this.level.rl);
-    this.setSlice(lo, lo + flitchHeight(b));
+    this.clearSlice(); // old levels may not exist in the new layout
   }
 
-  /** Pick a flitch or a whole bench. Maps show the blocks half-way up its top flitch. */
+  /** The ground being looked at: the picked level, or everything from the lowest to the highest block. */
+  get slice(): { lo: number; hi: number } { return this.picked ?? this.fullRange(); }
+
+  fullRange(): { lo: number; hi: number } {
+    let lo = Infinity, hi = -Infinity;
+    for (const m of this.models) if (m.result) { const g = m.result.grid; lo = Math.min(lo, g.oz - g.dz / 2); hi = Math.max(hi, g.oz + (g.nz - 0.5) * g.dz); }
+    if (hi > lo) return { lo, hi };
+    const e = this.extent();
+    return e ? { lo: e.minZ, hi: e.maxZ } : { lo: 0, hi: 1 };
+  }
+
+  /** Elevation maps are cut at, or null to look down on the top of the model. */
+  get mapRl(): number | null { return this.picked ? this.level.rl : null; }
+
+  /** Short name of a level: 480, or 480-U / 480-L when flitches are called upper and lower. */
+  levelName(lo: number, hi: number): string {
+    const b = this.benching, r = (v: number) => String(Math.round(v * 100) / 100);
+    if (b.naming === 'ul' && b.flitches === 2 && Math.abs(hi - lo - b.height / 2) < 1e-6) {
+      const bench = Math.floor((lo - b.base) / b.height + 1e-9) * b.height + b.base;
+      if (Math.abs(lo - bench) < 1e-6) return `${r(bench)}-L`;
+      if (Math.abs(lo - bench - b.height / 2) < 1e-6) return `${r(bench)}-U`;
+    }
+    return r(lo);
+  }
+
+  /** Dig block number of an area at the current level, e.g. RAK-480-U-03. */
+  digName(index: number): string {
+    const pre = this.project?.settings?.digPrefix?.trim();
+    return [pre || null, this.picked ? this.levelName(this.picked.lo, this.picked.hi) : null, String(index + 1).padStart(2, '0')].filter(Boolean).join('-');
+  }
+
+  clearSlice() {
+    this.picked = null;
+    this.touch();
+    this.emit('level');
+  }
+
+  classShown(ref: FieldRef, key: number | string): boolean { return !this.hiddenClasses.has(`${ref}|${key}`); }
+  setClassShown(ref: FieldRef, key: number | string, on: boolean) {
+    if (on) this.hiddenClasses.delete(`${ref}|${key}`); else this.hiddenClasses.add(`${ref}|${key}`);
+    this.touch();
+    this.emit('style');
+  }
+
+  /** Pick a flitch, a bench or any slab. Maps show the blocks half-way up its top flitch. */
   setSlice(lo: number, hi: number) {
-    this.slice = { lo, hi };
+    this.picked = { lo, hi };
     this.level = { rl: Math.round((hi - Math.min(hi - lo, flitchHeight(this.benching)) / 2) * 1000) / 1000, thickness: hi - lo };
     this.touch();
     this.emit('level');
@@ -261,7 +308,10 @@ class AppState {
     this.showStructures = false;
     this.hiddenStructureTypes.clear();
     this.selectedPlanned = null;
-    this.tool = 'model';
+    this.tool = null;
+    this.picked = null;
+    this.cut = { on: false, above: 0, below: 0 };
+    this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
     this.compare = { a: null, b: null, area: '*', tonnes: false };
     if (p) this.ensureStyles();
     if (p) {
@@ -284,8 +334,8 @@ class AppState {
     const g0 = this.gradeModels()[0]?.result?.grid;
     const mid = g0 ? g0.oz + (g0.nz * g0.dz) / 2 : e ? e.maxZ * 0.6 + e.minZ * 0.4 : 0;
     const fl = flitchHeight(this.benching), lo = flitchFloor(this.benching, mid);
-    const sl = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : { lo, hi: lo + fl };
-    this.slice = sl;
+    this.picked = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : null;
+    const sl = this.picked ?? { lo, hi: lo + fl };
     this.level = { rl: sl.hi - Math.min(sl.hi - sl.lo, fl) / 2, thickness: sl.hi - sl.lo };
     this.initIntercept();
     this.emit('project');
@@ -330,7 +380,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.slice, compare: this.compare, showHoles: this.showHoles, showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, showHoles: this.showHoles, showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
@@ -526,7 +576,7 @@ class AppState {
     this.emit('layers');
   }
 
-  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number }) {
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[] }) {
     const l = this.mapLayers.find((x) => x.id === id);
     if (!l) return;
     Object.assign(l, patch);

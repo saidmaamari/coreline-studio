@@ -18,7 +18,7 @@ const plan = { prefix: 'GC-', depth: 10, dip: -90, azimuth: 0, type: 'RC', color
 const names = () => [...state.planned.map((p) => p.name), ...(state.project?.collars.map((c) => c.holeId) ?? [])];
 
 function newHole(x: number, y: number, name: string): PlannedHole {
-  const z = plan.level === 'topo' ? state.topoAt(x, y) : state.slice.hi;
+  const z = plan.level === 'topo' || !state.picked ? state.topoAt(x, y) : state.picked.hi;
   return { id: newId(), name, x, y, z: Math.round(z * 100) / 100, depth: plan.depth, azimuth: plan.azimuth, dip: plan.dip, type: plan.type, color: plan.color };
 }
 
@@ -29,6 +29,61 @@ export function placeHole(x: number, y: number) {
   state.showPlanned = true;
   state.selectedPlanned = null;
   state.emit('mine');
+}
+
+/** Take the project's own defaults for the next planned hole. */
+export function planDefaults() {
+  const s = state.project?.settings;
+  plan.prefix = s?.holePrefix ?? 'GC-'; plan.depth = s?.holeDepth ?? 10; plan.type = s?.holeType ?? 'RC';
+}
+
+export async function fillArea(host: ToolHost) {
+  const o = await host.drawOutline();
+  if (!o || !state.project) return;
+  const pts = patternPoints(o, plan.dx, plan.dy, plan.turn);
+  if (!pts.length) { toast('No hole fits. Use a smaller spacing or a larger area.', 'error'); return; }
+  if (pts.length > 2000) { toast(`${pts.length} holes is a lot. Use a wider spacing or a smaller area.`, 'error', 6000); return; }
+  let n = nextNumber(plan.prefix, names());
+  (state.project.planned ??= []).push(...pts.map(([x, y]) => newHole(Math.round(x * 100) / 100, Math.round(y * 100) / 100, holeName(plan.prefix, n++))));
+  state.showPlanned = true;
+  state.selectedPlanned = null;
+  state.emit('mine');
+  toast(`${pts.length} holes added, ${plan.dx} × ${plan.dy} m`, 'ok');
+}
+
+export function exportPlanned() {
+  if (!state.planned.length) { toast('No planned holes yet', 'info'); return; }
+  const f = plannedCsv(state.planned, plan.dipDown);
+  download('planned_collar.csv', f.collar);
+  setTimeout(() => download('planned_survey.csv', f.survey), 300);
+}
+
+/** The comparison ready for a sheet, or a message saying what is missing. */
+function ready() {
+  const c = compareNow();
+  if (typeof c === 'string') { toast('The sheet needs two grade models. Open Compare to set them up.', 'info', 5000); return null; }
+  return c;
+}
+const sheetName = (c: { lo: number; hi: number }) => (sheet.title || defaultTitle(c)).replace(/[^\w.\- ]+/g, '');
+export function saveSheetImage() {
+  const c = ready();
+  if (c) sheetCanvas(c, 220).toBlob((b) => (b ? download(`${sheetName(c)}.png`, b) : toast('Could not make the picture', 'error')));
+}
+export function saveSheetPdf() {
+  const c = ready();
+  if (!c) return;
+  const cv = sheetCanvas(c, 220), [W, H] = paperMm(sheet.paper);
+  cv.toBlob((b) => { if (!b) { toast('Could not make the PDF', 'error'); return; } void b.arrayBuffer().then((a) => download(`${sheetName(c)}.pdf`, jpegPdf(new Uint8Array(a), cv.width, cv.height, W, H))); }, 'image/jpeg', 0.92);
+}
+let textH = 0;
+export function saveDigPlan() {
+  const c = ready();
+  if (!c) return;
+  if (!state.areas.length) { toast('Draw an area first. Each area becomes one dig block.', 'info', 5000); return; }
+  if (!state.picked) { toast('Pick a bench or flitch in the bar below first, so the dig plan has a level.', 'info', 5000); return; }
+  const d = digBlocks(c), un = c.unit ? ` ${c.unit}` : '';
+  const lab = (n: string, q: { volume: number; grade: number | null }) => `${n} ${q.grade === null ? 'none' : `${q.grade.toFixed(2)}${un}`} ${Math.round(q.volume)} m3`;
+  download(`dig plan ${[state.project?.settings?.digPrefix, state.levelName(c.lo, c.hi)].filter(Boolean).join(' ')}.dxf`, digPlanDxf(d.map((q) => ({ number: q.number, outline: q.outline, label: q.label, lines: [lab(c.b.imported ? 'MODEL2' : 'GC', q.b), lab(c.a.imported ? 'RES' : 'MODEL1', q.a)] })), c.lo, textH || Math.max(0.5, Math.round((state.benching.height / 5) * 2) / 2)), 'application/dxf');
 }
 
 export function planPanel(host: ToolHost): HTMLElement {
@@ -56,30 +111,16 @@ export function planPanel(host: ToolHost): HTMLElement {
       h('div', { class: 'row3' }, field('Depth, m', numInput(v('depth'), (x) => { if (x > 0) set('depth', x); })), field('Dip', numInput(v('dip'), (x) => set('dip', -Math.min(90, Math.abs(x)))), undefined), field('Azimuth', numInput(v('azimuth'), (x) => set('azimuth', ((x % 360) + 360) % 360)))),
       h('div', { class: 'row2' }, field('Type', select(['RC', 'Blast hole', 'Diamond'].map((t) => ({ value: t, label: t })), v('type'), (t) => set('type', t))), field('Colour', colour)),
       sel ? h('button', { class: 'btn small danger', onclick: () => { state.project!.planned = list.filter((p) => p !== sel); state.selectedPlanned = null; state.emit('mine'); } }, 'Delete this hole')
-        : field('Collar level', select([{ value: 'bench', label: `Top of the picked level (${fmt(state.slice.hi, 1)} m)` }, { value: 'topo', label: 'Topography' }], plan.level, (x) => { plan.level = x as 'bench' | 'topo'; })),
+        : field('Collar level', select([{ value: 'bench', label: state.picked ? `Top of the picked level (${fmt(state.picked.hi, 1)} m)` : 'Top of the level, once you pick one' }, { value: 'topo', label: 'Topography' }], plan.level, (x) => { plan.level = x as 'bench' | 'topo'; })),
     ),
     h('div', { class: 'form-card' },
       h('div', { class: 'card-title' }, 'Fill an area'),
       h('div', { class: 'row3' }, field('Spacing, m', numInput(plan.dx, (x) => { plan.dx = Math.max(0.5, x); })), field('Rows, m', numInput(plan.dy, (x) => { plan.dy = Math.max(0.5, x); })), field('Turn, °', numInput(plan.turn, (x) => { plan.turn = x; }))),
-      h('button', { class: 'btn', onclick: () => void host.drawOutline().then((o) => {
-        if (!o || !state.project) return;
-        const pts = patternPoints(o, plan.dx, plan.dy, plan.turn);
-        if (!pts.length) { toast('No hole fits. Use a smaller spacing or a larger area.', 'error'); return; }
-        if (pts.length > 2000) { toast(`${pts.length} holes is a lot. Use a wider spacing or a smaller area.`, 'error', 6000); return; }
-        let n = nextNumber(plan.prefix, names());
-        (state.project.planned ??= []).push(...pts.map(([x, y]) => newHole(Math.round(x * 100) / 100, Math.round(y * 100) / 100, holeName(plan.prefix, n++))));
-        state.selectedPlanned = null;
-        state.emit('mine');
-        toast(`${pts.length} holes added`, 'ok');
-      }) }, 'Draw the area to fill'),
+      h('button', { class: 'btn', onclick: () => void fillArea(host) }, 'Draw the area to fill'),
     ),
     h('div', { class: 'facts' }, h('span', null, 'Holes planned'), h('b', null, String(list.length)), h('span', null, 'Total metres'), h('b', null, `${fmt(total, 1)} m`)),
     field('Dip in the exported files', select([{ value: 'negative', label: 'Down is negative (-90)' }, { value: 'positive', label: 'Down is positive (90)' }], plan.dipDown, (x) => { plan.dipDown = x as 'negative' | 'positive'; })),
-    h('button', { class: 'btn primary', disabled: !list.length, onclick: () => {
-      const f = plannedCsv(list, plan.dipDown);
-      download('planned_collar.csv', f.collar);
-      setTimeout(() => download('planned_survey.csv', f.survey), 300);
-    } }, 'Export collar and survey CSV'),
+    h('button', { class: 'btn primary', disabled: !list.length, onclick: exportPlanned }, 'Export collar and survey CSV'),
     list.length ? h('button', { class: 'btn link', onclick: () => { if (confirm(`Remove all ${list.length} planned holes?`)) { state.project!.planned = []; state.selectedPlanned = null; state.emit('mine'); } } }, 'Remove all planned holes') : null,
   );
   return el;
@@ -95,7 +136,7 @@ function areaPicker(host: ToolHost): HTMLElement {
 export function comparePanel(host: ToolHost): HTMLElement {
   const { a, b, others } = pickPair(), c = compareNow();
   const opt = (m: { id: string; name: string }) => ({ value: m.id, label: m.name });
-  const el = h('div', { class: 'tool-body' }, head('Compare models', 'Pick a flitch or a whole bench on the level strip. The numbers follow.'));
+  const el = h('div', { class: 'tool-body' }, head('Compare models', 'Pick a bench or flitch in the bar below. The numbers follow.'));
   if (a) el.append(field('First model', select(state.gradeModels().map(opt), a.id, (v) => { state.compare.a = v; if (state.compare.b === v) state.compare.b = null; state.emit('mine'); })));
   if (b) el.append(field('Second model', select(others.map(opt), b.id, (v) => { state.compare.b = v; state.emit('mine'); })));
   if (typeof c === 'string') {
@@ -124,31 +165,23 @@ export function layoutPanel(host: ToolHost): HTMLElement {
   if (typeof c === 'string') { el.append(h('button', { class: 'btn primary', onclick: () => host.go('compare') }, 'Go to Compare')); return el; }
   const txt = (k: 'title' | 'by', ph: string) => { const i = h('input', { type: 'text', value: sheet[k], placeholder: ph }); i.addEventListener('input', () => { sheet[k] = i.value; host.refreshSheet(); }); return i; };
   const flag = (k: 'dig' | 'table' | 'holes' | 'design', label: string) => check(label, sheet[k], (v) => { sheet[k] = v; host.refreshSheet(); });
-  const fname = () => (sheet.title || defaultTitle(c)).replace(/[^\w.\- ]+/g, '');
-  let textH = Math.max(0.5, Math.round(state.benching.height / 5 * 2) / 2);
+  if (!textH) textH = Math.max(0.5, Math.round((state.benching.height / 5) * 2) / 2);
   el.append(
     areaPicker(host),
     field('Title', txt('title', defaultTitle(c))),
-    field('Prepared by', txt('by', 'Your name')),
+    field('Prepared by', txt('by', state.project?.settings?.preparedBy || 'Your name')),
     h('div', { class: 'row2' },
       field('Paper', select([{ value: 'A3', label: 'A3 landscape' }, { value: 'A4', label: 'A4 landscape' }], sheet.paper, (v) => { sheet.paper = v as 'A3' | 'A4'; host.refreshSheet(); })),
       field('Maps', select([{ value: 'both', label: 'Both models' }, { value: 'a', label: c.a.name }, { value: 'b', label: c.b.name }], sheet.maps, (v) => { sheet.maps = v as 'both' | 'a' | 'b'; host.refreshSheet(); }))),
     h('div', { class: 'checks' }, flag('dig', 'Areas as numbered dig blocks'), flag('table', 'Volume and grade table'), flag('design', 'Mine design lines'), flag('holes', 'Drill holes')),
     h('div', { class: 'row2' },
-      h('button', { class: 'btn primary', onclick: () => sheetCanvas(c, 220).toBlob((b) => (b ? download(`${fname()}.png`, b) : toast('Could not make the picture', 'error'))) }, 'Save image'),
-      h('button', { class: 'btn', onclick: () => {
-        const cv = sheetCanvas(c, 220), [W, H] = paperMm(sheet.paper);
-        cv.toBlob((b) => { if (!b) { toast('Could not make the PDF', 'error'); return; } void b.arrayBuffer().then((a) => download(`${fname()}.pdf`, jpegPdf(new Uint8Array(a), cv.width, cv.height, W, H))); }, 'image/jpeg', 0.92);
-      } }, 'Save PDF')),
+      h('button', { class: 'btn primary', onclick: saveSheetImage }, 'Save image'),
+      h('button', { class: 'btn', onclick: saveSheetPdf }, 'Save PDF')),
     h('div', { class: 'form-card' },
       h('div', { class: 'card-title' }, 'Dig plan for survey'),
-      h('div', { class: 'hint' }, `A DXF in mine coordinates at ${fmt(c.lo, 1)} m, with outlines, block numbers, and volume and grade from both models.`),
+      h('div', { class: 'hint' }, `A DXF in mine coordinates${state.picked ? ` at ${fmt(c.lo, 1)} m` : ''}, with outlines, block numbers, and volume and grade from both models.`),
       field('Text height, m', numInput(textH, (v) => { textH = Math.max(0.1, v); })),
-      h('button', { class: 'btn', disabled: !state.areas.length, onclick: () => {
-        const d = digBlocks(c), un = c.unit ? ` ${c.unit}` : '';
-        const lab = (n: string, q: { volume: number; grade: number | null }) => `${n} ${q.grade === null ? 'none' : `${q.grade.toFixed(2)}${un}`} ${Math.round(q.volume)} m3`;
-        download(`dig plan ${c.lo}.dxf`, digPlanDxf(d.map((q) => ({ number: q.number, outline: q.outline, label: q.label, lines: [lab(c.b.imported ? 'MODEL2' : 'GC', q.b), lab(c.a.imported ? 'RES' : 'MODEL1', q.a)] })), c.lo, textH), 'application/dxf');
-      } }, state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')),
+      h('button', { class: 'btn', disabled: !state.areas.length || !state.picked, onclick: saveDigPlan }, !state.picked ? 'Pick a bench or flitch first' : state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')),
   );
   return el;
 }

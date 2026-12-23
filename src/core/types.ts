@@ -64,6 +64,8 @@ export interface Benching {
   height: number;
   flitches: number;
   base: number;
+  /** How flitches are called: by floor elevation (485, 480) or upper and lower (480-U, 480-L; two flitches only). */
+  naming?: 'rl' | 'ul';
 }
 
 /** Outline drawn on the map (project coordinates). Also used as a dig block. */
@@ -85,6 +87,17 @@ export interface PlannedHole {
   dip: number; // negative = down
   type: string;
   color: string;
+}
+
+/** General project settings. */
+export interface ProjectSettings {
+  /** Put in front of dig block numbers, e.g. RAK. */
+  digPrefix?: string;
+  preparedBy?: string;
+  company?: string;
+  holePrefix?: string;
+  holeDepth?: number;
+  holeType?: string;
 }
 
 export type ToolKey = 'plan' | 'model' | 'compare' | 'layout';
@@ -161,6 +174,8 @@ export interface LinesLayer extends MapLayerBase {
   group: Uint16Array;
   groupNames: string[];
   groupColors: string[];
+  /** Indexes of DXF layers switched off. */
+  hiddenGroups?: number[];
   draped: boolean;
   bbox: [number, number, number, number, number, number];
 }
@@ -184,10 +199,11 @@ export interface Project {
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
   benching?: Benching;
+  settings?: ProjectSettings;
   areas?: Area[];
   planned?: PlannedHole[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number }; compare?: CompareSetup; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
   created: number;
   updated: number;
 }

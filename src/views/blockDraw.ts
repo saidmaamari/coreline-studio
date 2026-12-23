@@ -7,27 +7,34 @@ export function levelIndex(g: GridDef, rl: number): number {
   return i >= 0 && i < g.nz ? i : -1;
 }
 
-/** Colour lookup without a field search per block. */
-export function blockColour(m: ModelEntry): (v: number) => string | null {
+/** Colour lookup without a field search per block. `all` ignores classes switched off in the layer list. */
+export function blockColour(m: ModelEntry, all = false): (v: number) => string | null {
   const ref = m.meta!.field;
   if (m.kind === 'geology') {
-    const map = state.project!.style.categoryColors[ref] ?? {}, cols = m.result!.categories.map((c) => map[c] ?? '#999999');
+    const map = state.project!.style.categoryColors[ref] ?? {}, cols = m.result!.categories.map((c) => (all || state.classShown(ref, c) ? map[c] ?? '#999999' : null));
     return (v) => (v >= 0 ? cols[v] : null);
   }
-  const { breaks, colors } = state.materials(ref);
-  return (v) => { if (Number.isNaN(v)) return null; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return colors[i]; };
+  const { breaks, colors } = state.materials(ref), cols = colors.map((c, i) => (all || state.classShown(ref, i) ? c : null));
+  return (v) => { if (Number.isNaN(v)) return null; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return cols[i]; };
 }
 
-export function drawBlocks(ctx: CanvasRenderingContext2D, m: ModelEntry, rl: number, sx: (x: number) => number, sy: (y: number) => number, win: [number, number, number, number], gap = true) {
-  const g = m.result!.grid, iz = levelIndex(g, rl);
-  if (iz < 0) return;
-  const col = blockColour(m), v = m.result!.values;
+/** Colour of one column of blocks: at a level, or the first shown block seen from above. */
+function columnColour(m: ModelEntry, iz: number | null, col: (v: number) => string | null): (i: number, j: number) => string | null {
+  const g = m.result!.grid, v = m.result!.values, n = g.nx * g.ny;
+  if (iz !== null) return (i, j) => col(v[iz * n + j * g.nx + i]);
+  return (i, j) => { for (let k = g.nz - 1, p = k * n + j * g.nx + i; k >= 0; k--, p -= n) { const c = col(v[p]); if (c) return c; } return null; };
+}
+
+export function drawBlocks(ctx: CanvasRenderingContext2D, m: ModelEntry, rl: number | null, sx: (x: number) => number, sy: (y: number) => number, win: [number, number, number, number], gap = true, all = false) {
+  const g = m.result!.grid, iz = rl === null ? null : levelIndex(g, rl);
+  if (iz !== null && iz < 0) return;
+  const at = columnColour(m, iz, blockColour(m, all));
   const ex = g.ox - g.dx / 2, ey = g.oy - g.dy / 2;
   const i0 = Math.max(0, Math.floor((win[0] - ex) / g.dx)), i1 = Math.min(g.nx - 1, Math.floor((win[2] - ex) / g.dx));
   const j0 = Math.max(0, Math.floor((win[1] - ey) / g.dy)), j1 = Math.min(g.ny - 1, Math.floor((win[3] - ey) / g.dy));
   const w = gap && Math.abs(sx(ex + g.dx) - sx(ex)) > 5 ? 1 : 0;
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const c = col(v[(iz * g.ny + j) * g.nx + i]);
+    const c = at(i, j);
     if (!c) continue;
     const x0 = Math.round(sx(ex + i * g.dx)), x1 = Math.round(sx(ex + (i + 1) * g.dx)), y0 = Math.round(sy(ey + (j + 1) * g.dy)), y1 = Math.round(sy(ey + j * g.dy));
     ctx.fillStyle = c;
@@ -36,9 +43,9 @@ export function drawBlocks(ctx: CanvasRenderingContext2D, m: ModelEntry, rl: num
 }
 
 /** The whole level as a picture with its corners in project coordinates, for the map. */
-export function levelImage(m: ModelEntry, rl: number, lines: boolean): { url: string; bounds: [number, number, number, number] } | null {
+export function levelImage(m: ModelEntry, rl: number | null, lines: boolean): { url: string; bounds: [number, number, number, number] } | null {
   const g = m.result!.grid;
-  if (levelIndex(g, rl) < 0) return null;
+  if (rl !== null && levelIndex(g, rl) < 0) return null;
   const k = lines ? Math.max(1, Math.min(12, Math.floor(4096 / Math.max(g.nx, g.ny)))) : 1;
   const cv = document.createElement('canvas');
   cv.width = g.nx * k; cv.height = g.ny * k;
@@ -47,11 +54,15 @@ export function levelImage(m: ModelEntry, rl: number, lines: boolean): { url: st
   return { url: cv.toDataURL('image/png'), bounds: b };
 }
 
-export function gradeAt(m: ModelEntry, x: number, y: number, z: number): number | null {
-  const g = m.result!.grid, iz = levelIndex(g, z);
+/** Value of the block at a point; z null = the top block there. */
+export function gradeAt(m: ModelEntry, x: number, y: number, z: number | null): number | null {
+  const g = m.result!.grid;
   const ix = Math.floor((x - g.ox) / g.dx + 0.5), iy = Math.floor((y - g.oy) / g.dy + 0.5);
-  if (iz < 0 || ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) return null;
-  const v = m.result!.values[(iz * g.ny + iy) * g.nx + ix];
-  return Number.isNaN(v) ? null : v;
+  if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) return null;
+  const V = m.result!.values, empty = (v: number) => (m.kind === 'grade' ? Number.isNaN(v) : !(v >= 0));
+  const at = (iz: number) => V[(iz * g.ny + iy) * g.nx + ix];
+  if (z !== null) { const iz = levelIndex(g, z); if (iz < 0) return null; const v = at(iz); return empty(v) ? null : v; }
+  for (let k = g.nz - 1; k >= 0; k--) { const v = at(k); if (!empty(v)) return v; }
+  return null;
 }
 

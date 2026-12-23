@@ -61,8 +61,8 @@ export class ModelPanel {
     state.on('model', () => this.render());
   }
 
-  /** Optional extra controls (drill holes / secondary data) supplied by the app shell. */
-  holesControls: (() => HTMLElement) | null = null;
+  /** Show the list of columns to start a new model. */
+  startNew() { this.choosing = true; this.render(); }
 
   private changed() { state.touch(); state.emit('style'); }
 
@@ -236,7 +236,6 @@ export class ModelPanel {
     const pre = h('input', { type: 'text', value: s.holePrefix ?? '', placeholder: 'All holes' });
     pre.addEventListener('change', () => { s.holePrefix = pre.value.trim(); s.anisoSet = false; });
     wrap.append(field('Only holes whose name starts with', pre, 'For example GC- to leave exploration holes out'));
-    if (m.result && this.holesControls) wrap.append(this.holesControls());
 
     // Advanced
     const adv = h('details', { class: 'advanced', open: this.advOpen }, h('summary', null, 'Advanced settings'));

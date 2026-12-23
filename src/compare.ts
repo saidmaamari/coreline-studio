@@ -65,7 +65,7 @@ export function compareNow(): Comparison | Problem {
   };
 }
 
-export const levelText = (lo: number, hi: number) => `${r2(lo)} to ${r2(hi)} m`;
+export const levelText = (lo: number, hi: number) => (state.picked ? `${r2(lo)} to ${r2(hi)} m` : 'all levels');
 export const r2 = (v: number) => String(Math.round(v * 100) / 100);
 export const int = (v: number) => Math.round(v).toLocaleString('en-US');
 export function change(a: number, b: number): string {

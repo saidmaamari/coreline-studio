@@ -65,7 +65,7 @@ export class CompareView {
         h('tbody', null, ...c.rows.map((r) => row(r)), row(c.ore, true),
           Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, 'No blocks (air or not estimated), m³'), num(int(ma)), num(''), num(int(mb)), num(''), num(''), num('')) : null)),
       h('div', { class: 'table-foot' },
-        h('span', { class: 'hint' }, t ? 'Grades are weighted by tonnes.' : 'Volumes in place. Grades are weighted by volume.'),
+        h('span', { class: 'hint' }, `${state.picked ? '' : 'Maps are seen from above; numbers cover every level. '}${t ? 'Grades are weighted by tonnes.' : 'Volumes in place. Grades are weighted by volume.'}`),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: () => this.csv(c) }, 'Save table as CSV')),
     );
@@ -76,7 +76,7 @@ export class CompareView {
     const n = (v: number | null, d = 0) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
     const rows = [...c.rows, c.ore].map((r) => [r.name, n(r.volume[0]), n(r.grade[0], 4), n(r.volume[1]), n(r.grade[1], 4), n(r.volume[1] - r.volume[0]), ...(c.byTonnes ? [n(r.tonnes[0]), n(r.tonnes[1])] : [])]);
     rows.push(['No blocks (air or not estimated)', n(c.reports[0].missing), null, n(c.reports[1].missing), null, null, ...(c.byTonnes ? [null, null] : [])]);
-    download(`comparison ${c.label} ${c.lo}.csv`.replace(/[^\w.\- ]+/g, ''), toCsv(head, rows));
+    download(`comparison ${c.label} ${levelText(c.lo, c.hi)}.csv`.replace(/[^\w.\- ]+/g, ''), toCsv(head, rows));
   }
 
   private paint(cross?: [number, number]) {
@@ -93,7 +93,7 @@ export class CompareView {
       const ctx = cv.getContext('2d')!;
       ctx.fillStyle = cssVar('--bg-3d'); ctx.fillRect(0, 0, cv.width, cv.height);
       const sx = (x: number) => (x - x0) * s * dpr, sy = (y: number) => (y1 - y) * s * dpr;
-      drawBlocks(ctx, m, state.level.rl, sx, sy, [x0, y1 - H / s, x0 + W / s, y1]);
+      drawBlocks(ctx, m, state.mapRl, sx, sy, [x0, y1 - H / s, x0 + W / s, y1], true, true);
       if (!c.whole) for (const a of c.areas) {
         const path = () => { ctx.beginPath(); (a.outline as Pt[]).forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)))); ctx.closePath(); };
         ctx.lineJoin = 'round';
@@ -111,7 +111,7 @@ export class CompareView {
   private hover(e: PointerEvent, cv: HTMLCanvasElement) {
     const b = cv.getBoundingClientRect(), { s, x0, y1 } = this.tf;
     const x = x0 + (e.clientX - b.left) / s, y = y1 - (e.clientY - b.top) / s;
-    for (const q of this.maps) { const g = gradeAt(q.m, x, y, state.level.rl); q.read.textContent = `E ${x.toFixed(0)}  N ${y.toFixed(0)}  ${g === null ? 'no block' : `${fmt(g)} ${this.now?.unit ?? ''}`}`; }
+    for (const q of this.maps) { const g = gradeAt(q.m, x, y, state.mapRl); q.read.textContent = `E ${x.toFixed(0)}  N ${y.toFixed(0)}  ${g === null ? 'no block' : `${fmt(g)} ${this.now?.unit ?? ''}`}`; }
     this.paint([x, y]);
   }
 }

@@ -7,14 +7,17 @@ import { compositeNumeric, toNumber } from '../core/intervals';
 import { positionAt } from '../core/desurvey';
 import { state } from '../state';
 import { h, toast } from '../ui/dom';
+import { icon, type IconName } from '../ui/icons';
+import { tip } from '../ui/tip';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { DemLayer, LinesLayer } from '../core/types';
-import { digNumber, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
+import { labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
+import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
 import type { GridDef } from '../model/engine';
 
-type Basemap = 'none' | 'imagery' | 'osm';
+export type Basemap = 'none' | 'imagery' | 'osm';
 
 export class PlanView {
   readonly el: HTMLElement;
@@ -37,38 +40,21 @@ export class PlanView {
   private renderer = L.canvas({ padding: 0.3, tolerance: 6 });
   private proj: Projector | null = null;
   private mode: 'geo' | 'local' = 'local';
-  private basemap: Basemap = 'none';
-  private drawBtn: HTMLButtonElement;
-  private clearBtn: HTMLButtonElement;
-  private sectionInfo: HTMLElement;
-  private coordEl: HTMLElement;
-  private baseSel: HTMLSelectElement;
+  basemap: Basemap = 'none';
+  /** Called when section drawing starts or stops, so the ribbon can show it. */
+  onDrawing: () => void = () => {};
   private summaryCache = new Map<string, Map<string, number | string | null>>();
   private fitted = false;
 
   constructor() {
+    const nav = (name: IconName, label: string, what: string, fn: () => void) => tip(h('button', { class: 'nav-btn', onclick: fn }, icon(name, 18)), label, what, 'left');
     this.mapEl = h('div', { class: 'leaflet-host' });
-    this.drawBtn = h('button', { class: 'btn small draw-section-btn', title: 'Optional: press and drag on the map to draw a cross-section line', onclick: () => this.startDraw() }, '✎ Draw section');
-    this.clearBtn = h('button', { class: 'btn small hidden', title: 'Remove the section', onclick: () => { state.section = null; state.emit('section'); } }, '✕ Clear section');
-    this.sectionInfo = h('span', { class: 'hint' }, '');
-    this.coordEl = h('span', { class: 'coords' }, '');
-    this.baseSel = h('select', { title: 'Background map (online tiles; your data is never sent)' },
-      h('option', { value: 'none' }, 'No basemap (offline)'),
-      h('option', { value: 'imagery' }, 'Satellite imagery (online)'),
-      h('option', { value: 'osm' }, 'OpenStreetMap (online)'),
-    );
-    this.baseSel.addEventListener('change', () => this.setBasemap(this.baseSel.value as Basemap));
     this.el = h('div', { class: 'view plan-view' },
-      h('div', { class: 'view-toolbar' },
-        this.drawBtn,
-        this.clearBtn,
-        this.sectionInfo,
-        h('button', { class: 'btn small', onclick: () => this.fit() }, '⤢ Fit'),
-        this.baseSel,
-        h('span', { class: 'spacer' }),
-        this.coordEl,
-      ),
-      h('div', { class: 'map-wrap' }, this.mapEl, this.banner),
+      h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
+        h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
+          nav('fit', 'Fit', 'Bring all holes back into view.', () => this.fit()),
+          nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
+          nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
     );
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
@@ -100,6 +86,7 @@ export class PlanView {
         minZoom: mode === 'geo' ? 2 : -12,
         maxZoom: mode === 'geo' ? 21 : 8,
         zoomSnap: 0.25,
+        zoomControl: false,
         preferCanvas: true,
         attributionControl: true,
       });
@@ -119,18 +106,18 @@ export class PlanView {
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
-        this.coordEl.textContent = `E ${x.toFixed(1)}   N ${y.toFixed(1)}`;
+        cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) });
       });
       this.map.on('zoomend', () => {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
+      this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
       this.fitted = false;
     }
-    this.baseSel.disabled = mode !== 'geo';
-    if (mode !== 'geo') { this.baseSel.value = 'none'; this.basemap = 'none'; }
+    if (mode !== 'geo') this.basemap = 'none';
     this.setBasemap(this.basemap);
     this.draw();
     this.drawSection();
@@ -175,7 +162,7 @@ export class PlanView {
     const drawFaces = faces <= 6000;
     const byGroup = new Map<number, L.LatLng[][]>();
     for (let k = 0; k < n; k++) {
-      if (l.kinds[k] === 2 && !drawFaces) continue;
+      if ((l.kinds[k] === 2 && !drawFaces) || l.hiddenGroups?.includes(l.group[k])) continue;
       const pts: L.LatLng[] = [];
       for (let i = l.starts[k]; i < l.starts[k + 1]; i++) pts.push(this.toLL(l.xyz[3 * i], l.xyz[3 * i + 1]));
       if (l.kinds[k] !== 0) pts.push(pts[0]);
@@ -188,7 +175,10 @@ export class PlanView {
     }
   }
 
-  private setBasemap(b: Basemap) {
+  /** Online backgrounds need a coordinate system. */
+  get canBasemap(): boolean { return this.mode === 'geo'; }
+
+  setBasemap(b: Basemap) {
     this.basemap = b;
     if (!this.map) return;
     if (this.tiles) { this.tiles.remove(); this.tiles = null; }
@@ -213,6 +203,8 @@ export class PlanView {
     if (this.proj) return this.proj.fromLatLon(ll.lat, ll.lng);
     return [ll.lng, ll.lat];
   }
+
+  zoom(d: number) { this.map?.setZoom(this.map.getZoom() + d); }
 
   fit() {
     const e = state.extent();
@@ -332,7 +324,7 @@ export class PlanView {
     const m = state.activeModel();
     if (!this.map || !m || !m.visible || !m.result || !m.meta) return;
     this.blockLines = this.blockPx(m.result.grid) >= 9;
-    const im = levelImage(m, state.level.rl, this.blockLines);
+    const im = levelImage(m, state.mapRl, this.blockLines);
     if (!im) return;
     const b = im.bounds;
     L.imageOverlay(im.url, L.latLngBounds(this.toLL(b[0], b[1]), this.toLL(b[2], b[3])), { pane: 'blocks', opacity: 0.88, interactive: false, className: this.blockLines ? '' : 'block-image' }).addTo(this.blockLayer);
@@ -345,7 +337,7 @@ export class PlanView {
       const on = state.compare.area === a.id;
       L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar('--c-area'), weight: on ? 3.5 : 2, fill: true, fillOpacity: on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
       const [x, y] = labelPoint(a.outline);
-      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'area-label', html: `<span>${esc(a.name)}<small>${digNumber(state.slice.lo, i)}</small></span>`, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(this.areaLayer);
+      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'area-label', html: `<span>${esc(a.name)}<small>${esc(state.digName(i))}</small></span>`, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(this.areaLayer);
     });
   }
 
@@ -432,7 +424,7 @@ export class PlanView {
   }
 
   drawSection() {
-    this.syncSectionUi();
+    this.onDrawing();
     if (!this.map) return;
     this.sectionLayer.clearLayers();
     const s = state.section;
@@ -464,7 +456,7 @@ export class PlanView {
       set(hW1, cur.cx + vx * cur.halfWidth, cur.cy + vy * cur.halfWidth);
       set(hW2, cur.cx - vx * cur.halfWidth, cur.cy - vy * cur.halfWidth);
       set(hM, cur.cx, cur.cy);
-      this.syncSectionUi();
+      this.onDrawing();
     };
     place(s);
     const fromEnds = (a: [number, number], b: [number, number]) => {
@@ -511,26 +503,21 @@ export class PlanView {
     ].map(([x, y]) => this.toLL(x, y));
   }
 
-  private syncSectionUi() {
-    const s = state.section;
-    this.clearBtn.classList.toggle('hidden', !s);
-    this.sectionInfo.textContent = s ? `Section ${Math.round(s.halfLength * 2)} m long · ${Math.round(s.halfWidth * 2)} m wide · az ${Math.round(s.azimuth)}°` : '';
-    if (!this.isDrawing) this.drawBtn.textContent = s ? '✎ Redraw section' : '✎ Draw section';
-  }
-
   // ---------- Press-and-drag drawing ----------
   private isDrawing = false;
   private keysBound = false;
   private dragStart: L.LatLng | null = null;
   private preview: L.Polyline | null = null;
 
-  private startDraw() {
+  get drawing(): boolean { return this.isDrawing; }
+
+  startDraw() {
     if (!this.map) return;
     if (this.isDrawing) { this.stopDraw(); return; }
     this.finishOutline(true);
     this.isDrawing = true;
-    this.drawBtn.classList.add('active');
-    this.drawBtn.textContent = 'Click and drag across the map… (Esc to cancel)';
+    this.say('Press and drag across the map to draw the section line. Esc cancels.');
+    this.onDrawing();
     this.mapEl.style.cursor = 'crosshair';
     this.map.dragging.disable();
   }
@@ -540,10 +527,10 @@ export class PlanView {
     this.dragStart = null;
     this.preview?.remove();
     this.preview = null;
-    this.drawBtn.classList.remove('active');
+    this.say(null);
     this.mapEl.style.cursor = '';
     this.map?.dragging.enable();
-    this.syncSectionUi();
+    this.onDrawing();
   }
 
   private bindDrawing(map: L.Map) {
@@ -566,7 +553,7 @@ export class PlanView {
       if (!base) return;
       state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
       state.emit('section');
-      toast('Section drawn. Drag the square handles to change its width, the round ones to change its ends. View it in Section / Level.', 'ok', 6000);
+      toast('Section drawn. Drag the square handles to change its width, the round ones to change its ends. Open it with the Section tab.', 'ok', 6000);
     });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (this.isDrawing) return;

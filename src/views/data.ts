@@ -11,7 +11,7 @@ import { renderStructures } from './structures';
 import { openCalcField } from '../ui/calcField';
 import { recomputeFormulas } from '../core/formula';
 
-type Section = 'data' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
+export type Section = 'data' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
 
 interface Grid {
   headers: string[];
@@ -57,6 +57,10 @@ export class DataView {
   }
 
   activate() { this.render(); }
+
+  /** Open one of the data pages. */
+  open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
+  get page_(): Section { return this.section; }
 
   render() {
     const p = state.project;

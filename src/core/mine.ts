@@ -221,7 +221,5 @@ export function plannedToe(p: PlannedHole): [number, number, number] {
   return [p.x + h * Math.sin(a), p.y + h * Math.cos(a), p.z + p.depth * Math.sin(d)];
 }
 
-/** Dig block number: flitch floor + the area's order, e.g. 480-03. */
-export const digNumber = (lo: number, index: number): string => `${Math.round(lo * 100) / 100}-${String(index + 1).padStart(2, '0')}`;
 
 export type { Area };
