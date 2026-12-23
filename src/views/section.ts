@@ -81,7 +81,7 @@ export class SectionView {
     const s = state.section;
     const c = this.controls;
     c.replaceChildren();
-    const modeSel = h('select', null, h('option', { value: 'section', selected: this.mode === 'section' }, 'Cross-section'), h('option', { value: 'level', selected: this.mode === 'level' }, 'Level plan'));
+    const modeSel = h('select', { 'aria-label': 'Kind of section' }, h('option', { value: 'section', selected: this.mode === 'section' }, 'Cross-section'), h('option', { value: 'level', selected: this.mode === 'level' }, 'Level plan'));
     modeSel.addEventListener('change', () => { this.mode = modeSel.value as Mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     c.append(modeSel);
     if (this.mode === 'section' && s) {
@@ -91,12 +91,12 @@ export class SectionView {
       const step = (dir: number) => upd({ cx: s.cx + Math.cos(a) * spacing * dir, cy: s.cy - Math.sin(a) * spacing * dir });
       c.append(
         h('label', { class: 'inline' }, 'Azimuth', numInput(Math.round(s.azimuth), (v) => upd({ azimuth: ((v % 360) + 360) % 360 }), { style: 'width:64px' })),
-        h('button', { class: 'btn small', title: 'Rotate 90°', onclick: () => upd({ azimuth: (s.azimuth + 90) % 360 }) }, '⟳ 90°'),
+        h('button', { class: 'btn small', title: 'Rotate 90°', onclick: () => upd({ azimuth: (s.azimuth + 90) % 360 }) }, icon('turn', 13), '90°'),
         h('label', { class: 'inline', title: 'Total width of the corridor; holes inside it are shown' }, 'Width', numInput(Math.round(s.halfWidth * 2), (v) => upd({ halfWidth: Math.max(1, v / 2) }), { style: 'width:60px' }), 'm'),
-        h('button', { class: 'btn small', title: `Step section ${spacing} m back`, onclick: () => step(-1) }, '◀'),
-        h('button', { class: 'btn small', title: `Step section ${spacing} m forward`, onclick: () => step(1) }, '▶'),
+        h('button', { class: 'btn small square', title: `Step section ${spacing} m back`, 'aria-label': 'Step back', onclick: () => step(-1) }, icon('left', 13)),
+        h('button', { class: 'btn small square', title: `Step section ${spacing} m forward`, 'aria-label': 'Step forward', onclick: () => step(1) }, icon('right', 13)),
       );
-      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, '✕ Clear'));
+      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, icon('trash', 13), 'Remove'));
     } else if (this.mode === 'level' && state.project) {
       c.append(h('span', { class: 'hint' }, 'Pick the level in the bar below.'));
     } else return;
@@ -472,6 +472,7 @@ export class SectionView {
       }
     }
     const labels: { x: number; y: number; txt: string }[] = [];
+    const names: { x: number; y: number; txt: string; sel: boolean; alpha: number }[] = [];
     // Distance of each hole from the section plane: far holes are drawn first and faded,
     // so holes on the line stand out and neighbours projected from the corridor read as "behind".
     const halfW = this.mode === 'section' && state.section ? state.section.halfWidth : 1;
@@ -557,9 +558,7 @@ export class SectionView {
       // Label
       const lab = this.mode === 'level' ? (() => { const [u, v] = this.project(c.x, c.y, c.z); return [this.sx(u), this.sy(v)] as [number, number]; })() : first;
       if (lab && state.showLabels) {
-        ctx.font = sel ? '700 11px system-ui' : '10px system-ui';
-        ctx.fillStyle = sel ? cssVar('--c-hl') : cssVar('--c-text');
-        ctx.fillText(c.holeId, lab[0] + 4, lab[1] - 6);
+        names.push({ txt: c.holeId, x: lab[0] + 4, y: lab[1] - 6, sel, alpha: ctx.globalAlpha });
       }
       if (this.mode === 'level') {
         const [u, v] = this.project(c.x, c.y, c.z);
@@ -569,6 +568,19 @@ export class SectionView {
         ctx.arc(this.sx(u), this.sy(v), 2.5, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+    // Names after every hole, so no dot covers them; one that would cover another waits. The selected hole goes first.
+    const put: { x: number; y: number; w: number }[] = [];
+    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = cssVar('--bg-3d');
+    for (const q of names.sort((m, k) => Number(k.sel) - Number(m.sel) || k.alpha - m.alpha)) {
+      ctx.font = q.sel ? '700 12px system-ui' : '11px system-ui';
+      const w = ctx.measureText(q.txt).width;
+      if (put.some((r) => Math.abs(r.y - q.y) < 12 && q.x < r.x + r.w + 3 && r.x < q.x + w + 3)) continue;
+      put.push({ x: q.x, y: q.y, w });
+      ctx.globalAlpha = q.alpha;
+      ctx.strokeText(q.txt, q.x, q.y);
+      ctx.fillStyle = cssVar(q.sel ? '--c-hl' : '--c-text');
+      ctx.fillText(q.txt, q.x, q.y);
     }
     ctx.globalAlpha = 1;
     // Intercept annotations last so they sit on top

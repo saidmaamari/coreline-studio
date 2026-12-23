@@ -1,5 +1,5 @@
 // Rich tooltips: name, what it does, optional shortcut. Also shown on keyboard focus.
-import { h } from './dom';
+import { h, refocusing } from './dom';
 
 let el: HTMLElement | null = null, timer = 0, warm = 0;
 function hide() { clearTimeout(timer); if (el) { el.remove(); el = null; warm = Date.now(); } }
@@ -21,7 +21,7 @@ export function tip<T extends HTMLElement>(target: T, name: string, what: string
   target.addEventListener('pointerenter', (e) => { if (e.pointerType === 'touch') return; clearTimeout(timer); timer = window.setTimeout(show, Date.now() - warm < 400 ? 60 : 350); });
   target.addEventListener('pointerleave', hide);
   target.addEventListener('pointerdown', hide);
-  target.addEventListener('focus', () => { if (target.matches(':focus-visible')) show(); });
+  target.addEventListener('focus', () => { if (!refocusing.on && target.matches(':focus-visible')) show(); });
   target.addEventListener('blur', hide);
   return target;
 }

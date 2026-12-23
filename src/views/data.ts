@@ -8,7 +8,8 @@ import { r2 } from '../compare';
 import { hasDepth } from '../core/mine';
 import { areaFilter } from '../ui/areaFilter';
 import { state } from '../state';
-import { download, fmt, h, modal, numInput, select, toast } from '../ui/dom';
+import { ask, download, fluid, fmt, h, keepFocus, modal, numInput, select, toast } from '../ui/dom';
+import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
 import { renderStructures } from './structures';
 import { openCalcField } from '../ui/calcField';
@@ -72,7 +73,9 @@ export class DataView {
   open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
   get page_(): Section { return this.section; }
 
-  render() {
+  render() { keepFocus(this.top, () => this.draw()); }
+
+  private draw() {
     const p = state.project;
     this.top.replaceChildren();
     this.tabs.replaceChildren();
@@ -80,12 +83,12 @@ export class DataView {
     if (!p) return;
     const cur = SECTIONS.find((s) => s.key === this.section)!;
     this.top.append(
-      h('div', { class: 'section-switch' }, ...SECTIONS.map((s) => h('button', { class: s.key === this.section ? 'active' : '', onclick: () => {
+      h('div', { class: 'section-line' }, h('div', { class: 'section-switch', role: 'group', 'aria-label': 'Data pages' }, ...SECTIONS.map((s) => h('button', { class: s.key === this.section ? 'active' : '', onclick: () => {
         if (this.editing && s.key !== 'data' && !this.leaveEditing()) return;
         this.section = s.key; this.render();
       } }, s.label))),
-      h('div', { class: 'section-line' }, h('div', { class: 'section-sub' }, cur.sub),
         this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', () => this.onDrawArea(), this.editing) : null),
+      h('div', { class: 'section-sub' }, cur.sub),
     );
     const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' ? null : state.scope();
     if (sc) this.top.append(h('div', { class: 'scope-note' }, h('span', null, `Showing ${sc.area.name} only${hasDepth(sc.area) ? `, RL ${r2(sc.area.lo)} to ${r2(sc.area.hi)} m` : ''}. ${this.section === 'data' ? 'Collars and surveys of the holes that pass through it, and the samples and logging inside it.' : this.section === 'analysis' ? 'Only samples inside it are counted.' : 'Runs whose middle is inside it.'}`), h('button', { class: 'btn link', onclick: () => state.setInArea(null) }, 'Show all data')));
@@ -164,7 +167,7 @@ export class DataView {
     modal('Edit your original data?', h('div', null,
       h('p', null, 'Editing changes the data stored in this project (collars, surveys, assays, logging). Your imported files on disk are not touched.'),
       h('p', null, 'Changes are only applied when you press ', h('b', null, 'Save changes'), '. You can discard them at any time before that.'),
-      h('p', { class: 'hint' }, 'Tip: use Export project first if you want a backup copy.'),
+      h('p', { class: 'hint' }, 'Tip: use Save to file first if you want a backup copy.'),
     ), [
       { label: 'Cancel', onClick: () => {} },
       { label: 'Yes, turn on editing', primary: true, onClick: () => { this.editing = true; this.render(); } },
@@ -202,7 +205,7 @@ export class DataView {
     const n = this.changeCount();
     const editBar = this.editing
       ? h('div', { class: 'edit-bar on' },
-        h('b', null, 'Editing on'), h('span', null, n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'Click a cell to change it. ✕ marks a row for deletion.'),
+        h('b', null, 'Editing on'), h('span', null, n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'Click a cell to change it. The bin marks a row for deletion.'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: () => { if (this.leaveEditing()) this.render(); } }, n ? 'Discard changes' : 'Stop editing'),
         h('button', { class: 'btn small primary', disabled: !n, onclick: () => this.saveEdits() }, 'Save changes'),
@@ -222,23 +225,23 @@ export class DataView {
     const per = 200;
     const pages = Math.max(1, Math.ceil(rows.length / per));
     this.page = Math.min(this.page, pages - 1);
-    const search = h('input', { type: 'search', placeholder: 'Filter by hole ID…', value: this.filter });
+    const search = h('input', { type: 'search', placeholder: 'Filter by hole ID…', 'aria-label': 'Filter by hole ID', value: this.filter });
     search.addEventListener('input', () => { this.filter = search.value; this.page = 0; this.render(); const s2 = this.body.querySelector('input[type=search]') as HTMLInputElement | null; s2?.focus(); s2?.setSelectionRange(s2.value.length, s2.value.length); });
     const name = this.active === 'collars' ? 'collars' : this.active === 'surveys' ? 'surveys' : p.tables.find((t) => t.id === this.active)?.name ?? 'table';
     const tools = h('div', { class: 'table-tools' },
       search,
-      h('span', { class: 'hint' }, `${rows.length} rows`),
+      h('span', { class: 'hint' }, `${rows.length.toLocaleString()} rows`),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn small', disabled: this.page === 0, onclick: () => { this.page--; this.render(); } }, '‹'),
-      h('span', { class: 'hint' }, `page ${this.page + 1} / ${pages}`),
-      h('button', { class: 'btn small', disabled: this.page >= pages - 1, onclick: () => { this.page++; this.render(); } }, '›'),
-      h('button', { class: 'btn small', onclick: () => download(`${name}.csv`, toCsv(g.headers, rows.map((r) => r.cells))) }, '⇩ CSV'),
+      h('button', { class: 'btn small square', disabled: this.page === 0, 'aria-label': 'Previous page', onclick: () => { this.page--; this.render(); } }, icon('left', 13)),
+      h('span', { class: 'hint' }, `Page ${this.page + 1} of ${pages}`),
+      h('button', { class: 'btn small square', disabled: this.page >= pages - 1, 'aria-label': 'Next page', onclick: () => { this.page++; this.render(); } }, icon('right', 13)),
+      h('button', { class: 'btn small', onclick: () => download(`${name}.csv`, toCsv(g.headers, rows.map((r) => r.cells))) }, icon('download', 13), 'CSV'),
     );
     const tt = p.tables.find((x) => x.id === this.active);
     if (tt) {
-      tools.append(h('button', { class: 'btn small', title: 'Intervals with desurveyed X/Y/Z coordinates', onclick: () => download(`${tt.name}_xyz.csv`, desurveyedCsv(this.inside(tt))) }, '⇩ CSV with XYZ'));
-      if (this.editing) tools.append(h('button', { class: 'btn small danger', onclick: () => {
-        if (!confirm(`Remove the whole table "${tt.name}" from this project? This is saved immediately.`)) return;
+      tools.append(h('button', { class: 'btn small', title: 'Intervals with desurveyed X/Y/Z coordinates', onclick: () => download(`${tt.name}_xyz.csv`, desurveyedCsv(this.inside(tt))) }, icon('download', 13), 'CSV with XYZ'));
+      if (this.editing) tools.append(h('button', { class: 'btn small danger', onclick: async () => {
+        if (!(await ask('Remove this table?', `The whole table "${tt.name}" goes from this project. This is saved immediately.`, 'Remove table'))) return;
         p.tables = p.tables.filter((x) => x !== tt);
         this.active = 'collars';
         state.dataChanged();
@@ -246,17 +249,18 @@ export class DataView {
     }
     const slice = rows.slice(this.page * per, (this.page + 1) * per);
     const key = this.active;
+    const right = g.headers.map((_, i) => g.numeric[i] || (slice.some((r) => typeof r.cells[i] === 'number') && slice.every((r) => r.cells[i] === null || typeof r.cells[i] === 'number')));
     const body = h('tbody');
     for (const r of slice) {
       const delKey = `${key}:${r.idx}`;
       const deleted = this.deletes.has(delKey);
       const tr = h('tr', { class: `${r.cells[0] === state.selectedHole ? 'sel' : ''} ${deleted ? 'deleted' : ''}` });
       if (this.editing) {
-        tr.append(h('td', { class: 'row-del' }, h('button', { class: 'icon-btn', title: deleted ? 'Keep this row' : 'Delete this row', onclick: () => { if (deleted) this.deletes.delete(delKey); else this.deletes.add(delKey); this.render(); } }, deleted ? '↺' : '✕')));
+        tr.append(h('td', { class: 'row-del' }, h('button', { class: 'icon-btn', title: deleted ? 'Keep this row' : 'Delete this row', onclick: () => { if (deleted) this.deletes.delete(delKey); else this.deletes.add(delKey); this.render(); } }, icon(deleted ? 'undo' : 'trash', 14))));
         r.cells.forEach((c, ci) => {
           const pk = `${key}:${r.idx}:${ci}`;
           const val = this.pending.has(pk) ? this.pending.get(pk)! : c;
-          const inp = h('input', { class: `cell-input ${this.pending.has(pk) ? 'changed' : ''} ${g.numeric[ci] ? 'num' : ''}`, value: val === null ? '' : String(val), disabled: deleted });
+          const inp = h('input', { class: `cell-input ${this.pending.has(pk) ? 'changed' : ''} ${right[ci] ? 'num' : ''}`, value: val === null ? '' : String(val), disabled: deleted });
           inp.addEventListener('change', () => {
             const raw = inp.value.trim();
             let v: CellValue = raw === '' ? null : raw;
@@ -281,7 +285,7 @@ export class DataView {
       body.append(tr);
     }
     const table = h('table', { class: `grid ${this.editing ? 'editing' : ''}` },
-      h('thead', null, h('tr', null, this.editing ? h('th', null, '') : null, ...g.headers.map((x, i) => h('th', { class: g.numeric[i] ? 'num' : '' }, x)))),
+      h('thead', null, h('tr', null, this.editing ? h('th', null, '') : null, ...g.headers.map((x, i) => h('th', { class: right[i] ? 'num' : '' }, x)))),
       body,
     );
     this.body.append(tools, h('div', { class: 'table-scroll' }, table));
@@ -293,8 +297,8 @@ export class DataView {
     const counts = { error: 0, warning: 0, info: 0 };
     for (const i of issues) counts[i.severity]++;
     this.body.append(
-      h('div', { class: 'issue-summary' }, h('span', { class: 'pill error' }, `${counts.error} errors`), h('span', { class: 'pill warning' }, `${counts.warning} warnings`), h('span', { class: 'pill info' }, `${counts.info} notes`)),
-      issues.length === 0 ? h('div', { class: 'empty' }, '✓ No problems found.') :
+      h('div', { class: 'issue-summary' }, h('span', { class: `pill ${counts.error ? 'error' : ''}` }, `${counts.error} errors`), h('span', { class: `pill ${counts.warning ? 'warning' : ''}` }, `${counts.warning} warnings`), h('span', { class: `pill ${counts.info ? 'info' : ''}` }, `${counts.info} notes`)),
+      issues.length === 0 ? h('div', { class: 'empty' }, 'No problems found.') :
         h('div', { class: 'table-scroll' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, h('th', null, 'Severity'), h('th', null, 'Table'), h('th', null, 'Hole'), h('th', null, 'Issue'))),
           h('tbody', null, ...issues.slice(0, 2000).map((i) => { const tr = h('tr', null, h('td', null, h('span', { class: `pill ${i.severity}` }, i.severity)), h('td', null, i.table), h('td', null, i.holeId ?? ''), h('td', null, i.message)); if (i.holeId) tr.addEventListener('click', () => state.select(i.holeId)); return tr; })))),
     );
@@ -336,7 +340,7 @@ export class DataView {
     const focusVals = samples.filter((s) => !a.focus || (s.group ?? '(not logged)') === a.focus).map((s) => s.value);
     grid.append(h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, `Distribution of ${gf.label}${a.focus ? ` in ${a.focus}` : ''}`, a.focus ? h('button', { class: 'btn link', onclick: () => { a.focus = null; rerender(); } }, 'show all') : null),
-      histogramSvg(focusVals, a.log, a.cut, a.grade),
+      fluid((w) => histogramSvg(focusVals, a.log, a.cut, a.grade, w)),
       h('div', { class: 'hint' }, `${focusVals.length} samples · median ${fmt(numericStats(focusVals).p50, 3)}${unit} · dashed line = cut-off ${a.cut}${unit}`),
     ));
     // Group table
@@ -363,7 +367,7 @@ export class DataView {
       }
       grid.append(h('div', { class: 'panel wide' },
         h('div', { class: 'panel-head' }, `${gf.label} by ${grp.column}`, h('span', { class: 'spacer' }),
-          h('button', { class: 'btn small', onclick: () => download(`${gf.column}_by_${grp.column}.csv`, toCsv(['Group', 'Metres', 'Samples', 'Mean', 'Median', 'P90', 'Max', `% metres >= ${a.cut}`, '% of metal'], groups.map((g) => [g.group, round(g.metres, 1), g.n, round(g.mean, 4), round(g.median, 4), round(g.p90, 4), g.max, round(g.aboveCut * 100, 1), round(g.metalShare * 100, 1)]))) }, '⇩ CSV')),
+          h('button', { class: 'btn small', onclick: () => download(`${gf.column}_by_${grp.column}.csv`, toCsv(['Group', 'Metres', 'Samples', 'Mean', 'Median', 'P90', 'Max', `% metres >= ${a.cut}`, '% of metal'], groups.map((g) => [g.group, round(g.metres, 1), g.n, round(g.mean, 4), round(g.median, 4), round(g.p90, 4), g.max, round(g.aboveCut * 100, 1), round(g.metalShare * 100, 1)]))) }, icon('download', 13), 'CSV')),
         h('div', { class: 'table-scroll short' }, h('table', { class: 'grid' },
           h('thead', null, h('tr', null, ...['Group', 'Metres', 'Samples', `Mean${unit}`, 'Median', 'P90', 'Max', `≥ cut-off`, 'Share of metal', 'Spread'].map((x, i) => h('th', { class: i > 0 && i < 9 ? 'num' : '' }, x)))),
           tbody,
@@ -446,7 +450,7 @@ export class DataView {
     const unit = fi.unit;
     const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
     const csvRows: CellValue[][] = ints.map((i) => [i.holeId, i.from, i.to, i.length, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit)]);
-    form.append(h('span', { class: 'spacer' }), h('span', { class: 'hint' }, `${ints.length} intercepts`), h('button', { class: 'btn small', onclick: () => download('intercepts.csv', toCsv(headers, csvRows)) }, '⇩ CSV'));
+    form.append(h('span', { class: 'spacer' }), h('span', { class: 'hint' }, `${ints.length} intercepts`), h('button', { class: 'btn small', onclick: () => download('intercepts.csv', toCsv(headers, csvRows)) }, icon('download', 13), 'CSV'));
     this.body.append(form, h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
       h('thead', null, h('tr', null, ...headers.map((x, i) => h('th', { class: i > 0 && i < 6 ? 'num' : '' }, x)))),
       h('tbody', null, ...ints.slice(0, 1000).map((i) => {
@@ -473,8 +477,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
   return e;
 }
 
-function histogramSvg(values: number[], log: boolean, cut: number, ref: string): SVGSVGElement {
-  const W = 520, H = 180, pad = 26;
+function histogramSvg(values: number[], log: boolean, cut: number, ref: string, W: number): SVGSVGElement {
+  const H = Math.max(120, Math.min(200, W * 0.42)), pad = 26;
   const { edges, counts } = histogram(values, 30, log);
   const max = Math.max(1, ...counts);
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Histogram' });

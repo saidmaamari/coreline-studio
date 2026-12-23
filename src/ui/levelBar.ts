@@ -6,7 +6,7 @@ import { state } from '../state';
 import { blockColour, gradeAt } from '../views/blockDraw';
 import { describe } from './remove';
 import { cursor } from './cursor';
-import { fmt, h, numInput, toast } from './dom';
+import { fmt, h, keepFocus, numInput, toast } from './dom';
 import { icon } from './icons';
 import { tip } from './tip';
 
@@ -65,7 +65,7 @@ export class LevelBar {
     this.value.append(h('span', { class: 'swatch', style: `background:${mat.colors[i]}` }), `${mat.names[i]}, ${fmt(v)} ${m.meta.unit}`);
   }
 
-  setLevels(on: boolean) { this.host.classList.toggle('hidden', !on); }
+  setLevels(on: boolean) { this.host.classList.toggle('hidden', !on); this.el.classList.toggle('hidden', !on); }
 
   move(dir: 1 | -1) {
     const b = state.benching, f = flitchHeight(b), full = state.fullRange(), p = state.picked;
@@ -86,7 +86,9 @@ export class LevelBar {
     return (Math.abs(h - f) < 1e-6 && on(s.lo, f)) || (Math.abs(h - b.height) < 1e-6 && on(s.lo, b.height));
   }
 
-  render() {
+  render() { keepFocus(this.host, () => this.draw()); }
+
+  private draw() {
     const p = state.project;
     if (!p) { this.host.replaceChildren(); this.right.replaceChildren(); return; }
     const b = state.benching, s = state.picked, f = flitchHeight(b), full = state.fullRange();

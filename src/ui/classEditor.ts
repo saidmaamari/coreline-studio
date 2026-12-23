@@ -2,6 +2,7 @@
 import { RAMP_NAMES, hexToRgb, rampColor, rampCss, rgbToHex } from '../core/color';
 import { defaultMaterialNames, state } from '../state';
 import { h, numInput } from './dom';
+import { icon } from './icons';
 
 export function classEditor(ref: string, onStructure?: () => void): HTMLElement {
   const host = h('div', { class: 'class-editor' });
@@ -25,7 +26,7 @@ export function classEditor(ref: string, onStructure?: () => void): HTMLElement 
         render(); changed(); onStructure?.();
       }, { 'aria-label': `Cut-off of ${s.names![i]}` });
       list.append(h('div', { class: 'class-row' }, col, name, h('span', { class: 'hint' }, '≥'), cut,
-        h('button', { class: 'icon-btn', title: 'Remove this class', disabled: n <= 1, onclick: () => { const q = st(); q.breaks!.splice(i - 1, 1); q.colors!.splice(i, 1); q.names!.splice(i, 1); render(); changed(); onStructure?.(); } }, '✕')));
+        h('button', { class: 'icon-btn', title: 'Remove this class', disabled: n <= 1, onclick: () => { const q = st(); q.breaks!.splice(i - 1, 1); q.colors!.splice(i, 1); q.names!.splice(i, 1); render(); changed(); onStructure?.(); } }, icon('close', 12))));
     }
     host.replaceChildren(
       list,
@@ -37,7 +38,7 @@ export function classEditor(ref: string, onStructure?: () => void): HTMLElement 
           q.colors!.push(rgbToHex([r * 0.6, g * 0.6, b * 0.6]));
           q.names!.push(`Class ${q.breaks!.length}`);
           render(); changed(); onStructure?.();
-        } }, '+ Add class'),
+        } }, icon('plus', 12), 'Add class'),
         h('span', { class: 'spacer' }),
         ...RAMP_NAMES.map((r) => h('button', { class: 'preset', title: `Colour set: ${r}`, 'aria-label': `Colour set: ${r}`, style: `background:${rampCss(r)}`, onclick: () => { const q = st(), m = q.colors!.length; q.colors = q.colors!.map((_, i) => rgbToHex(rampColor(r, m === 1 ? 0.5 : i / (m - 1)))); render(); changed(); } })),
       ),

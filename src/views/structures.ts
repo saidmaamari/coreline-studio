@@ -3,7 +3,8 @@ import { buildStructures, meanPlane, poleXY, type OrientedStructure } from '../c
 import { demoStructures } from '../demo/synth';
 import { parseFile, toCsv } from '../io/parse';
 import { state } from '../state';
-import { download, h, toast } from '../ui/dom';
+import { ask, download, h, toast } from '../ui/dom';
+import { icon } from '../ui/icons';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const KNOWN: Record<string, string> = { vein: '#ffd166', fault: '#ef476f', joint: '#8ecae6', bedding: '#06d6a0', foliation: '#c77dff', contact: '#f4a261', shear: '#e76f51', fracture: '#90be6d' };
@@ -95,9 +96,9 @@ export function renderStructures(rerender: () => void): HTMLElement {
     h('button', { class: 'btn small', onclick: () => {
       const rows = items.map((it) => [it.row.holeId, it.row.depth, it.row.type, it.row.alpha ?? '', it.row.beta ?? '', it.dip.toFixed(1), it.dipDir.toFixed(1), it.pos.x.toFixed(2), it.pos.y.toFixed(2), it.pos.z.toFixed(2)]);
       download('structures_oriented.csv', toCsv(['HoleID', 'Depth', 'Type', 'Alpha', 'Beta', 'Dip', 'DipDirection', 'X', 'Y', 'Z'], rows), 'text/csv');
-    } }, '⇩ CSV with dip / dip direction'),
+    } }, icon('download', 13), 'CSV with dip and dip direction'),
     h('button', { class: 'btn small', onclick: () => void importStructures(rerender) }, 'Replace file…'),
-    h('button', { class: 'btn small', onclick: () => { if (confirm('Remove the structural data from this project?')) { state.setStructures(undefined); rerender(); } } }, '✕ Remove'),
+    h('button', { class: 'btn small danger', onclick: async () => { if (await ask('Remove the structures?', 'All structural measurements go from this project.', 'Remove')) { state.setStructures(undefined); rerender(); } } }, 'Remove'),
   ));
   if (skipped) wrap.append(h('div', { class: 'hint warn-text' }, `${skipped} measurement${skipped === 1 ? '' : 's'} skipped: the hole is not in your collars, or it is a vertical hole (beta needs an inclined hole).`));
   // Set summary cards with type toggles
@@ -125,7 +126,7 @@ export function renderStructures(rerender: () => void): HTMLElement {
   const rows = items.slice(0, 400);
   wrap.append(h('div', { class: 'sub-head' }, `Measurements${items.length > 400 ? ` (first 400 of ${items.length})` : ''}`),
     h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
-      h('thead', null, h('tr', null, ...['Hole', 'Depth', 'Type', 'Alpha', 'Beta', 'Dip', 'Dip dir.'].map((x) => h('th', null, x)))),
+      h('thead', null, h('tr', null, ...['Hole', 'Depth', 'Type', 'Alpha', 'Beta', 'Dip', 'Dip dir.'].map((x) => h('th', { class: x === 'Hole' || x === 'Type' ? '' : 'num' }, x)))),
       h('tbody', null, ...rows.map((it) => h('tr', null,
         h('td', null, it.row.holeId), h('td', { class: 'num' }, String(it.row.depth)), h('td', null, it.row.type),
         h('td', { class: 'num' }, it.row.alpha === null ? '' : String(it.row.alpha)), h('td', { class: 'num' }, it.row.beta === null ? '' : String(it.row.beta)),
