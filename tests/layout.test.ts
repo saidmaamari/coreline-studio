@@ -47,6 +47,19 @@ describe('layout pages', () => {
     expect(state.materials('assays::Cu_pct').names[3]).toBe('High grade');
   });
 
+  it('counts the model on the map, even when it is not one of the two compared', () => {
+    const other = { ...state.reserveModel()!, id: 'other', name: 'Third model', role: undefined, visible: true };
+    state.models.push(other);
+    state.activeModelId = other.id;
+    const l = makeLayout('one'), map = l.items.find((i) => i.type === 'map') as LayoutMap, table = l.items.find((i) => i.type === 'table')!;
+    if (table.type !== 'table') throw new Error();
+    expect(map.model).toBe('other');
+    const t = tableOf(l, table);
+    expect(typeof t === 'string' ? t : t.head[0]).toBe('Third model');
+    state.models = state.models.filter((m) => m !== other);
+    expect(tableOf(l, table)).toBe('The model of this table was removed');
+  });
+
   it('gives the exact volume of the area for one model', () => {
     const l = makeLayout('one'), t = makeItem(l, 'table');
     l.area = 'A';
