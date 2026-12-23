@@ -39,7 +39,7 @@ export function pagePick(l: Layout, ...models: ModelEntry[]): Pick | null {
   const v = viewOf(l, m), w = (m.w * v.scale) / 2000, q = (m.h * v.scale) / 2000, b = bbox(all.areas[0].outline as Pt[]);
   const x0 = Math.max(b[0], v.cx - w), x1 = Math.min(b[2], v.cx + w), y0 = Math.max(b[1], v.cy - q), y1 = Math.min(b[3], v.cy + q);
   if (x1 <= x0 || y1 <= y0) return null;
-  return { areas: [{ id: '*', name: 'Ground on the map', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }], whole: true, label: 'Ground on the map' };
+  return { areas: [{ id: '*', name: 'Ground on the map', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], lo: all.areas[0].lo, hi: all.areas[0].hi }], whole: true, label: 'Ground on the map' };
 }
 
 /** Centre and scale a map is drawn with. */

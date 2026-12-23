@@ -6,7 +6,7 @@ vi.stubGlobal('window', globalThis);
 const { state } = await import('../src/state');
 const { makeLayout, makeItem } = await import('../src/layout/make');
 const { fillFields, legendRows, paperOf, tableOf, viewOf } = await import('../src/layout/draw');
-const { demoReserve, buildDemoProject } = await import('../src/demo/synth');
+const { buildDemoProject } = await import('../src/demo/synth');
 
 let p: Project;
 beforeEach(() => { p ??= buildDemoProject(); p.layouts = []; p.areas = [{ id: 'A', name: 'Area 1', outline: [[431900, 2620900], [432000, 2620900], [432000, 2621000], [431900, 2621000]] }]; state.setProject(p); state.setSlice(390, 400); });
@@ -56,6 +56,6 @@ describe('layout pages', () => {
     if (typeof g === 'string') throw new Error(g);
     const sum = g.rows.slice(0, 4).reduce((s, r) => s + Number(r.c[1].replace(/,/g, '')), 0);
     expect(Math.abs(sum - 100 * 100 * 10)).toBeLessThanOrEqual(2);
-    expect(g.head[0]).toBe(demoReserve().name);
+    expect(g.head[0]).toBe('Reserve model');
   });
 });

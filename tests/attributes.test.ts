@@ -60,6 +60,15 @@ describe('comparing like with like', () => {
     expect(pickPair().field).toBe(CU);
     expect(compareNow({ field: RQD })).toBe('nothing-shared');
   });
+  it('counts only the heights both models cover', () => {
+    const b = second(CU), g = b.attrs[0].result.grid, n = g.nx * g.ny;
+    b.attrs[0].result = { ...b.attrs[0].result, grid: { ...g, oz: g.oz + 10 * g.dz, nz: g.nz - 10 }, values: b.attrs[0].result.values.slice(10 * n) };
+    adopt(b); state.models.push(b);
+    const c = compareNow();
+    if (typeof c === 'string') throw new Error(c);
+    expect(c.lo).toBe(g.oz + 9.5 * g.dz);
+    expect(c.ore.volume[1]).toBeCloseTo(c.ore.volume[0], 0);
+  });
   it('refuses models with nothing in common, and the same name used for numbers and codes', () => {
     state.models.push(second(RQD));
     state.models[1].attrs[0] = { ...state.models[1].attrs[0], kind: 'geology' };

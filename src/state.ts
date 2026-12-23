@@ -8,6 +8,7 @@ import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 import { adopt, attrOf, columnOf, isModelOnly, packed, useAttr, type ModelAttr } from './models';
+import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { scopeOf, type Scope } from './core/inside';
 
 export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope';
@@ -67,6 +68,11 @@ export interface FieldInfo {
 /** The last thing clicked: what the Delete key removes. */
 export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'area' | 'planned' | 'layer' | 'model'; id: string };
 
+/** Cut-offs people commonly start from. Only a start: every project sets its own. */
+const USUAL_CUTS: Record<string, { unit: string; cuts: number[] }> = {
+  cu: { unit: '%', cuts: [0.3, 0.6, 1] }, au: { unit: 'g/t', cuts: [0.3, 0.6, 1] }, ag: { unit: 'g/t', cuts: [30, 60, 120] },
+  zn: { unit: '%', cuts: [2, 4, 8] }, pb: { unit: '%', cuts: [1, 3, 6] }, ni: { unit: '%', cuts: [0.4, 0.8, 1.2] }, fe: { unit: '%', cuts: [30, 45, 55] },
+};
 const NO_ROWS: IntervalTable = { id: 'model', name: 'Block model', role: 'other', columns: [], rows: [] };
 
 class AppState {
@@ -314,13 +320,9 @@ class AppState {
       this.touch();
       queueMicrotask(() => this.emit('style'));
     } else if (!st.breaks?.length || st.colors?.length !== st.breaks.length + 1) {
-      const v = this.numericValues(ref).sort((x, y) => x - y);
-      const nice = (n: number) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(n, 1e-9)))); return +(Math.round((n / p) * 2) / 2 * p).toPrecision(3); };
-      const q = (pp: number) => nice(v[Math.floor(pp * (v.length - 1))] ?? pp);
-      const lo = q(0.55), hi = q(0.85);
       st.mode = 'classes';
-      st.breaks = hi > lo ? [lo, hi] : [lo, lo * 2];
-      st.colors = ['#8d99a6', '#3f8fd0', '#f08a3c'];
+      st.breaks = this.startCuts(ref);
+      st.colors = ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'].slice(0, st.breaks.length + 1);
       st.names = undefined;
       this.touch();
       queueMicrotask(() => this.emit('style')); // holes and legends follow the new classes
@@ -328,6 +330,17 @@ class AppState {
     const n = st.breaks!.length + 1;
     if (st.names?.length !== n) st.names = defaultMaterialNames(n);
     return { breaks: st.breaks!, colors: st.colors!, names: st.names };
+  }
+
+  /** First cut-offs for a column: usual ones for the metal when the data reaches them, else the richer part of the samples. */
+  private startCuts(ref: FieldRef): number[] {
+    const f = this.field(ref), v = this.numericValues(ref).sort((x, y) => x - y), usual = f ? USUAL_CUTS[plainName(f.column)] : undefined;
+    const by = usual ? unitFactor(usual.unit, f!.unit || unitIn(f!.column)) : null;
+    const above = (c: number) => { let lo = 0, hi = v.length; while (lo < hi) { const m = (lo + hi) >> 1; if (v[m] >= c) hi = m; else lo = m + 1; } return v.length - lo; };
+    if (usual && by) { const cuts = usual.cuts.map((c) => +(c * by).toPrecision(3)); if (above(cuts[0]) >= Math.max(5, v.length * 0.01)) return cuts; }
+    const nice = (n: number) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(n, 1e-9)))); return +(Math.round((n / p) * 2) / 2 * p).toPrecision(3); };
+    const q = (pp: number) => nice(v[Math.floor(pp * (v.length - 1))] ?? pp), out = [...new Set([q(0.8), q(0.9), q(0.97)])].filter((c) => c > 0);
+    return out.length ? out : [1];
   }
 
   setActiveModel(id: string | null) {

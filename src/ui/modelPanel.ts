@@ -13,9 +13,10 @@ import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
 import { int, r2 } from '../compare';
+import { classSolids } from '../views/shells';
 
 type Res = 'draft' | 'standard' | 'fine';
-const TARGET: Record<Res, number> = { draft: 60000, standard: 220000, fine: 700000 };
+const TARGET: Record<Res, number> = { draft: 100000, standard: 400000, fine: 1400000 };
 type Kind = 'grade' | 'geology';
 
 /** How one column is estimated. */
@@ -23,6 +24,8 @@ interface Settings {
   method: 'ok' | 'idw';
   composite: number;
   neighbours: number;
+  /** Most samples from one hole. */
+  perHole?: number;
   maxDist: number;
   power: number;
   aniso: Aniso;
@@ -34,6 +37,8 @@ interface Settings {
   /** Geology implicit: 1 tight .. 5 very smooth. */
   contactSmooth?: number;
   composites: number; // filled after a build
+  /** Raised when the defaults change, so older settings can follow. */
+  v?: number;
   /** What the last build used, to skip a column that has not changed. */
   made?: string;
 }
@@ -54,6 +59,8 @@ const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
 
 /** Fewer samples than this cannot carry a model. */
 const LEAST = 5;
+/** Way of estimating. Models built with an older one say so. */
+const METHOD = 'v2';
 
 export class ModelPanel {
   readonly el: HTMLElement;
@@ -125,7 +132,17 @@ export class ModelPanel {
     p.fields = p.fields.filter((f) => state.fields().some((q) => q.ref === f));
     return p;
   }
-  private per(p: Plan, ref: string): Settings { return (p.per[ref] ??= this.defaults(ref)); }
+  private per(p: Plan, ref: string): Settings {
+    const s = (p.per[ref] ??= this.defaults(ref));
+    if (s.v !== 2) { // settings from before directions were tested hole against hole: keep only what the user chose
+      const d = this.defaults(ref), a = s.anisoSet ? JSON.stringify(this.shape(ref, s, p.holePrefix)) === JSON.stringify(s.aniso) : true;
+      if (a) s.anisoSet = false;
+      if (s.neighbours === 16) s.neighbours = d.neighbours;
+      if (s.maxDist === Math.round(Math.max(20, state.holeSpacing() * 1.6))) s.maxDist = d.maxDist;
+      s.perHole ??= d.perHole; s.v = 2;
+    }
+    return s;
+  }
   private kindOf(ref: string): Kind { return state.field(ref)?.kind === 'categorical' ? 'geology' : 'grade'; }
 
   private defaults(ref: string): Settings {
@@ -136,8 +153,10 @@ export class ModelPanel {
     return {
       method: 'ok',
       composite: Math.max(1, Math.round(med)),
-      neighbours: 16,
-      maxDist: Math.round(Math.max(20, state.holeSpacing() * 1.6)),
+      v: 2,
+      neighbours: 12,
+      perHole: 3,
+      maxDist: Math.round(Math.max(20, state.holeSpacing() * 1.1)),
       power: 2,
       aniso: { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 0.6 },
       anisoSet: false,
@@ -245,6 +264,7 @@ export class ModelPanel {
     return h('div', null, h('div', { class: 'gt-title' }, `In ${m.name}`),
       h('div', { class: 'has-list' }, ...m.attrs.map((q) => h('button', { class: `has-row ${q.meta.field === shown ? 'on' : ''}`, 'aria-pressed': String(q.meta.field === shown), onclick: () => { if (p.fields.includes(q.meta.field)) this.cur = q.meta.field; useAttr(m, q.meta.field); state.showModel(m.id); } }, h('b', null, q.meta.label), h('span', { class: 'hint' }, q.meta.field === shown ? 'on screen' : 'show')))),
       gone.length ? h('div', { class: 'hint' }, `${gone.map((q) => q.meta.label).join(', ')} will be left out when you build again.`) : null,
+      a && !this.per(p, a.meta.field).made?.startsWith(METHOD) ? h('div', { class: 'hint warn-text' }, 'This was built with an earlier, less accurate method. Build it again to update it.') : null,
       a ? this.result(m, a, this.per(p, a.meta.field)) : null);
   }
 
@@ -277,9 +297,10 @@ export class ModelPanel {
       ),
       field('Max reach (m)', numInput(s.maxDist, (v) => { s.maxDist = Math.max(1, v); }), 'How far from holes to model'),
     );
-    const an = s.aniso;
+    if (kind === 'grade') adv.append(field('Most samples from one hole', numInput(s.perHole ?? 3, (v) => { s.perHole = Math.round(Math.max(1, Math.min(48, v))); }), 'Keeps one hole from deciding a block alone'));
+    const an = s.aniso, says = an.ratioMinor === 1 && an.ratioSemi === 1 ? 'same in every direction' : `azimuth ${an.azimuth}°, plunge ${an.plunge}°, tilt ${an.tilt}°, shape 1 : ${an.ratioSemi} : ${an.ratioMinor}`;
     adv.append(
-      h('div', { class: 'field-label', style: 'margin-top:8px' }, s.anisoSet ? `Orientation: azimuth ${an.azimuth}°, plunge ${an.plunge}°, shape ${an.ratioSemi} : ${an.ratioMinor}` : 'Orientation: fitted automatically from your data when you build'),
+      h('div', { class: 'field-label', style: 'margin-top:8px' }, s.anisoSet ? `Direction set by you: ${says}` : s.made ? `Direction found from your holes: ${says}` : 'Direction: found from your holes when you build'),
       h('div', { class: 'row3' },
         field('Azimuth', numInput(an.azimuth, (v) => { an.azimuth = v; s.anisoSet = true; })),
         field('Plunge', numInput(an.plunge, (v) => { an.plunge = v; s.anisoSet = true; })),
@@ -289,7 +310,7 @@ export class ModelPanel {
         field('Semi / major', numInput(an.ratioSemi, (v) => { an.ratioSemi = Math.max(0.05, Math.min(1, v)); s.anisoSet = true; })),
         field('Minor / major', numInput(an.ratioMinor, (v) => { an.ratioMinor = Math.max(0.02, Math.min(1, v)); s.anisoSet = true; })),
       ),
-      h('button', { class: 'btn ai', title: 'Learns the main trend and shape from your samples (PCA of declustered high values)', onclick: () => { this.autoFit(ref, s, p.holePrefix, false); } }, 'Fit the orientation again'),
+      s.anisoSet ? h('button', { class: 'btn small', onclick: () => { s.anisoSet = false; this.advOpen = true; this.render(); } }, 'Find the direction from the holes instead') : h('span', { class: 'hint' }, kind === 'grade' ? 'Each hole is predicted from its neighbours, and the direction that predicts best is used.' : 'Taken from the shape of the logged units.'),
     );
     if (kind === 'grade') {
       const tc = h('input', { type: 'checkbox', checked: s.topCut });
@@ -344,43 +365,42 @@ export class ModelPanel {
     return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs) };
   }
 
-  private autoFit(ref: string, s: Settings, prefix: string, silent: boolean) {
+  /** Direction from the shape of the logged units (geology), or of the richest samples (earlier grade models). */
+  private shape(ref: string, s: Settings, prefix: string): Aniso {
     const geo = this.kindOf(ref) === 'geology', smp = this.samples(ref, s.composite, geo ? 'categorical' : 'numeric', prefix);
-    // Geology: all non-dominant units are the "signal"
-    const w = geo ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals;
-    const a = autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing() * 0.5));
-    s.aniso = a;
-    s.anisoSet = true;
-    if (silent) return;
-    toast(`Orientation fitted: azimuth ${a.azimuth}°, plunge ${a.plunge}°`, 'ok');
-    this.advOpen = true;
-    this.render();
+    const w = geo ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals; // all units but the commonest are the signal
+    return autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing() * 0.5));
+  }
+
+  /** Build every model again with today's method and settings. */
+  async refreshAll() {
+    for (const m of state.models.filter((q) => !q.imported)) await this.run(m, true);
   }
 
   /** The one block grid every column of the model is estimated on. */
   private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
     for (const { smp, s } of all) {
-      const pad = s.maxDist * 0.5;
+      const pad = s.maxDist; // room for all the ground within reach, so no side is cut flat
       for (let i = 0; i < smp.xs.length; i++) {
         minX = Math.min(minX, smp.xs[i] - pad); maxX = Math.max(maxX, smp.xs[i] + pad);
         minY = Math.min(minY, smp.ys[i] - pad); maxY = Math.max(maxY, smp.ys[i] + pad);
-        minZ = Math.min(minZ, smp.zs[i] - pad * 0.5);
+        minZ = Math.min(minZ, smp.zs[i] - pad);
       }
     }
     const maxZ = state.extent()!.maxZ + 2, imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
     let grid: GridDef;
     if (ref) {
-      // Exactly the imported model's blocks, cropped to the ground these holes can inform.
-      const span = (lo: number, hi: number, o: number, d: number, n: number): [number, number] => { const i0 = Math.max(0, Math.floor((lo - (o - d / 2)) / d)); return [o + i0 * d, Math.min(n, Math.ceil((hi - (o - d / 2)) / d)) - i0]; };
-      const [ox, nx] = span(minX, maxX, ref.ox, ref.dx, ref.nx), [oy, ny] = span(minY, maxY, ref.oy, ref.dy, ref.ny), [oz, nz] = span(minZ, maxZ, ref.oz, ref.dz, ref.nz);
-      if (nx < 1 || ny < 1 || nz < 1) return `These holes are outside ${imp!.name}. Choose another block size.`;
+      // The imported model's blocks, carried on past its edge where these holes reach further.
+      const side = (lo: number, hi: number, o: number, d: number): [number, number] => { const i0 = Math.floor((lo - (o - d / 2)) / d), i1 = Math.ceil((hi - (o - d / 2)) / d); return [o + i0 * d, i1 - i0]; };
+      const [ox, nx] = side(minX, maxX, ref.ox, ref.dx), [oy, ny] = side(minY, maxY, ref.oy, ref.dy), [oz, nz] = side(minZ, maxZ, ref.oz, ref.dz);
+      if (ox > ref.ox + ref.nx * ref.dx || oy > ref.oy + ref.ny * ref.dy || ox + nx * ref.dx < ref.ox || oy + ny * ref.dy < ref.oy) return `These holes are outside ${imp!.name}. Choose another block size.`;
       grid = { ox, oy, oz, nx, ny, nz, dx: ref.dx, dy: ref.dy, dz: ref.dz };
     } else {
       const own = p.blocks === 'size' ? Math.max(0.25, p.blockSize) : 0;
-      const size = own || Math.max(0.5, Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res]));
-      // A size the user typed starts on whole multiples, so benches and blocks line up.
-      const snap = (v: number) => (own ? Math.floor(v / own) * own : v);
+      const size = own || Math.max(0.5, Math.ceil(2 * Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res])) / 2); // to the next half metre
+      // Blocks start on whole multiples of their size, so benches and blocks line up.
+      const snap = (v: number) => Math.floor(v / size) * size;
       const x0 = snap(minX), y0 = snap(minY), z0 = snap(minZ);
       grid = { ox: x0 + size / 2, oy: y0 + size / 2, oz: z0 + size / 2, nx: Math.max(2, Math.ceil((maxX - x0) / size)), ny: Math.max(2, Math.ceil((maxY - y0) / size)), nz: Math.max(2, Math.ceil((maxZ - z0) / size)), dx: size, dy: size, dz: size };
     }
@@ -388,38 +408,37 @@ export class ModelPanel {
     return n > 3_000_000 ? `${(n / 1e6).toFixed(1)} million blocks is too many here. Use a larger block size.` : grid;
   }
 
-  private async run(m: ModelEntry): Promise<void> {
+  /** `quiet`: built in the background, so what is on screen stays. */
+  private async run(m: ModelEntry, quiet = false): Promise<void> {
     const p = this.plan(m);
     if (!state.project || !p.fields.length) return;
     if (this.running) this.cancelRun();
-    const all: { ref: string; f: FieldInfo; s: Settings; kind: Kind; smp: ReturnType<ModelPanel['samples']>; levels: number[] }[] = [];
+    const all: { ref: string; f: FieldInfo; s: Settings; kind: Kind; smp: ReturnType<ModelPanel['samples']> }[] = [];
     for (const ref of p.fields) {
       const f = state.field(ref)!, s = this.per(p, ref), kind = this.kindOf(ref);
-      const levels = kind === 'grade' ? [...new Set(state.materials(ref).breaks.filter((v) => Number.isFinite(v) && v > 0))].sort((a, b) => a - b) : [];
-      if (kind === 'grade' && !levels.length) { toast(`Add at least one cut-off for ${f.label}`, 'error'); return; }
       const smp = this.samples(ref, s.composite, kind === 'grade' ? 'numeric' : 'categorical', p.holePrefix);
       if (smp.vals.length < LEAST) { toast(`Not enough ${f.label} samples${p.holePrefix ? ` in holes that start with "${p.holePrefix}"` : ''}. Untick it, or use more holes.`, 'error', 6000); return; }
-      if (!s.anisoSet) this.autoFit(ref, s, p.holePrefix, true);
-      all.push({ ref, f, s, kind, smp, levels });
+      if (!s.anisoSet && kind === 'geology') s.aniso = this.shape(ref, s, p.holePrefix);
+      all.push({ ref, f, s, kind, smp });
     }
     const grid = this.gridFor(p, all);
     if (typeof grid === 'string') { toast(grid, 'error', 7000); return; }
     const { nx, ny, nz } = grid, surface = new Float32Array(nx * ny);
     for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(grid.ox + ix * grid.dx, grid.oy + iy * grid.dy);
-    const made: ModelAttr[] = [], t0 = performance.now();
+    const shown = m.meta?.field, made: ModelAttr[] = [], t0 = performance.now();
     try {
-      for (const [n, { ref, f, s, kind, smp, levels }] of all.entries()) {
-        const { composites: _c, made: _m, ...how } = s, sum = smp.vals.reduce((a, v, i) => a + v * ((i % 97) + 1), 0);
-        const sign = JSON.stringify([how, grid, levels, smp.cats, smp.vals.length, sum, surface.reduce((a, v) => a + v, 0)]), had = m.attrs.find((a) => a.meta.field === ref);
+      for (const [n, { ref, f, s, kind, smp }] of all.entries()) {
+        const { composites: _c, made: _m, aniso, ...how } = s, sum = smp.vals.reduce((a, v, i) => a + v * ((i % 97) + 1), 0);
+        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, sum, surface.reduce((a, v) => a + v, 0)]), had = m.attrs.find((a) => a.meta.field === ref);
         if (had && s.made === sign && all.length > 1) { made.push(had); continue; } // nothing changed for this column
         const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '', sorted = Array.from(smp.vals).sort((a, b) => a - b);
         const req: ModelRequest = {
-          kind, method: s.method, xs: smp.xs, ys: smp.ys, zs: smp.zs, values: smp.vals, categories: smp.cats, grid: { ...grid }, aniso: { ...s.aniso },
-          neighbours: s.neighbours, power: s.power, maxDist: s.maxDist,
+          kind, method: s.method, xs: smp.xs, ys: smp.ys, zs: smp.zs, values: smp.vals, categories: smp.cats, grid: { ...grid }, aniso: kind === 'grade' && !s.anisoSet ? null : { ...aniso },
+          neighbours: s.neighbours, perHole: kind === 'grade' ? s.perHole ?? 3 : undefined, power: s.power, maxDist: s.maxDist,
           topCut: kind === 'grade' && s.topCut ? sorted[Math.floor(sorted.length * 0.995)] : null,
-          surface: surface.slice(), isoLevels: levels, smooth: s.smooth,
+          surface: surface.slice(), isoLevels: [], smooth: s.smooth,
           geoMethod: kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
-          hole: kind === 'geology' ? smp.hole : undefined,
+          hole: smp.hole, implicitReach: 3.75,
           contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
         };
         const count = smp.vals.length;
@@ -431,6 +450,7 @@ export class ModelPanel {
         const result = await job.promise;
         if (this.running !== mine) return; // cancelled meanwhile
         s.composites = count; s.made = sign;
+        if (result.aniso) s.aniso = result.aniso;
         made.push({ kind, result, meta: { field: ref, label: f.label, unit: f.unit, sg: 0, method: kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' } });
       }
     } catch (err) {
@@ -444,6 +464,7 @@ export class ModelPanel {
     if (m === this.draft) { state.models.push(m); this.draft = null; } else if (!state.models.includes(m)) return; // deleted meanwhile
     m.attrs = made;
     m.summary = `Built from your holes${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
+    if (quiet) { useAttr(m, shown); state.emit('model'); state.emit('style'); return; }
     useAttr(m, this.cur);
     this.open = m.id;
     state.showModel(m.id);
@@ -457,7 +478,7 @@ export class ModelPanel {
     el.append(h('div', { class: 'hint' }, `${meta.method}, ${(g.nx * g.ny * g.nz).toLocaleString('en-US')} blocks of ${fmt(g.dx, 1)} m, ${s.composites.toLocaleString('en-US')} composites`));
     if (r.kind === 'grade') {
       const bv = g.dx * g.dy * g.dz;
-      const cuts = r.meshes.map((x) => parseFloat(x.label));
+      const cuts = state.materials(meta.field).breaks;
       const rows = cuts.map((c) => {
         let n = 0, sum = 0;
         for (let i = 0; i < r.values.length; i++) { const v = r.values[i]; if (v >= c) { n++; sum += v; } }
@@ -478,7 +499,7 @@ export class ModelPanel {
     el.append(
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn small', onclick: () => download(`block_model_${safe}.csv`, blockModelCsv(m.attrs.map((q) => ({ name: columnOf(q.meta.field), result: q.result })))) }, 'Block model CSV'),
-        h('button', { class: 'btn small', onclick: () => download(`${safe}_${columnOf(meta.field)}.obj`.replace(/[^\w.\-]+/g, '_'), meshesObj(r), 'text/plain') }, `${columnOf(meta.field)} solids OBJ`),
+        h('button', { class: 'btn small', onclick: () => download(`${safe}_${columnOf(meta.field)}.obj`.replace(/[^\w.\-]+/g, '_'), meshesObj(r.kind === 'geology' ? r : { ...r, meshes: classSolids(r, state.materials(meta.field).breaks).map((q, i) => ({ ...q, label: state.materials(meta.field).names[i] })) }), 'text/plain') }, `${columnOf(meta.field)} solids OBJ`),
       ),
       h('div', { class: 'disclaimer' }, 'Visual model for interpretation only, not a Mineral Resource estimate.'),
     );

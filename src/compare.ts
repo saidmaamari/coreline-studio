@@ -69,8 +69,9 @@ export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.ar
   const box = (m: ModelEntry) => { const g = m.result!.grid; return [g.ox - g.dx / 2, g.oy - g.dy / 2, g.ox + (g.nx - 0.5) * g.dx, g.oy + (g.ny - 0.5) * g.dy]; };
   const p = box(a), q = box(b);
   const x0 = Math.max(p[0], q[0]), y0 = Math.max(p[1], q[1]), x1 = Math.min(p[2], q[2]), y1 = Math.min(p[3], q[3]);
-  if (x1 <= x0 || y1 <= y0) return null;
-  return { areas: [{ id: '*', name: 'Where both models overlap', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }], whole: true, label: 'Where both models overlap' };
+  const tall = (m: ModelEntry) => { const g = m.result!.grid; return [g.oz - g.dz / 2, g.oz + (g.nz - 0.5) * g.dz]; }, [za, zb] = [tall(a), tall(b)], lo = Math.max(za[0], zb[0]), hi = Math.min(za[1], zb[1]);
+  if (x1 <= x0 || y1 <= y0 || hi <= lo) return null;
+  return { areas: [{ id: '*', name: 'Where both models overlap', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], lo, hi }], whole: true, label: 'Where both models overlap' };
 }
 
 export const source = (m: ModelEntry): BlockSource => ({ grid: m.result!.grid, values: m.result!.values, density: m.density });

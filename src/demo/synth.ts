@@ -16,8 +16,8 @@ function mulberry32(seed: number) {
   };
 }
 
-const E0 = 432000;
-const N0 = 2621000;
+export const E0 = 432000;
+export const N0 = 2621000;
 
 function topo(u: number, v: number): number {
   return 430 + 22 * Math.sin(u / 170) + 14 * Math.cos(v / 130) - 0.04 * v + 6 * Math.sin((u + v) / 60);
@@ -45,7 +45,8 @@ const SHOOTS = [
 ];
 const STRIKE = (50 * Math.PI) / 180, SLOPE = 1 / Math.tan((68 * Math.PI) / 180);
 
-function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number } {
+/** True rock and grade at a point of the made-up deposit, in metres from its centre. */
+export function geology(u: number, v: number, w: number, noise: number): { lith: string; weath: string; cu: number; au: number; mo: number } {
   const dbs = topo(u, v) - w;
   const depthC = TOP_C - w;
   // Diorite stock with an uneven contact, plunging NE
@@ -98,7 +99,7 @@ function geology(u: number, v: number, w: number, noise: number): { lith: string
 }
 
 /** Raised when the demo deposit changes, so saved demo projects can be brought up to date. */
-export const DEMO_VERSION = 4;
+export const DEMO_VERSION = 5;
 
 export function buildDemoProject(): Project {
   const rnd = mulberry32(1234);
@@ -200,15 +201,15 @@ export function buildDemoProject(): Project {
   p.tables = [tA, tL];
   p.mapLayers = demoMapLayers();
   p.structures = demoStructures(p);
-  p.models = [demoReserve()];
+  p.models = [demoReserve(p)];
   p.style.categoryColors = {
     'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
   };
   p.style.numericRanges = {
     'assays::Cu_pct': { min: 0.02, max: 2, log: true, ramp: 'geo', breaks: [0.3, 0.6, 1], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
-    'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo' },
-    'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis' },
+    'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo', breaks: [0.2, 0.4, 0.8], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
+    'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis', breaks: [30, 50, 70], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
     'model::RQD': { min: 0, max: 100, log: false, ramp: 'viridis', mode: 'classes', breaks: [25, 50, 75], colors: ['#c0504d', '#e0a03c', '#8fbf5a', '#3f8f6a'], names: ['Very poor', 'Poor', 'Fair', 'Good'] },
   };
   return p;
@@ -253,15 +254,27 @@ export function demoQcCsv(p: Project): string {
 
 /**
  * A made-up reserve model on 5 m blocks: the same deposit as an earlier, wider-spaced estimate would see it (smoother and slightly shifted).
+ * Blocks exist only within reach of the drill holes, so its edge follows the drilling instead of a box.
  * It holds several columns, as real ones do. RQD is in this model only, so it cannot be compared with a model built from the holes.
  */
-export function demoReserve() {
-  const d = 5, nx = 88, ny = 80, nz = 28, u0 = -220, v0 = -200, w0 = 300, n = nx * ny * nz, LITH = ['AND', 'DIO', 'BX', 'DYK', 'SED', 'OVB'], WEATH = ['OX', 'TR', 'FR'];
+export function demoReserve(p: Pick<Project, 'collars' | 'surveys'>) {
+  const d = 5, nx = 120, ny = 120, nz = 39, u0 = -300, v0 = -300, w0 = 270, n = nx * ny * nz, LITH = ['AND', 'DIO', 'BX', 'DYK', 'SED', 'OVB'], WEATH = ['OX', 'TR', 'FR'];
   const num = () => new Float32Array(n).fill(NaN), cus = num(), aus = num(), mos = num(), rqd = num(), density = num(), lith = new Float32Array(n).fill(-1), weath = new Float32Array(n).fill(-1);
+  // Blocks within 48 m of a hole, the reach a model built here has
+  const known = new Uint8Array(n), R = 48, q0 = Math.ceil(R / d);
+  for (const path of desurveyAll(p.collars, p.surveys).values()) for (let m = 0; m <= path.depth; m += 10) {
+    const q = positionAt(path, m), a = q.x - E0 - u0, b = q.y - N0 - v0, c = q.z - w0, i0 = Math.floor(a / d), j0 = Math.floor(b / d), k0 = Math.floor(c / d);
+    for (let k = Math.max(0, k0 - q0); k <= Math.min(nz - 1, k0 + q0); k++) for (let j = Math.max(0, j0 - q0); j <= Math.min(ny - 1, j0 + q0); j++) {
+      const rest = R * R - ((k + 0.5) * d - c) ** 2 - ((j + 0.5) * d - b) ** 2;
+      if (rest <= 0) continue;
+      const w = Math.sqrt(rest), i1 = Math.max(0, Math.ceil((a - w) / d - 0.5)), i2 = Math.min(nx - 1, Math.floor((a + w) / d - 0.5));
+      if (i2 >= i1) known.fill(1, (k * ny + j) * nx + i1, (k * ny + j) * nx + i2 + 1);
+    }
+  }
   const at3 = (v: number) => Math.round(v * 1000) / 1000;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
-    if (w > topo(u, v)) continue;
+    if (!known[(k * ny + j) * nx + i] || w > topo(u, v)) continue;
     let cu = 0, au = 0, mo = 0;
     for (const [a, b, c] of [[3, -3, 0], [-3, 3, 0], [2, 2, 3], [-2, -2, -3]]) { const q = geology(u + a - 3, v + b + 2, Math.min(w + c, topo(u, v) - 1), 0); cu += q.cu / 4; au += q.au / 4; mo += q.mo / 4; }
     const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);

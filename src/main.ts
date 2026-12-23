@@ -2,7 +2,7 @@ import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
 
 initTheme();
-import { buildDemoProject, demoReserve, DEMO_VERSION } from './demo/synth';
+import { buildDemoProject, DEMO_VERSION } from './demo/synth';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
 import { state, type ModelEntry } from './state';
 import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
@@ -447,9 +447,11 @@ async function loadDemo() {
 
 /** Demo projects saved before the deposit was redrawn get the new data; anything the user added stays. */
 async function renewDemo(old: Project): Promise<Project> {
-  if (old.demoVersion === 3) { // same holes; only the reserve model has gained gold, rock types and more
-    old.models = [demoReserve(), ...((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve')];
-    old.style.numericRanges['model::RQD'] ??= buildDemoProject().style.numericRanges['model::RQD'];
+  if (old.demoVersion === 3 || old.demoVersion === 4) { // same holes; the reserve model and the way models are built are better
+    const fresh = buildDemoProject(), now = fresh.style.numericRanges, had = old.style.numericRanges;
+    old.models = [fresh.models![0], ...((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve')];
+    had['model::RQD'] ??= now['model::RQD'];
+    for (const f of ['assays::Au_ppm', 'assays::Mo_ppm']) if (!had[f]?.breaks || (had[f].breaks!.length === 2 && (had[f].names ?? []).join() === 'Waste,Low grade,High grade')) had[f] = now[f]; // cut-offs nobody chose
     old.demoVersion = DEMO_VERSION;
     await saveProject(old);
     return old;
@@ -466,7 +468,7 @@ async function renewDemo(old: Project): Promise<Project> {
 async function openProject(id: string) {
   const p = await loadProject(id);
   if (!p) { toast('Project not found', 'error'); return; }
-  if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo reserve model now holds copper, gold, rock types and more', 'ok', 6000); return; }
+  if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo was updated with a more accurate reserve model', 'ok', 6000); void modelPanel.refreshAll(); return; }
   state.setProject(p);
 }
 

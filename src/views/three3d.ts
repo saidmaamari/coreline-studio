@@ -13,7 +13,8 @@ import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
-import { surfaceNets, type ModelResult } from '../model/engine';
+import type { ModelResult } from '../model/engine';
+import { classSolids } from './shells';
 import { demSample, layerBounds, projectDem } from '../core/layers';
 import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
@@ -656,7 +657,7 @@ export class ThreeView {
       // A cut level is shown as filled blocks; shells cut that thin would only be outlines.
       const cut = !!this.band();
       const list = cut ? [] : displayMeshes(r, meta.field);
-      const nShell = list.length;
+      const nShell = list.length, ore = list.some((m) => m.shown && !m.below);
       list.forEach((m, i) => {
         if (!m.indices.length) return;
         const g = new THREE.BufferGeometry();
@@ -664,7 +665,8 @@ export class ThreeView {
         g.setIndex(new THREE.BufferAttribute(m.indices, 1));
         g.translate(-this.origin.x, -this.origin.y, -this.origin.z);
         g.computeVertexNormals();
-        const op = m.below ? this.opacity * 0.4 : r.kind === 'grade' ? Math.min(1, this.opacity * (0.45 + 0.55 * ((i + 1) / nShell))) : this.opacity;
+        // Waste is only a hint around the ore. On its own it stays see-through, so the gaps left by the ore can be seen.
+        const op = m.below ? this.opacity * (ore ? 0.12 : 0.4) : r.kind === 'grade' ? Math.min(1, this.opacity * (0.45 + 0.55 * ((i + 1) / nShell))) : this.opacity;
         const mat = new THREE.MeshStandardMaterial({
           color: new THREE.Color(m.hex), roughness: 0.65, metalness: 0.05, transparent: op < 1, opacity: op,
           side: THREE.DoubleSide, depthWrite: op >= 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: 1,
@@ -1009,32 +1011,14 @@ export class ThreeView {
   }
 }
 
-interface DisplayMesh { shown: boolean; key: string; text: string; hex: string; below: boolean; positions: Float32Array; indices: Uint32Array }
-const envelopeCache = new WeakMap<ModelResult, { positions: Float32Array; indices: Uint32Array }>();
+interface DisplayMesh { shown: boolean; key: string; hex: string; below: boolean; positions: Float32Array; indices: Uint32Array }
 
-/**
- * Meshes to draw for a model. Grade models also get the "below lowest cut-off" body:
- * the outline of every block the model estimated, so low grades are shown too.
- */
+/** Solids to draw for a model: one per rock unit, or one per material class. */
 function displayMeshes(r: ModelResult, field: string): DisplayMesh[] {
-  const unit = state.field(field)?.unit ?? '';
-  const hexOf = (v: number) => { const rgb = state.colorOf(field, v); return rgb ? rgbToHex(rgb) : '#999999'; };
-  if (r.kind === 'geology') return r.meshes.map((m) => ({ shown: state.classShown(field, m.label), key: m.label, text: m.label, hex: state.project?.style.categoryColors[field]?.[m.label] ?? '#999999', below: false, positions: m.positions, indices: m.indices }));
-  if (!r.meshes.length) return []; // imported models are drawn as blocks
-  const out: DisplayMesh[] = [];
-  const levels = r.meshes.map((m) => parseFloat(m.label)).filter(Number.isFinite);
-  const lowest = levels.length ? Math.min(...levels) : NaN;
-  let env = envelopeCache.get(r);
-  if (!env) {
-    const f = new Float32Array(r.values.length);
-    for (let i = 0; i < f.length; i++) f[i] = Number.isNaN(r.values[i]) ? -1 : 1;
-    env = surfaceNets(f, r.grid, 2);
-    envelopeCache.set(r, env);
-  }
-  out.push({ shown: state.classShown(field, 0), key: '__below', text: Number.isFinite(lowest) ? `< ${lowest} ${unit} (rest of model)` : 'All modelled', hex: hexOf(Number.isFinite(lowest) ? lowest * 0.5 : 0), below: true, ...env });
-  const br = state.materials(field).breaks;
-  for (const m of r.meshes) out.push({ shown: state.classShown(field, Math.max(1, br.indexOf(parseFloat(m.label)) + 1)), key: m.label, text: `≥ ${m.label} ${unit}`, hex: hexOf(parseFloat(m.label)), below: false, positions: m.positions, indices: m.indices });
-  return out;
+  if (r.kind === 'geology') return r.meshes.map((m) => ({ shown: state.classShown(field, m.label), key: m.label, hex: state.project?.style.categoryColors[field]?.[m.label] ?? '#999999', below: false, positions: m.positions, indices: m.indices }));
+  if (state.activeModel()?.imported) return []; // imported models are drawn as blocks
+  const { breaks, colors } = state.materials(field);
+  return classSolids(r, breaks).map((m, i) => ({ shown: state.classShown(field, i), key: String(i), hex: colors[i], below: i === 0, positions: m.positions, indices: m.indices }));
 }
 
 export function niceStep(raw: number): number {
