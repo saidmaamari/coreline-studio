@@ -9,6 +9,9 @@ import { state } from '../state';
 import { cursor } from '../ui/cursor';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
+import { MOVE_KEY, moveKey, selectCursor } from '../ui/move';
+import { gradeAt } from './blockDraw';
+import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
 import { surfaceNets, type ModelResult } from '../model/engine';
 import { demSample, layerBounds, projectDem } from '../core/layers';
@@ -68,7 +71,7 @@ export class ThreeView {
       this.host,
       h('div', { class: 'nav-stack' }, this.cube.el,
         h('div', { class: 'nav-col' },
-          nav('iso', 'Angled view', 'Look at everything from a corner.', () => this.viewPreset('iso')),
+          nav('iso', 'Angled view', `Look at everything from a corner. To turn the view, hold the mouse wheel or ${MOVE_KEY} and drag. Add Shift to slide it.`, () => this.viewPreset('iso')),
           nav('fit', 'Fit', 'Bring everything back into view.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(0.75)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(1.333)))),
@@ -118,6 +121,11 @@ export class ThreeView {
     this.labels.domElement.className = 'label-layer';
     this.host.append(this.labels.domElement);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // The pointer selects. The wheel, or the move key with the left button, turns the view; with Shift added, or the right button, it slides.
+    // The controls swap turning and sliding when a modifier is held, so the left button is set to the opposite.
+    this.controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN };
+    selectCursor(this.host);
+    this.host.addEventListener('pointerdown', (e) => { if (e.button === 0) this.controls!.mouseButtons.LEFT = moveKey(e) ? (e.shiftKey ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN) : null; }, true);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
@@ -652,36 +660,47 @@ export class ThreeView {
     const V = r.values, sx = 1, sy = g.nx, sz = g.nx * g.ny;
     const band = this.band();
     const k0 = band ? Math.max(0, Math.floor((band.lo - (g.oz - g.dz / 2)) / g.dz + 1e-6)) : 0, k1 = band ? Math.min(g.nz - 1, Math.ceil((band.hi - (g.oz - g.dz / 2)) / g.dz - 1e-6) - 1) : g.nz - 1;
-    // Waste would hide the ore, so blocks below the first cut-off only appear once the view is cut to a level.
+    // Whole model: richer material is solid and poorer material is glass around it, so the ore inside shows. Cut to a level: all solid.
     const geo = r.kind === 'geology', unit = state.project?.style.categoryColors[meta.field] ?? {};
     const { breaks, colors } = geo ? { breaks: [], colors: r.categories.map((c) => unit[c] ?? '#999999') } : state.materials(meta.field);
-    const on = colors.map((_, i) => state.classShown(meta.field, geo ? r.categories[i] : i) && (geo || i > 0 || !!band));
+    const n = colors.length, on = colors.map((_, i) => state.classShown(meta.field, geo ? r.categories[i] : i));
     const cls = (v: number) => { if (geo) return v; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return i; };
-    const solid = (v: number) => !Number.isNaN(v) && on[cls(v)];
-    // Only blocks with an open side can be seen; skipping the rest keeps big models smooth.
-    const seenFrom = (i: number, ix: number, iy: number, iz: number) => ix === 0 || iy === 0 || iz === k0 || ix === g.nx - 1 || iy === g.ny - 1 || iz === k1
-      || !solid(V[i - sx]) || !solid(V[i + sx]) || !solid(V[i - sy]) || !solid(V[i + sy]) || !solid(V[i - sz]) || !solid(V[i + sz]) || this.clipCorridor;
-    let count = 0;
-    for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) if (solid(V[i]) && seenFrom(i, ix, iy, iz)) count++;
-    const maxN = 250000;
-    const stride = count > maxN ? Math.ceil(count / maxN) : 1;
-    const box = new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94);
-    const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial({ clippingPlanes: this.clipPlanes }), Math.ceil(count / stride));
+    const alpha = (c: number) => (band || geo || c === n - 1 ? 1 : c === 0 ? 0.07 : 0.14 + 0.5 * ((c - 1) / Math.max(1, n - 2)));
+    // Class of every block, -1 for empty or hidden.
+    const K = new Int16Array(V.length);
+    for (let i = k0 * sz; i < (k1 + 1) * sz; i++) { const c = Number.isNaN(V[i]) || V[i] < 0 && geo ? -1 : cls(V[i]); K[i] = c >= 0 && on[c] ? c : -1; }
+    // Only blocks touching something else can be seen; skipping the rest keeps big models smooth. Glass needs its edge against richer blocks left out.
+    const open = (i: number, c: number) => (alpha(c) < 1 ? K[i] < c : K[i] < 0 || alpha(K[i]) < 1);
+    const seenFrom = (i: number, c: number, ix: number, iy: number, iz: number) => ix === 0 || iy === 0 || iz === k0 || ix === g.nx - 1 || iy === g.ny - 1 || iz === k1
+      || open(i - sx, c) || open(i + sx, c) || open(i - sy, c) || open(i + sy, c) || open(i - sz, c) || open(i + sz, c) || (this.clipCorridor && alpha(c) === 1);
+    const list: number[][] = colors.map(() => []);
+    for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) { const c = K[i]; if (c >= 0 && seenFrom(i, c, ix, iy, iz)) list[c].push(i); }
+    const total = list.reduce((q, l) => q + l.length, 0), stride = Math.max(1, Math.ceil(total / 250000));
     const m4 = new THREE.Matrix4();
-    const pal = colors.map((q) => new THREE.Color(q));
-    let k = 0, seen = 0;
-    for (let iz = k0; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++) {
-      const i = (iz * g.ny + iy) * g.nx + ix, v = V[i];
-      if (!solid(v) || !seenFrom(i, ix, iy, iz)) continue;
-      if (seen++ % stride) continue;
-      m4.makeTranslation(g.ox + ix * g.dx - this.origin.x, g.oy + iy * g.dy - this.origin.y, g.oz + iz * g.dz - this.origin.z);
-      inst.setMatrixAt(k, m4);
-      inst.setColorAt(k, pal[cls(v)]);
-      k++;
+    const sizes = { solid: new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94), glass: new THREE.BoxGeometry(g.dx, g.dy, g.dz) };
+    for (let c = n - 1; c >= 0; c--) {
+      const a = alpha(c), ids = list[c], count = Math.ceil(ids.length / stride);
+      if (!count) continue;
+      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: this.clipPlanes, transparent: a < 1, opacity: a });
+      const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);
+      for (let k = 0; k < count; k++) {
+        const i = ids[k * stride], iz = Math.floor(i / sz), iy = Math.floor((i - iz * sz) / sy), ix = i - iz * sz - iy * sy;
+        m4.makeTranslation(g.ox + ix * g.dx - this.origin.x, g.oy + iy * g.dy - this.origin.y, g.oz + iz * g.dz - this.origin.z);
+        inst.setMatrixAt(k, m4);
+      }
+      inst.name = '__blocks';
+      inst.userData.faint = a < 0.1;
+      inst.renderOrder = 40 + (n - c) * 2;
+      if (a < 1) {
+        // First only depth, then colour: every class shows one clean skin instead of stacked faces.
+        const depth = new THREE.InstancedMesh(sizes.glass, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, clippingPlanes: this.clipPlanes }), count);
+        depth.instanceMatrix = inst.instanceMatrix;
+        depth.name = '__depth';
+        depth.renderOrder = inst.renderOrder - 1;
+        this.modelGroup.add(depth);
+      }
+      this.modelGroup.add(inst);
     }
-    inst.count = k;
-    inst.name = '__blocks';
-    this.modelGroup.add(inst);
   }
 
   private buildSectionPlane() {
@@ -841,21 +860,44 @@ export class ThreeView {
   }
 
   private downAt: { x: number; y: number } | null = null;
-  private onPointerDown(e: PointerEvent) { this.downAt = { x: e.clientX, y: e.clientY }; }
+  private onPointerDown(e: PointerEvent) { this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; }
   private onPointerUp(e: PointerEvent) {
     if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 4) return;
     this.pick(e);
   }
 
+  /** No hole under the pointer: try the model, and show the block that was clicked. */
+  private pickBlock(ray: THREE.Raycaster, px: number, py: number) {
+    this.infoEl.classList.add('hidden');
+    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint);
+    const hit = ray.intersectObjects(seen, false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= -0.05));
+    if (!hit || !m?.result || !m.meta) { state.select(null); return; }
+    state.selectedHole = null;
+    state.emit('selection');
+    state.setTarget({ kind: 'model', id: m.id });
+    const q = hit.point.clone().addScaledVector(ray.ray.direction, m.result.grid.dz * 0.05);
+    const x = q.x + this.origin.x, y = q.y + this.origin.y, z = q.z / this.exag + this.origin.z, v = gradeAt(m, x, y, z);
+    const lines: Node[] = [h('b', null, m.name)];
+    if (v !== null) {
+      const mat = m.kind === 'grade' ? state.materials(m.meta.field) : null;
+      lines.push(h('div', null, mat ? `${mat.names[classOf(mat.breaks, v)]}, ${v.toFixed(3)} ${m.meta.unit}` : m.result.categories[v] ?? ''));
+    }
+    lines.push(h('div', null, `X ${x.toFixed(1)}  Y ${y.toFixed(1)}  Z ${z.toFixed(1)}`));
+    this.infoEl.replaceChildren(...lines);
+    this.infoEl.style.left = `${px + 12}px`;
+    this.infoEl.style.top = `${py + 12}px`;
+    this.infoEl.classList.remove('hidden');
+  }
+
   private pick(e: PointerEvent) {
-    if (!this.renderer || !this.tubeMesh) return;
+    if (!this.renderer) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
-    const hits = ray.intersectObject(this.tubeMesh, false).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
+    const hits = (this.tubeMesh ? ray.intersectObject(this.tubeMesh, false) : []).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
     if (!hits.length || hits[0].faceIndex === undefined || hits[0].faceIndex === null) {
-      this.infoEl.classList.add('hidden');
+      this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top);
       return;
     }
     const seg = this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))];

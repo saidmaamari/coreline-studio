@@ -237,8 +237,7 @@ details.aniso summary { cursor: pointer; font-size: 11.5px; color: var(--text-2)
 
 /* Section & log */
 .canvas-host { flex: 1; position: relative; min-height: 0; overflow: hidden; background: var(--bg-3d); }
-.section-canvas, .log-canvas { display: block; cursor: grab; }
-.section-canvas:active { cursor: grabbing; }
+.section-canvas, .log-canvas { display: block; }
 .log-main { flex: 1; display: flex; min-height: 0; }
 .log-main .canvas-host { flex: 1; }
 .log-side { width: 300px; border-left: 1px solid var(--line); padding: 12px 14px; overflow-y: auto; background: var(--bg-2); }
@@ -767,3 +766,12 @@ button.caret { cursor: pointer; } button.caret:hover { color: var(--text); }
 .no-tick { width: 13px; flex: none; }
 .name-layers .field { margin: 12px 0 0; } .name-layers input { width: 100%; }
 .import-card .inline select { max-width: 210px; }
+
+/* The pointer selects; the wheel or the move key turns it into the move tool. */
+:root { --pick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' fill='none'%3E%3Cg stroke='%2310151c' stroke-width='3'%3E%3Cpath d='M16 3v10M16 19v10M3 16h10M19 16h10'/%3E%3Crect x='13' y='13' width='6' height='6'/%3E%3C/g%3E%3Cg stroke='%23ffffff' stroke-width='1.2'%3E%3Cpath d='M16 3v10M16 19v10M3 16h10M19 16h10'/%3E%3Crect x='13' y='13' width='6' height='6'/%3E%3C/g%3E%3C/svg%3E") 16 16, crosshair; }
+:root[data-theme='light'] { --pick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' fill='none'%3E%3Cg stroke='%23ffffff' stroke-width='3'%3E%3Cpath d='M16 3v10M16 19v10M3 16h10M19 16h10'/%3E%3Crect x='13' y='13' width='6' height='6'/%3E%3C/g%3E%3Cg stroke='%2317202a' stroke-width='1.2'%3E%3Cpath d='M16 3v10M16 19v10M3 16h10M19 16h10'/%3E%3Crect x='13' y='13' width='6' height='6'/%3E%3C/g%3E%3C/svg%3E") 16 16, crosshair; }
+.pick-area, .pick-area.leaflet-grab, .pick-area .leaflet-interactive, .pick-area .leaflet-marker-icon { cursor: var(--pick); }
+.pick-area .sec-handle, .pick-area .planned-hole.leaflet-marker-draggable { cursor: move; }
+.pick-area .sec-handle.side { cursor: ew-resize; }
+body.move-key .pick-area, body.move-key .pick-area * { cursor: grab !important; }
+.pick-area.moving, .pick-area.moving *, body.move-key .pick-area.moving * { cursor: grabbing !important; }

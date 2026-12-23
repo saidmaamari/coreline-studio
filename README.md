@@ -23,6 +23,7 @@ Then either click **Explore the demo project** or **Import my data** (or drag fi
 | **Intercepts** | Significant-intercept calculator (cut-off, min length, max internal dilution, "including" higher grade) → `12m @ 1.24 % from 48m, incl. …`. CSV export. |
 | **One window** | Tools as icons under six headings on top (Project, Explore, Model, Mine, Share, View), each with a tooltip. Everything in the project as a layer list on the left, with ticks, colours and the settings of the selected layer. The open tool on the right. |
 | **Level bar** | At the bottom: X, Y, Z and the block grade under the pointer, the bench list, its flitches once a bench is picked, arrows (or Page Up / Page Down) to step by the metres you set, and the 3D cut. |
+| **Pointer** | The pointer is a selection cross. Hold the mouse wheel, or Cmd (Ctrl on Windows), and drag to move or turn the view; add Shift in 3D to slide it. Scroll to zoom. |
 | **Delete and undo** | Delete or Backspace removes whatever is selected: section line, area, planned hole, layer or model. Drill holes ask first. Ctrl/Cmd+Z, or the Undo button, brings it back. |
 | **Project settings** | Coordinate system, bench height, flitches and their names, planned hole and dig block names, company and author for map sheets, theme. |
 | **Place holes** | Click the map to place holes, drag to move them, or fill an area with a pattern. Export collar and survey CSV with either dip sign. |

@@ -9,6 +9,7 @@ import { state } from '../state';
 import { h, toast } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
+import { isMove, MOVE_KEY, selectCursor } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { DemLayer, LinesLayer } from '../core/types';
@@ -52,11 +53,16 @@ export class PlanView {
     this.el = h('div', { class: 'view plan-view' },
       h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
         h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
-          nav('fit', 'Fit', 'Bring all holes back into view.', () => this.fit()),
+          nav('fit', 'Fit', `Bring all holes back into view. To move the map, hold the mouse wheel or ${MOVE_KEY} and drag.`, () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
     );
+    selectCursor(this.mapEl, () => !this.isDrawing);
+    // Leaflet drags with the left button; only let it when the press means "move".
+    const wrap = this.mapEl.parentElement!;
+    wrap.addEventListener('mousedown', (e) => { if (isMove(e)) this.map?.dragging.enable(); else this.map?.dragging.disable(); }, true);
+    wrap.addEventListener('touchstart', () => { if (!this.isDrawing) this.map?.dragging.enable(); }, { capture: true, passive: true });
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
     state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); });
     state.on('selection', () => this.draw());
@@ -551,13 +557,12 @@ export class PlanView {
     this.preview = null;
     this.say(null);
     this.mapEl.style.cursor = '';
-    this.map?.dragging.enable();
     this.onDrawing();
   }
 
   private bindDrawing(map: L.Map) {
     map.on('mousedown', (e: L.LeafletMouseEvent) => {
-      if (!this.isDrawing) return;
+      if (!this.isDrawing || isMove(e.originalEvent)) return;
       this.dragStart = e.latlng;
       this.preview = L.polyline([e.latlng, e.latlng], { renderer: this.renderer, color: cssVar('--c-section'), weight: 2, dashArray: '6 4', interactive: false }).addTo(map);
     });

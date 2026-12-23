@@ -38,10 +38,10 @@ function bumps(x: number, y: number, z: number, size: number, seed: number): num
 
 /** Mineralised shoots: long, narrow and steep, with barren rock between them. Metres; `across` is the position at surface. */
 const SHOOTS = [
-  { across: -4, along: 10, length: 205, depth: 330, half: 17, grade: 1.75 },
-  { across: 62, along: -70, length: 120, depth: 230, half: 10, grade: 1.15 },
-  { across: -72, along: 85, length: 115, depth: 210, half: 9, grade: 1.3 },
-  { across: 24, along: 165, length: 70, depth: 170, half: 7, grade: 0.95 },
+  { across: -4, along: 10, length: 205, depth: 330, half: 13, grade: 1.3 },
+  { across: 62, along: -70, length: 120, depth: 230, half: 8, grade: 0.85 },
+  { across: -72, along: 85, length: 115, depth: 210, half: 8, grade: 1.0 },
+  { across: 24, along: 165, length: 70, depth: 170, half: 6, grade: 0.75 },
 ];
 const STRIKE = (50 * Math.PI) / 180, SLOPE = 1 / Math.tan((68 * Math.PI) / 180);
 
@@ -68,9 +68,9 @@ function geology(u: number, v: number, w: number, noise: number): { lith: string
     const off = Math.abs(across - s.across);
     halo = Math.max(halo, 0.13 * Math.exp(-off / 22) * Math.min(1, taper + 0.6));
     if (off > s.half * 3.5 || taper <= 0) return; // too far out to carry ore
-    const half = Math.max(0.5, s.half * Math.sqrt(Math.max(0, taper)) * (1 + 0.75 * bumps(along, 0, w, 48, 10 + i))); // pinch and swell
-    const shoot = Math.exp(-((off / half) ** 1.9));
-    ore = Math.max(ore, s.grade * shoot * Math.exp(0.75 * bumps(u, v, w, 26, 20 + i)));
+    const half = Math.max(0.5, s.half * Math.sqrt(Math.max(0, taper)) * (1 + 0.95 * bumps(along, 0, w, 42, 10 + i))); // pinch and swell
+    const shoot = Math.exp(-((off / half) ** 2.1));
+    ore = Math.max(ore, s.grade * shoot * Math.exp(0.95 * bumps(u, v, w, 26, 20 + i)));
     if (i === 0) core = shoot;
   });
   const inBx = core > 0.72 && bumps(u, v, w, 60, 4) > -0.15;
@@ -96,6 +96,9 @@ function geology(u: number, v: number, w: number, noise: number): { lith: string
   const mo = 4 + (inPorph ? 22 : 3) + 60 * Math.min(1, ore);
   return { lith, weath, cu, au, mo };
 }
+
+/** Raised when the demo deposit changes, so saved demo projects can be brought up to date. */
+export const DEMO_VERSION = 3;
 
 export function buildDemoProject(): Project {
   const rnd = mulberry32(1234);
@@ -170,6 +173,7 @@ export function buildDemoProject(): Project {
   }
   const p = emptyProject('Demo: Wadi Nahas copper (synthetic)');
   p.crs = 'EPSG:32640';
+  p.demoVersion = DEMO_VERSION;
   p.collars = collars;
   p.surveys = surveys;
   const tA: IntervalTable = {
@@ -254,7 +258,7 @@ export function demoReserve() {
     const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
     if (w > topo(u, v)) continue;
     let cu = 0;
-    for (const [a, b, c] of [[5, -6, 0], [-5, 6, 0], [6, 5, 5], [-6, -5, -5]]) cu += geology(u + a - 5, v + b + 3, Math.min(w + c, topo(u, v) - 1), 0).cu / 4;
+    for (const [a, b, c] of [[3, -3, 0], [-3, 3, 0], [2, 2, 3], [-2, -2, -3]]) cu += geology(u + a - 3, v + b + 2, Math.min(w + c, topo(u, v) - 1), 0).cu / 4;
     const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);
     values[at] = Math.round(cu * 1000) / 1000;
     density[at] = g.lith === 'OVB' ? 1.9 : g.weath === 'OX' ? 2.45 : g.lith === 'BX' ? 2.8 : 2.65;

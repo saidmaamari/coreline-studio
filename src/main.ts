@@ -2,9 +2,9 @@ import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
 
 initTheme();
-import { buildDemoProject } from './demo/synth';
+import { buildDemoProject, DEMO_VERSION } from './demo/synth';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
-import { state } from './state';
+import { state, type ModelEntry } from './state';
 import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
 import { bindDeleteKeys } from './ui/remove';
 import { openImport, pickTables } from './ui/importer';
@@ -16,7 +16,7 @@ import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
 import { ThreeView } from './views/three3d';
-import type { ToolKey } from './core/types';
+import type { Project, ToolKey } from './core/types';
 import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
 import { cursor } from './ui/cursor';
@@ -386,9 +386,21 @@ async function loadDemo() {
   toast('Demo project loaded. Try the 3D view, or pick a bench in the bar below', 'ok');
 }
 
+/** Demo projects saved before the deposit was redrawn get the new data; anything the user added stays. */
+async function renewDemo(old: Project): Promise<Project> {
+  const p = buildDemoProject();
+  p.id = old.id; p.created = old.created;
+  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings;
+  p.mapLayers = [...(p.mapLayers ?? []), ...(old.mapLayers ?? []).filter((l) => !l.name.endsWith('(demo)'))];
+  p.models = [...(p.models ?? []), ...((old.models ?? []) as ModelEntry[]).filter((m) => m.imported && m.id !== 'demo-reserve')];
+  await saveProject(p);
+  return p;
+}
+
 async function openProject(id: string) {
   const p = await loadProject(id);
   if (!p) { toast('Project not found', 'error'); return; }
+  if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo deposit was updated: new holes and a new reserve model', 'ok', 6000); return; }
   state.setProject(p);
 }
 

@@ -8,6 +8,7 @@ import { blockColour } from './blockDraw';
 import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
+import { isMove, MOVE_KEY, selectCursor } from '../ui/move';
 import { tip } from '../ui/tip';
 import { plannedToe } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
@@ -102,7 +103,7 @@ export class SectionView {
       h('label', { class: 'inline' }, mdl, 'Model'),
       h('label', { class: 'inline' }, ints, 'Intercepts'),
       h('span', { class: 'spacer' }),
-      tip(h('button', { class: 'btn small ib', onclick: () => this.fit() }, icon('fit', 16)), 'Fit', 'Show the whole section.'),
+      tip(h('button', { class: 'btn small ib', onclick: () => this.fit() }, icon('fit', 16)), 'Fit', `Show the whole section. To move it, hold the mouse wheel or ${MOVE_KEY} and drag.`),
     );
   }
 
@@ -554,7 +555,8 @@ export class SectionView {
 
   private bindPanZoom() {
     let drag: { x: number; y: number; u0: number; v0: number } | null = null;
-    let moved = false;
+    let down: { x: number; y: number } | null = null;
+    selectCursor(this.canvas);
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const rect = this.canvas.getBoundingClientRect();
@@ -565,11 +567,14 @@ export class SectionView {
       this.v0 = v - (this.H / 2 - py) / this.scale;
       this.draw();
     }, { passive: false });
-    this.canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, u0: this.u0, v0: this.v0 }; moved = false; this.canvas.setPointerCapture(e.pointerId); });
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (isMove(e)) drag = { x: e.clientX, y: e.clientY, u0: this.u0, v0: this.v0 };
+      if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+      this.canvas.setPointerCapture(e.pointerId);
+    });
     this.canvas.addEventListener('pointermove', (e) => {
       if (drag) {
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
         this.u0 = drag.u0 - dx / this.scale;
         this.v0 = drag.v0 + dy / this.scale;
         this.draw();
@@ -577,8 +582,8 @@ export class SectionView {
       this.track(e);
     });
     this.canvas.addEventListener('pointerup', (e) => {
-      if (drag && !moved) { const hit = this.hitTest(e); if (hit) state.select(hit.holeId); }
-      drag = null;
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) state.select(this.hitTest(e)?.holeId ?? null);
+      drag = null; down = null;
     });
     this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); });
   }
