@@ -7,7 +7,7 @@ import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, 
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { saveProject, storageMode } from './store/db';
-import { adopt, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
+import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { scopeOf, type Scope } from './core/inside';
 
@@ -421,7 +421,7 @@ class AppState {
       // Restore saved models and view settings
       const fieldOk = (r: string | null | undefined) => (r && this.field(r) ? r : null);
       const known = new Set(this.fields().map((f) => f.ref));
-      this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { adopt(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
+      this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { reopen(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
       for (const m of this.models) this.colourAttrs(m);
       if (!this.models.some((m) => m.role)) { // projects from before models had a role
         const r = this.models.find((m) => m.imported), g = this.models.find((m) => !m.imported && /grade control/i.test(m.name));
@@ -484,6 +484,9 @@ class AppState {
       void this.save(p);
     }, 600);
   }
+
+  /** Forget a save that is still waiting, so a project being deleted is not written back. */
+  cancelSave() { clearTimeout(this.saveTimer); }
 
   /** Store a project now. Never throws: a failure shows in saveStatus, and the project can still be worked on. */
   async save(p: Project): Promise<boolean> {
