@@ -240,7 +240,8 @@ const toolTitle = h('b');
 const toolPanel = h('aside', { class: 'tool-panel', 'aria-label': 'Tool settings' },
   h('div', { class: 'tool-bar' }, toolTitle, h('button', { class: 'icon-btn', title: 'Close', 'aria-label': 'Close this tool', onclick: () => setTool(null) }, icon('close', 16))), toolBody);
 const main = h('main', { class: 'main' }, tabBar, h('div', { class: 'stage' }, viewHost, toolPanel));
-app.append(header, ribbon.strip, h('div', { class: 'body' }, tree.el, main, layout.el, welcome), layout.tabs, levelBar.el);
+app.append(header, ribbon.strip, // The left panel owns its full height; the tabs and the bottom bar sit beside it, under the views.
+  h('div', { class: 'body' }, tree.el, h('div', { class: 'work' }, main, layout.el, layout.tabs, levelBar.el), welcome));
 layout.tabs.classList.add('project-only');
 levelBar.el.classList.add('project-only');
 levelBar.onSettings = () => settings('project');

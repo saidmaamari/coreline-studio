@@ -70,6 +70,13 @@ export class LevelBar {
     state.setSlice(lo, hi);
   }
 
+  /** Is this level a whole bench or one of its flitches, so its name already says where it is? */
+  private isNamed(s: { lo: number; hi: number }): boolean {
+    const b = state.benching, f = flitchHeight(b), on = (v: number, step: number) => Math.abs((v - b.base) / step - Math.round((v - b.base) / step)) < 1e-6;
+    const h = s.hi - s.lo;
+    return (Math.abs(h - f) < 1e-6 && on(s.lo, f)) || (Math.abs(h - b.height) < 1e-6 && on(s.lo, b.height));
+  }
+
   render() {
     const p = state.project;
     if (!p) { this.host.replaceChildren(); this.right.replaceChildren(); return; }
@@ -99,7 +106,7 @@ export class LevelBar {
       h('div', { class: 'lv-group' }, tip(h('span', { class: 'lv-ico' }, icon('level', 18)), 'Level', 'The bench and flitch every view is on.', 'above'), sel, ...(chips ? [chips] : [])),
       h('div', { class: 'lv-group' }, arrow(-1), h('label', { class: 'lv-step' }, step, 'm'), arrow(1)),
       h('div', { class: 'lv-group' }, cutBtn, ...(cut.on && s ? [extra('above', 'up'), extra('below', 'down')] : [])),
-      h('span', { class: 'lv-now' }, s ? `RL ${r2(s.lo)} to ${r2(s.hi)} m` : ''),
+      h('span', { class: `lv-now ${s && !this.isNamed(s) ? 'odd' : ''}` }, s ? `RL ${r2(s.lo)} to ${r2(s.hi)} m` : ''),
     );
     this.right.replaceChildren(tip(h('button', { class: 'lv-crs', onclick: () => this.onSettings() }, p.crs ? crsOptions().find((o) => o.value === p.crs)?.label.replace(/ \(EPSG.*/, '') ?? p.crs : 'Local grid'), 'Coordinate system', 'Click to change it in the project settings.', 'above'));
   }
