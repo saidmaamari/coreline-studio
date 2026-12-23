@@ -1,0 +1,154 @@
+// Panels of the Plan, Compare and Layout tools.
+import { holeName, nextNumber, patternPoints, type Pt } from '../core/mine';
+import type { PlannedHole } from '../core/types';
+import { compareNow, int, levelText, pickPair } from '../compare';
+import { digPlanDxf, jpegPdf, plannedCsv } from '../io/mineExport';
+import { state } from '../state';
+import { newId } from '../store/db';
+import { defaultTitle, digBlocks, paperMm, sheet, sheetCanvas } from '../views/sheetView';
+import { download, field, fmt, h, numInput, select, toast } from './dom';
+
+export interface ToolHost { drawArea(): Promise<void>; drawOutline(): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean; go(tool: 'compare' | 'layout' | 'model'): void; importModel(): void; refreshSheet(): void }
+
+const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h('h2', null, title), h('p', null, text));
+const check = (label: string, on: boolean, fn: (v: boolean) => void, off = false) => { const c = h('input', { type: 'checkbox', checked: on, disabled: off }); c.addEventListener('change', () => fn(c.checked)); return h('label', { class: 'inline' }, c, label); };
+
+// ---------- Plan ----------
+const plan = { prefix: 'GC-', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as 'bench' | 'topo', dx: 10, dy: 10, turn: 0, dipDown: 'negative' as 'negative' | 'positive' };
+const names = () => [...state.planned.map((p) => p.name), ...(state.project?.collars.map((c) => c.holeId) ?? [])];
+
+function newHole(x: number, y: number, name: string): PlannedHole {
+  const z = plan.level === 'topo' ? state.topoAt(x, y) : state.slice.hi;
+  return { id: newId(), name, x, y, z: Math.round(z * 100) / 100, depth: plan.depth, azimuth: plan.azimuth, dip: plan.dip, type: plan.type, color: plan.color };
+}
+
+export function placeHole(x: number, y: number) {
+  if (!state.project) return;
+  const p = newHole(x, y, holeName(plan.prefix, nextNumber(plan.prefix, names())));
+  (state.project.planned ??= []).push(p);
+  state.showPlanned = true;
+  state.selectedPlanned = null;
+  state.emit('mine');
+}
+
+export function planPanel(host: ToolHost): HTMLElement {
+  const list = state.planned, sel = list.find((p) => p.id === state.selectedPlanned) ?? null;
+  // The form edits the selected hole; with none selected it sets what the next hole will be.
+  const v = <K extends 'depth' | 'dip' | 'azimuth' | 'type' | 'color'>(k: K): PlannedHole[K] => (sel ? sel[k] : plan[k]) as PlannedHole[K];
+  const set = <K extends 'depth' | 'dip' | 'azimuth' | 'type' | 'color'>(k: K, x: PlannedHole[K]) => { if (sel) { sel[k] = x; state.emit('mine'); } else (plan as unknown as PlannedHole)[k] = x; };
+  const colour = h('input', { type: 'color', value: v('color'), class: 'wide' });
+  colour.addEventListener('change', () => set('color', colour.value));
+  const prefix = h('input', { type: 'text', value: sel ? sel.name : plan.prefix });
+  prefix.addEventListener('change', () => {
+    const t = prefix.value.trim();
+    if (!sel) { plan.prefix = t; state.emit('mine'); return; }
+    if (!t || names().filter((n) => n === t).length > 0 && t !== sel.name) { toast('Every hole needs its own name', 'error'); prefix.value = sel.name; return; }
+    sel.name = t; state.emit('mine');
+  });
+  const total = list.reduce((s, p) => s + p.depth, 0);
+  const el = h('div', { class: 'tool-body' },
+    head('Plan holes', host.placing() ? 'Click the map to place a hole. Drag a hole to move it.' : 'Drag a hole to move it, or click it to change it.'),
+    h('button', { class: `btn ${host.placing() ? 'active' : ''}`, 'aria-pressed': String(host.placing()), onclick: () => host.setPlacing(!host.placing()) }, host.placing() ? 'Placing holes: on' : 'Place holes on the map'),
+    h('div', { class: 'form-card' },
+      h('div', { class: 'card-title' }, sel ? `Hole ${sel.name}` : 'Next hole', sel ? h('button', { class: 'btn link', onclick: () => { state.selectedPlanned = null; state.emit('mine'); } }, 'Done') : null),
+      h('div', { class: 'row2' }, field(sel ? 'Name' : 'Name starts with', prefix), sel ? field('Collar level, m', numInput(sel.z, (x) => { sel.z = x; state.emit('mine'); })) : field('Next name', h('output', null, holeName(plan.prefix, nextNumber(plan.prefix, names()))))),
+      sel ? h('div', { class: 'row2' }, field('Easting', numInput(sel.x, (x) => { sel.x = x; state.emit('mine'); })), field('Northing', numInput(sel.y, (x) => { sel.y = x; state.emit('mine'); }))) : null,
+      h('div', { class: 'row3' }, field('Depth, m', numInput(v('depth'), (x) => { if (x > 0) set('depth', x); })), field('Dip', numInput(v('dip'), (x) => set('dip', -Math.min(90, Math.abs(x)))), undefined), field('Azimuth', numInput(v('azimuth'), (x) => set('azimuth', ((x % 360) + 360) % 360)))),
+      h('div', { class: 'row2' }, field('Type', select(['RC', 'Blast hole', 'Diamond'].map((t) => ({ value: t, label: t })), v('type'), (t) => set('type', t))), field('Colour', colour)),
+      sel ? h('button', { class: 'btn small danger', onclick: () => { state.project!.planned = list.filter((p) => p !== sel); state.selectedPlanned = null; state.emit('mine'); } }, 'Delete this hole')
+        : field('Collar level', select([{ value: 'bench', label: `Top of the picked level (${fmt(state.slice.hi, 1)} m)` }, { value: 'topo', label: 'Topography' }], plan.level, (x) => { plan.level = x as 'bench' | 'topo'; })),
+    ),
+    h('div', { class: 'form-card' },
+      h('div', { class: 'card-title' }, 'Fill an area'),
+      h('div', { class: 'row3' }, field('Spacing, m', numInput(plan.dx, (x) => { plan.dx = Math.max(0.5, x); })), field('Rows, m', numInput(plan.dy, (x) => { plan.dy = Math.max(0.5, x); })), field('Turn, °', numInput(plan.turn, (x) => { plan.turn = x; }))),
+      h('button', { class: 'btn', onclick: () => void host.drawOutline().then((o) => {
+        if (!o || !state.project) return;
+        const pts = patternPoints(o, plan.dx, plan.dy, plan.turn);
+        if (!pts.length) { toast('No hole fits. Use a smaller spacing or a larger area.', 'error'); return; }
+        if (pts.length > 2000) { toast(`${pts.length} holes is a lot. Use a wider spacing or a smaller area.`, 'error', 6000); return; }
+        let n = nextNumber(plan.prefix, names());
+        (state.project.planned ??= []).push(...pts.map(([x, y]) => newHole(Math.round(x * 100) / 100, Math.round(y * 100) / 100, holeName(plan.prefix, n++))));
+        state.selectedPlanned = null;
+        state.emit('mine');
+        toast(`${pts.length} holes added`, 'ok');
+      }) }, 'Draw the area to fill'),
+    ),
+    h('div', { class: 'facts' }, h('span', null, 'Holes planned'), h('b', null, String(list.length)), h('span', null, 'Total metres'), h('b', null, `${fmt(total, 1)} m`)),
+    field('Dip in the exported files', select([{ value: 'negative', label: 'Down is negative (-90)' }, { value: 'positive', label: 'Down is positive (90)' }], plan.dipDown, (x) => { plan.dipDown = x as 'negative' | 'positive'; })),
+    h('button', { class: 'btn primary', disabled: !list.length, onclick: () => {
+      const f = plannedCsv(list, plan.dipDown);
+      download('planned_collar.csv', f.collar);
+      setTimeout(() => download('planned_survey.csv', f.survey), 300);
+    } }, 'Export collar and survey CSV'),
+    list.length ? h('button', { class: 'btn link', onclick: () => { if (confirm(`Remove all ${list.length} planned holes?`)) { state.project!.planned = []; state.selectedPlanned = null; state.emit('mine'); } } }, 'Remove all planned holes') : null,
+  );
+  return el;
+}
+
+// ---------- Compare ----------
+function areaPicker(host: ToolHost): HTMLElement {
+  const opts = [...state.areas.map((a) => ({ value: a.id, label: a.name })), ...(state.areas.length > 1 ? [{ value: 'all', label: `All ${state.areas.length} areas` }] : []), { value: '*', label: 'Where both models overlap' }];
+  const cur = opts.some((o) => o.value === state.compare.area) ? state.compare.area : '*';
+  return h('div', { class: 'btn-col' }, field('Area', select(opts, cur, (v) => { state.compare.area = v; state.emit('mine'); })), h('button', { class: 'btn', onclick: () => void host.drawArea() }, 'Draw a new area on the map'));
+}
+
+export function comparePanel(host: ToolHost): HTMLElement {
+  const { a, b, others } = pickPair(), c = compareNow();
+  const opt = (m: { id: string; name: string }) => ({ value: m.id, label: m.name });
+  const el = h('div', { class: 'tool-body' }, head('Compare models', 'Pick a flitch or a whole bench on the level strip. The numbers follow.'));
+  if (a) el.append(field('First model', select(state.gradeModels().map(opt), a.id, (v) => { state.compare.a = v; if (state.compare.b === v) state.compare.b = null; state.emit('mine'); })));
+  if (b) el.append(field('Second model', select(others.map(opt), b.id, (v) => { state.compare.b = v; state.emit('mine'); })));
+  if (typeof c === 'string') {
+    el.append(h('div', { class: 'btn-col' }, a ? null : h('button', { class: 'btn', onclick: () => host.importModel() }, 'Import block model'), h('button', { class: 'btn primary', onclick: () => host.go('model') }, 'Build a grade model')));
+    return el;
+  }
+  el.append(areaPicker(host));
+  el.append(h('div', null, check('Show tonnes', state.compare.tonnes && c.tonnesKnown, (v) => { state.compare.tonnes = v; state.emit('mine'); }, !c.tonnesKnown),
+    h('div', { class: 'hint' }, !c.tonnesKnown ? 'Neither model has a density column, so only volumes are shown.' : c.a.density && c.b.density ? 'Density comes from each model.' : `Density comes from ${(c.a.density ? c.a : c.b).name}: the average of each material inside the area.`)));
+  const [ra, rb] = c.reports, sum = (r: typeof ra) => r.classes.reduce((s, q) => s + q.volume, 0);
+  const pct = (r: typeof ra) => (r.total > 0 ? (r.missing / r.total) * 100 : 0), bad = Math.max(pct(ra), pct(rb)), over = Math.max(sum(ra) / ra.total, sum(rb) / rb.total) > 1.0001;
+  el.append(h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, 'Volume check'),
+    h('div', { class: 'facts plain' }, h('span', null, `Area, ${levelText(c.lo, c.hi)}`), h('b', null, `${int(ra.total)} m³`), h('span', null, c.a.name), h('b', null, `${int(sum(ra))} m³`), h('span', null, c.b.name), h('b', null, `${int(sum(rb))} m³`)),
+    over ? h('div', { class: 'verdict bad' }, 'A model has more volume than the area. Its blocks overlap.')
+      : bad < 0.05 ? h('div', { class: 'verdict ok' }, 'All volumes match. No empty blocks.')
+      : h('div', { class: 'verdict warn' }, `${bad.toFixed(1)}% of the area has no blocks in ${pct(ra) > pct(rb) ? c.a.name : c.b.name}: it is above ground, or too far from the holes. ${bad > 5 ? 'Compare with care, or draw a tighter area.' : 'It is listed on its own row.'}`),
+    state.compare.area === 'all' ? h('div', { class: 'hint' }, 'Where areas overlap, that ground is counted twice.') : null));
+  el.append(h('button', { class: 'btn primary', onclick: () => host.go('layout') }, 'Make the map sheet'));
+  return el;
+}
+
+// ---------- Layout ----------
+export function layoutPanel(host: ToolHost): HTMLElement {
+  const c = compareNow();
+  const el = h('div', { class: 'tool-body' }, head('Map sheet', 'It fills itself from your models, area, level and material classes.'));
+  if (typeof c === 'string') { el.append(h('button', { class: 'btn primary', onclick: () => host.go('compare') }, 'Go to Compare')); return el; }
+  const txt = (k: 'title' | 'by', ph: string) => { const i = h('input', { type: 'text', value: sheet[k], placeholder: ph }); i.addEventListener('input', () => { sheet[k] = i.value; host.refreshSheet(); }); return i; };
+  const flag = (k: 'dig' | 'table' | 'holes' | 'design', label: string) => check(label, sheet[k], (v) => { sheet[k] = v; host.refreshSheet(); });
+  const fname = () => (sheet.title || defaultTitle(c)).replace(/[^\w.\- ]+/g, '');
+  let textH = Math.max(0.5, Math.round(state.benching.height / 5 * 2) / 2);
+  el.append(
+    areaPicker(host),
+    field('Title', txt('title', defaultTitle(c))),
+    field('Prepared by', txt('by', 'Your name')),
+    h('div', { class: 'row2' },
+      field('Paper', select([{ value: 'A3', label: 'A3 landscape' }, { value: 'A4', label: 'A4 landscape' }], sheet.paper, (v) => { sheet.paper = v as 'A3' | 'A4'; host.refreshSheet(); })),
+      field('Maps', select([{ value: 'both', label: 'Both models' }, { value: 'a', label: c.a.name }, { value: 'b', label: c.b.name }], sheet.maps, (v) => { sheet.maps = v as 'both' | 'a' | 'b'; host.refreshSheet(); }))),
+    h('div', { class: 'checks' }, flag('dig', 'Areas as numbered dig blocks'), flag('table', 'Volume and grade table'), flag('design', 'Mine design lines'), flag('holes', 'Drill holes')),
+    h('div', { class: 'row2' },
+      h('button', { class: 'btn primary', onclick: () => sheetCanvas(c, 220).toBlob((b) => (b ? download(`${fname()}.png`, b) : toast('Could not make the picture', 'error'))) }, 'Save image'),
+      h('button', { class: 'btn', onclick: () => {
+        const cv = sheetCanvas(c, 220), [W, H] = paperMm(sheet.paper);
+        cv.toBlob((b) => { if (!b) { toast('Could not make the PDF', 'error'); return; } void b.arrayBuffer().then((a) => download(`${fname()}.pdf`, jpegPdf(new Uint8Array(a), cv.width, cv.height, W, H))); }, 'image/jpeg', 0.92);
+      } }, 'Save PDF')),
+    h('div', { class: 'form-card' },
+      h('div', { class: 'card-title' }, 'Dig plan for survey'),
+      h('div', { class: 'hint' }, `A DXF in mine coordinates at ${fmt(c.lo, 1)} m, with outlines, block numbers, and volume and grade from both models.`),
+      field('Text height, m', numInput(textH, (v) => { textH = Math.max(0.1, v); })),
+      h('button', { class: 'btn', disabled: !state.areas.length, onclick: () => {
+        const d = digBlocks(c), un = c.unit ? ` ${c.unit}` : '';
+        const lab = (n: string, q: { volume: number; grade: number | null }) => `${n} ${q.grade === null ? 'none' : `${q.grade.toFixed(2)}${un}`} ${Math.round(q.volume)} m3`;
+        download(`dig plan ${c.lo}.dxf`, digPlanDxf(d.map((q) => ({ number: q.number, outline: q.outline, label: q.label, lines: [lab(c.b.imported ? 'MODEL2' : 'GC', q.b), lab(c.a.imported ? 'RES' : 'MODEL1', q.a)] })), c.lo, textH), 'application/dxf');
+      } }, state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')),
+  );
+  return el;
+}

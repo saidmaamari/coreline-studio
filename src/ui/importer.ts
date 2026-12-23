@@ -7,6 +7,8 @@ import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId, saveProject } from '../store/db';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
+import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
+import { openBlockImport } from './blockImport';
 import { download, h, modal, select, toast } from './dom';
 
 interface Item { raw: RawTable; map: TableMapping }
@@ -119,6 +121,11 @@ export function openImport(files?: File[]) {
     const fs = all.filter((f) => !isLayerFile(f.name));
     for (const f of fs) {
       try {
+        if (/\.(csv|txt)$/i.test(f.name) && looksLikeBlockModel(openBlockCsv(await f.slice(0, 60_000).text()))) {
+          if (state.project) { closeModal(); void openBlockImport([f, ...fs.filter((x) => x !== f && /\.txt$/i.test(x.name))]); return; }
+          toast(`${f.name} is a block model. Import your drill holes first, then add it under Models.`, 'info', 7000);
+          continue;
+        }
         const tables = await parseFile(f);
         for (const raw of tables) items.push({ raw, map: autoMap(raw) });
       } catch (e) {
@@ -137,9 +144,7 @@ export function openImport(files?: File[]) {
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer?.files) void addFiles([...e.dataTransfer.files]); });
-  if (files?.length) void addFiles(files);
-
-  modal('Import drillhole data', body, [
+  const closeModal = modal('Import drillhole data', body, [
     { label: 'Cancel', onClick: () => {} },
     {
       label: 'Import',
@@ -186,6 +191,7 @@ export function openImport(files?: File[]) {
       },
     },
   ], true);
+  if (files?.length) void addFiles(files);
 }
 
 function downloadTemplates() {

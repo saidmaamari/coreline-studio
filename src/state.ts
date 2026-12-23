@@ -3,11 +3,12 @@ import { demSample, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type CompareSetup, type PlannedHole, type ToolKey } from './core/types';
+import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { saveProject } from './store/db';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool';
 
 export interface SectionDef {
   cx: number;
@@ -31,6 +32,12 @@ export interface ModelEntry {
   meta: ModelMeta | null;
   settings: unknown; // owned by the model panel
   summary: string;
+  /** Read from a file (e.g. the reserve model) instead of built here. */
+  imported?: boolean;
+  /** Density per block, when the file has it. */
+  density?: Float32Array | null;
+  /** One line about where it came from. */
+  note?: string;
 }
 
 export interface ModelMeta {
@@ -63,8 +70,16 @@ class AppState {
   level: LevelDef = { rl: 0, thickness: 10 };
   /** What drill holes show while a model is on screen (default: hidden). */
   holesWithModel: HolesWithModel = 'off';
-  /** Sidebar mode: plain data exploration, or model building (models are only shown in 'models'). */
-  mode: 'explore' | 'models' = 'explore';
+  /** Drill holes switched on (while no model is shown). */
+  showHoles = true;
+  showPlanned = true;
+  showAreas = true;
+  /** Open tool on the right, or none. */
+  tool: ToolKey | null = 'model';
+  /** Flitch or bench picked on the level ladder. */
+  slice: { lo: number; hi: number } = { lo: 0, hi: 5 };
+  compare: CompareSetup = { a: null, b: null, area: '*', tonnes: false };
+  selectedPlanned: string | null = null;
   selectedHole: string | null = null;
   showLabels = true;
   section: SectionDef | null = null;
@@ -83,7 +98,7 @@ class AppState {
   }
 
   emit(evt: AppEvent) {
-    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures') && this.project) this.touch();
+    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures' || evt === 'mine') && this.project) this.touch();
     this.listeners.get(evt)?.forEach((fn) => {
       try {
         fn();
@@ -100,13 +115,11 @@ class AppState {
 
   /** The one model drawn in the views (active, built and visible), or null. */
   get model(): ModelResult | null {
-    if (this.mode !== 'models') return null;
     const m = this.activeModel();
     return m && m.visible && m.result ? m.result : null;
   }
 
   get modelMeta(): ModelMeta | null {
-    if (this.mode !== 'models') return null;
     const m = this.activeModel();
     return m && m.visible && m.result ? m.meta : null;
   }
@@ -138,7 +151,12 @@ class AppState {
 
   /** Holes are drawn when no model is shown, or when the user asked to see them with it. */
   holesVisible(): boolean {
-    return !this.model || this.holesWithModel === 'model' || this.holesShowOther;
+    return this.model ? this.holesWithModel === 'model' || this.holesShowOther : this.showHoles;
+  }
+
+  setHolesShown(on: boolean) {
+    if (this.model) this.setHolesWithModel(on ? 'model' : 'off');
+    else { this.showHoles = on; this.emit('view'); this.emit('style'); }
   }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
@@ -156,11 +174,63 @@ class AppState {
     this.emit('style');
   }
 
-  setMode(mode: 'explore' | 'models') {
-    if (this.mode === mode) return;
-    this.mode = mode;
+  /** Show one model in every view, or none. */
+  showModel(id: string | null) {
+    for (const m of this.models) m.visible = m.id === id;
+    if (id) this.activeModelId = id;
     this.emit('model');
     this.emit('style');
+  }
+
+  get benching(): Benching { return this.project?.benching ?? DEFAULT_BENCHING; }
+  get areas(): Area[] { return this.project?.areas ?? []; }
+  get planned(): PlannedHole[] { return this.project?.planned ?? []; }
+
+  setBenching(b: Benching) {
+    if (!this.project) return;
+    this.project.benching = b;
+    const lo = flitchFloor(b, this.level.rl);
+    this.setSlice(lo, lo + flitchHeight(b));
+  }
+
+  /** Pick a flitch or a whole bench. Maps show the blocks half-way up its top flitch. */
+  setSlice(lo: number, hi: number) {
+    this.slice = { lo, hi };
+    this.level = { rl: Math.round((hi - Math.min(hi - lo, flitchHeight(this.benching)) / 2) * 1000) / 1000, thickness: hi - lo };
+    this.touch();
+    this.emit('level');
+  }
+
+  /** Models with numbers in blocks: can be compared. */
+  gradeModels(): ModelEntry[] {
+    return this.models.filter((m) => m.kind === 'grade' && m.result);
+  }
+
+  /** The numeric field whose classes are the material classes: the shown model's, else the first grade model's. */
+  materialField(): FieldRef | null {
+    const shown = this.activeModel();
+    if (shown?.visible && shown.kind === 'grade' && shown.meta) return shown.meta.field;
+    return this.gradeModels().find((m) => m.id === this.compare.a)?.meta?.field ?? this.gradeModels()[0]?.meta?.field ?? null;
+  }
+
+  /** Classes (waste first) of a numeric field, set up with sensible names and cut-offs the first time. */
+  materials(ref: FieldRef): { breaks: number[]; colors: string[]; names: string[] } {
+    const st = (this.project!.style.numericRanges[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
+    if (st.mode !== 'classes' || !st.breaks?.length || st.colors?.length !== st.breaks.length + 1) {
+      const v = this.numericValues(ref).sort((x, y) => x - y);
+      const nice = (n: number) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(n, 1e-9)))); return +(Math.round((n / p) * 2) / 2 * p).toPrecision(3); };
+      const q = (pp: number) => nice(v[Math.floor(pp * (v.length - 1))] ?? pp);
+      const lo = q(0.55), hi = q(0.85);
+      st.mode = 'classes';
+      st.breaks = hi > lo ? [lo, hi] : [lo, lo * 2];
+      st.colors = ['#8d99a6', '#3f8fd0', '#f08a3c'];
+      st.names = undefined;
+      this.touch();
+      queueMicrotask(() => this.emit('style')); // holes and legends follow the new classes
+    }
+    const n = st.breaks!.length + 1;
+    if (st.names?.length !== n) st.names = defaultMaterialNames(n);
+    return { breaks: st.breaks!, colors: st.colors!, names: st.names };
   }
 
   setActiveModel(id: string | null) {
@@ -187,7 +257,10 @@ class AppState {
     const prefer = fields.find((f) => f.kind === 'numeric') ?? fields[0];
     this.displayField = prefer?.ref ?? null;
     this.secondary = null;
-    this.mode = 'explore';
+    this.showHoles = true;
+    this.selectedPlanned = null;
+    this.tool = 'model';
+    this.compare = { a: null, b: null, area: '*', tonnes: false };
     if (p) this.ensureStyles();
     if (p) {
       // Restore saved models and view settings
@@ -198,10 +271,18 @@ class AppState {
       this.displayField = fieldOk(ui.displayField) ?? this.displayField;
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
-      this.mode = ui.mode === 'models' ? 'models' : 'explore';
+      if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
+      if (ui.tool !== undefined) this.tool = ui.tool;
+      if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
+      this.showHoles = ui.showHoles ?? true;
     }
     const e = this.extent();
-    this.level = { rl: e ? Math.round((e.maxZ * 0.6 + e.minZ * 0.4) / 5) * 5 : 0, thickness: 10 };
+    const g0 = this.gradeModels()[0]?.result?.grid;
+    const mid = g0 ? g0.oz + (g0.nz * g0.dz) / 2 : e ? e.maxZ * 0.6 + e.minZ * 0.4 : 0;
+    const fl = flitchHeight(this.benching), lo = flitchFloor(this.benching, mid);
+    const sl = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : { lo, hi: lo + fl };
+    this.slice = sl;
+    this.level = { rl: sl.hi - Math.min(sl.hi - sl.lo, fl) / 2, thickness: sl.hi - sl.lo };
     this.initIntercept();
     this.emit('project');
     this.emit('model');
@@ -245,7 +326,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result);
-    p.ui = { mode: this.mode, activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.slice, compare: this.compare, showHoles: this.showHoles };
   }
 
   fields(): FieldInfo[] {
@@ -508,6 +589,13 @@ function round3(n: number): number {
   if (!Number.isFinite(n)) return 0;
   const m = Math.pow(10, 3 - Math.ceil(Math.log10(Math.abs(n) || 1)));
   return Math.round(n * m) / m;
+}
+
+export function defaultMaterialNames(n: number): string[] {
+  if (n === 2) return ['Waste', 'Ore'];
+  if (n === 3) return ['Waste', 'Low grade', 'High grade'];
+  if (n === 4) return ['Waste', 'Low grade', 'Medium grade', 'High grade'];
+  return Array.from({ length: n }, (_, i) => (i === 0 ? 'Waste' : `Class ${i}`));
 }
 
 export const state = new AppState();

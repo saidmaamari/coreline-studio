@@ -3,8 +3,7 @@ import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } fro
 
 initTheme();
 import { crsOptions } from './core/crs';
-import { RAMP_NAMES, hexToRgb, rampCss, rgbToHex } from './core/color';
-import { defaultClasses } from './state';
+import { RAMP_NAMES, rampCss } from './core/color';
 import { buildDemoProject } from './demo/synth';
 import { deleteProject, deserialiseProject, listProjects, loadProject, saveProject, serialiseProject, storageMode } from './store/db';
 import { state } from './state';
@@ -18,7 +17,14 @@ import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
 import { ThreeView } from './views/three3d';
-import type { HolesWithModel, RampName } from './core/types';
+import type { HolesWithModel, RampName, ToolKey } from './core/types';
+import { openBlockImport } from './ui/blockImport';
+import { classEditor } from './ui/classEditor';
+import { Ladder } from './ui/ladder';
+import { comparePanel, layoutPanel, placeHole, planPanel, type ToolHost } from './ui/toolPanels';
+import { CompareView } from './views/compareView';
+import { SheetView } from './views/sheetView';
+import { newId } from './store/db';
 
 const plan = new PlanView();
 const three = new ThreeView();
@@ -26,13 +32,25 @@ const section = new SectionView();
 const log = new LogView();
 const data = new DataView();
 const modelPanel = new ModelPanel();
+const compareView = new CompareView();
+const sheetView = new SheetView();
+const ladder = new Ladder();
 
-const VIEWS: { key: string; label: string; el: HTMLElement; activate: () => void }[] = [
+/** `tool`: a screen that belongs to one tool, so its tab only shows while that tool is open. */
+const VIEWS: { key: string; label: string; el: HTMLElement; activate: () => void; tool?: ToolKey }[] = [
   { key: 'map', label: 'Map', el: plan.el, activate: () => plan.invalidate() },
   { key: '3d', label: '3D', el: three.el, activate: () => three.activate() },
-  { key: 'section', label: 'Section / Level', el: section.el, activate: () => section.activate() },
-  { key: 'log', label: 'Downhole log', el: log.el, activate: () => log.activate() },
-  { key: 'data', label: 'Data & analysis', el: data.el, activate: () => data.activate() },
+  { key: 'section', label: 'Section', el: section.el, activate: () => section.activate() },
+  { key: 'log', label: 'Hole log', el: log.el, activate: () => log.activate() },
+  { key: 'data', label: 'Data', el: data.el, activate: () => data.activate() },
+  { key: 'compare', label: 'Comparison', el: compareView.el, activate: () => compareView.activate(), tool: 'compare' },
+  { key: 'sheet', label: 'Map sheet', el: sheetView.el, activate: () => sheetView.activate(), tool: 'layout' },
+];
+const TOOLS: { key: ToolKey; label: string; tip: string }[] = [
+  { key: 'plan', label: 'Plan', tip: 'Plan holes on the map' },
+  { key: 'model', label: 'Model', tip: 'Build a grade or geology model' },
+  { key: 'compare', label: 'Compare', tip: 'Compare two models by area and level' },
+  { key: 'layout', label: 'Layout', tip: 'Map sheets and dig plans to share' },
 ];
 
 const app = document.getElementById('app')!;
@@ -105,21 +123,106 @@ function themeButton(): HTMLButtonElement {
   sync();
   return b;
 }
-const main = h('main', { class: 'main' }, tabBar, viewHost);
+const toolBar = h('nav', { class: 'tool-tabs', 'aria-label': 'Tools' });
+const toolPanel = h('aside', { class: 'tool-panel', 'aria-label': 'Tool settings' });
+const main = h('main', { class: 'main' },
+  h('div', { class: 'bar-row' }, tabBar, toolBar),
+  h('div', { class: 'stage' }, viewHost, ladder.el, toolPanel));
 app.append(header, h('div', { class: 'body' }, sidebar, main, welcome));
 
 for (const v of VIEWS) {
   viewHost.append(v.el);
   tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, v.label));
 }
+for (const t of TOOLS) toolBar.append(h('button', { class: 'tool-tab', 'data-key': t.key, title: t.tip, onclick: () => setTool(state.tool === t.key && toolOnScreen() ? null : t.key) }, t.label));
+
+/** Data and Hole log use the full width, so the tool panel steps aside there. */
+const wide = (key: string) => key === 'data' || key === 'log';
+const toolOnScreen = () => state.tool !== null && !wide(state.activeView);
 
 function setView(key: string) {
-  state.activeView = key;
-  for (const v of VIEWS) v.el.classList.toggle('active', v.key === key);
-  tabBar.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.key === key));
-  const v = VIEWS.find((x) => x.key === key);
-  requestAnimationFrame(() => v?.activate());
-  try { localStorage.setItem('dhs.view', key); } catch { /* storage may be blocked */ }
+  const v = VIEWS.find((x) => x.key === key && (!x.tool || x.tool === state.tool)) ?? VIEWS[0];
+  state.activeView = v.key;
+  for (const x of VIEWS) x.el.classList.toggle('active', x === v);
+  tabBar.querySelectorAll<HTMLElement>('.tab').forEach((b) => {
+    const x = VIEWS.find((q) => q.key === b.dataset.key)!;
+    b.classList.toggle('active', x === v);
+    b.setAttribute('aria-selected', String(x === v));
+    b.classList.toggle('hidden', !!x.tool && x.tool !== state.tool);
+  });
+  syncShell();
+  requestAnimationFrame(() => { v.activate(); ladder.reveal(true); });
+  try { localStorage.setItem('dhs.view', v.key); } catch { /* storage may be blocked */ }
+}
+
+function syncShell() {
+  const on = toolOnScreen();
+  toolPanel.classList.toggle('hidden', !on);
+  toolBar.querySelectorAll<HTMLElement>('.tool-tab').forEach((b) => { const cur = on && b.dataset.key === state.tool; b.classList.toggle('active', cur); b.setAttribute('aria-pressed', String(cur)); });
+  // Levels matter once there are blocks or a mining tool is open; plain exploration stays uncluttered.
+  const mining = state.tool === 'plan' || state.tool === 'compare' || state.tool === 'layout' || !!state.model;
+  ladder.el.classList.toggle('hidden', !mining || !['map', 'section', 'compare', 'sheet'].includes(state.activeView));
+}
+
+function setTool(t: ToolKey | null) {
+  const was = state.tool;
+  state.tool = t;
+  if (t === 'plan') {
+    placing = true;
+    // Show what the holes are being planned against.
+    if (!state.model) { const m = state.models.find((x) => x.imported); if (m) state.showModel(m.id); }
+  }
+  plan.onPlace = t === 'plan' && placing ? placeHole : null;
+  if (t && t !== was) state.touch();
+  state.emit('tool');
+  renderTool();
+  if ((materialRef() ?? '') !== materialsFor) renderMaterials();
+  const here = VIEWS.find((v) => v.key === state.activeView);
+  if (t === 'compare') setView('compare');
+  else if (t === 'layout') setView('sheet');
+  else if (t === 'plan') setView('map');
+  else if ((t && wide(state.activeView)) || here?.tool) setView('map');
+  else setView(state.activeView);
+}
+
+let placing = false;
+const host: ToolHost = {
+  drawOutline: async () => {
+    setView('map');
+    await new Promise((ok) => setTimeout(ok, 60)); // let the map take its size first
+    return plan.drawOutline();
+  },
+  drawArea: async () => {
+    const back = state.activeView;
+    const o = await host.drawOutline();
+    if (o && state.project) {
+      const list = (state.project.areas ??= []);
+      let n = list.length + 1;
+      while (list.some((a) => a.name === `Area ${n}`)) n++;
+      const a = { id: newId(), name: `Area ${n}`, outline: o };
+      list.push(a);
+      state.showAreas = true;
+      state.compare.area = a.id;
+      state.emit('mine');
+    }
+    if (VIEWS.find((v) => v.key === back)?.tool) setView(back);
+  },
+  placing: () => placing,
+  setPlacing: (on) => { placing = on; plan.onPlace = on ? placeHole : null; if (on) setView('map'); plan.syncCursor(); renderTool(); },
+  go: (t) => setTool(t),
+  importModel: () => void openBlockImport(),
+  refreshSheet: () => sheetView.render(),
+};
+compareView.actions = { importModel: () => void openBlockImport(), buildModel: () => setTool('model') };
+sheetView.actions = { compare: () => setTool('compare') };
+
+function renderTool() {
+  const t = state.tool;
+  if (!state.project || !t) { toolPanel.replaceChildren(); return; }
+  if (t === 'model') { toolPanel.replaceChildren(h('div', { class: 'tool-body' }, h('div', { class: 'tool-head' }, h('h2', null, 'Build a model')), modelPanel.el)); modelPanel.render(); return; }
+  const top = toolPanel.scrollTop;
+  toolPanel.replaceChildren(t === 'plan' ? planPanel(host) : t === 'compare' ? comparePanel(host) : layoutPanel(host));
+  toolPanel.scrollTop = top;
 }
 
 // ---------- Sidebar ----------
@@ -128,47 +231,80 @@ function section_(title: string, body: Node, open = true, sub?: string): HTMLEle
   return h('details', { class: 'side-sec', open }, h('summary', null, title), h('div', { class: 'side-body' }, sub ? h('div', { class: 'sec-sub' }, sub) : null, body));
 }
 
-const MODE_INFO = {
-  explore: { label: 'Explore data', icon: '◎', sub: 'Look at your drill holes: colour them, set cut-offs, add a second data strip. No models are shown here.' },
-  models: { label: 'Build models', icon: '✦', sub: 'Turn your data into 3D grade shells or rock solids. Each model has its own tab; only the selected one is shown.' },
-} as const;
-
 function renderSidebar() {
   clear(sidebar);
   const p = state.project;
   if (!p) return;
   projectTitle.textContent = p.name;
-  const modeBar = h('div', { class: 'mode-bar' },
-    h('div', { class: 'mode-switch', role: 'tablist' },
-      ...(['explore', 'models'] as const).map((m) => h('button', { class: state.mode === m ? 'active' : '', role: 'tab', 'aria-selected': String(state.mode === m), onclick: () => { state.setMode(m); renderSidebar(); } }, h('span', { class: 'mode-icon' }, MODE_INFO[m].icon), MODE_INFO[m].label)),
-    ),
-    h('div', { class: 'mode-sub' }, MODE_INFO[state.mode].sub),
+  const holeSearch = h('input', { type: 'search', placeholder: `Search ${p.collars.length} holes…`, 'aria-label': 'Search holes' });
+  const holeList = h('div', { class: 'hole-list' });
+  const renderHoles = () => {
+    const q = holeSearch.value.toLowerCase();
+    holeList.replaceChildren(...p.collars.filter((c) => c.holeId.toLowerCase().includes(q)).slice(0, 500).map((c) =>
+      h('button', { class: `hole-item ${c.holeId === state.selectedHole ? 'sel' : ''}`, onclick: () => { state.select(c.holeId, true); } }, h('span', { class: 'hole-dot', 'aria-hidden': 'true' }), h('span', { class: 'hole-name' }, c.holeId), h('span', { class: 'hint' }, `${Math.round(c.depth)} m`)),
+    ));
+  };
+  holeSearch.addEventListener('input', renderHoles);
+  renderHoles();
+  unsubHoles?.();
+  unsubHoles = state.on('selection', renderHoles);
+  const sub = (title: string, body: Node, open = false) => h('details', { class: 'side-sub', open }, h('summary', null, title), h('div', { class: 'side-sub-body' }, body));
+  sidebar.append(
+    section_('Holes', h('div', null, h('div', { id: 'holes-host' }), sub('Hole colours', h('div', { id: 'display-host' }), !state.gradeModels().some((m) => m.visible)), sub('Second strip', h('div', { id: 'secondary-host' })), sub('Find a hole', h('div', null, holeSearch, holeList)))),
+    section_('Models', h('div', { id: 'models-host' })),
+    section_('Design and surfaces', layersPanel()),
+    section_('Areas', h('div', { id: 'areas-host' }), state.areas.length > 0),
+    h('div', { id: 'materials-host' }),
   );
-  sidebar.append(modeBar);
-  if (state.mode === 'explore') {
-    const holeSearch = h('input', { type: 'search', placeholder: `Search ${p.collars.length} holes…` });
-    const holeList = h('div', { class: 'hole-list' });
-    const renderHoles = () => {
-      const q = holeSearch.value.toLowerCase();
-      holeList.replaceChildren(...p.collars.filter((c) => c.holeId.toLowerCase().includes(q)).slice(0, 500).map((c) =>
-        h('button', { class: `hole-item ${c.holeId === state.selectedHole ? 'sel' : ''}`, onclick: () => { state.select(c.holeId, true); } }, h('span', { class: 'hole-dot', 'aria-hidden': 'true' }), h('span', { class: 'hole-name' }, c.holeId), h('span', { class: 'hint' }, `${Math.round(c.depth)} m`)),
-      ));
-    };
-    holeSearch.addEventListener('input', renderHoles);
-    renderHoles();
-    unsubHoles?.();
-    unsubHoles = state.on('selection', renderHoles);
-    sidebar.append(
-      section_('Colour holes', h('div', { id: 'display-host' }), true, 'Pick what colours the holes on the map, 3D, sections and logs.'),
-      section_('Secondary data', h('div', { id: 'secondary-host' }), true, 'Show a second field as an extra strip beside each hole, e.g. copper next to rock type.'),
-      section_('Map layers', layersPanel(), true, 'Your own drone DEM, orthophoto (GeoTIFF) or CAD lines (DXF). They show on the map, in 3D and on sections.'),
-      section_('Holes', h('div', null, holeSearch, holeList), false),
-    );
-  } else {
-    sidebar.append(section_('Models', modelPanel.el, true));
-    modelPanel.render();
-  }
   renderDisplay();
+  renderMine();
+  renderMaterials();
+}
+
+/** Tick boxes for holes, models and areas: what is ticked is what the views show. */
+function renderMine() {
+  const p = state.project;
+  if (!p) return;
+  const tick = (label: string, on: boolean, fn: (v: boolean) => void, count?: string) => { const c = h('input', { type: 'checkbox', checked: on }); c.addEventListener('change', () => fn(c.checked)); return h('label', { class: 'tick' }, c, h('span', { class: 'tick-name' }, label), count ? h('span', { class: 'hint' }, count) : null); };
+  document.getElementById('holes-host')?.replaceChildren(
+    tick('Drill holes', state.holesVisible(), (v) => state.setHolesShown(v), String(p.collars.length)),
+    ...(state.planned.length ? [tick('Planned holes', state.showPlanned, (v) => { state.showPlanned = v; state.emit('mine'); }, String(state.planned.length))] : []),
+    tick('Hole names', state.showLabels, (v) => { state.showLabels = v; state.emit('style'); }),
+  );
+  document.getElementById('models-host')?.replaceChildren(
+    ...state.models.filter((m) => m.result).map((m) => h('div', { class: 'item-row', title: m.note ?? m.summary },
+      tick(m.name, m.visible, (v) => state.showModel(v ? m.id : null)),
+      h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': `Rename ${m.name}`, onclick: () => rename(m.name, (n) => { m.name = n; state.emit('model'); }) }, '✎'),
+      h('button', { class: 'icon-btn', title: 'Remove', 'aria-label': `Remove ${m.name}`, onclick: () => { if (confirm(`Remove "${m.name}" from this project?`)) state.removeModel(m.id); } }, '✕'))),
+    h('div', { class: 'hint' }, state.models.some((m) => m.result) ? 'One model is shown at a time.' : 'None yet. Import your reserve model, or build one with the Model tool.'),
+    h('button', { class: 'btn small add-layer', onclick: () => void openBlockImport() }, '+ Import block model'),
+  );
+  document.getElementById('areas-host')?.replaceChildren(
+    ...(state.areas.length ? [tick('Show on the map', state.showAreas, (v) => { state.showAreas = v; state.emit('mine'); })] : []),
+    ...state.areas.map((a) => h('div', { class: 'item-row' },
+      h('span', { class: 'tick-name' }, a.name),
+      h('button', { class: 'icon-btn', title: 'Rename', 'aria-label': `Rename ${a.name}`, onclick: () => rename(a.name, (n) => { a.name = n; state.emit('mine'); }) }, '✎'),
+      h('button', { class: 'icon-btn', title: 'Remove', 'aria-label': `Remove ${a.name}`, onclick: () => { p.areas = state.areas.filter((x) => x !== a); if (state.compare.area === a.id) state.compare.area = '*'; state.emit('mine'); } }, '✕'))),
+    ...(state.areas.length ? [] : [h('div', { class: 'hint' }, 'Outlines you compare inside, and number as dig blocks.')]),
+    h('button', { class: 'btn small add-layer', onclick: () => void host.drawArea() }, '+ Draw an area'),
+  );
+}
+
+function rename(old: string, done: (n: string) => void) {
+  const i = h('input', { type: 'text', value: old });
+  modal('Rename', field('Name', i), [{ label: 'Cancel', onClick: () => {} }, { label: 'Save', primary: true, onClick: () => { const n = i.value.trim(); if (n) done(n); } }]);
+  i.select();
+}
+
+/** Classes belong to blocks: shown once a grade model is on screen or a mining tool is open, so exploring keeps its own colours. */
+const materialRef = () => (state.gradeModels().length && (state.model?.kind === 'grade' || state.tool === 'plan' || state.tool === 'compare' || state.tool === 'layout') ? state.materialField() : null);
+let materialsFor = '';
+function renderMaterials() {
+  const el = document.getElementById('materials-host');
+  if (!el) return;
+  const ref = materialRef();
+  materialsFor = ref ?? '';
+  el.replaceChildren(...(ref ? [section_('Material classes', classEditor(ref), true, `Set by you, for ${state.field(ref)?.label ?? 'grade'}.`)] : []));
 }
 
 /** Re-renders whichever sidebar panels are on screen. */
@@ -182,7 +318,6 @@ function renderDisplay() {
     disp.replaceChildren(
       field('Colour holes by', select([{ value: '', label: 'None' }, ...opts], state.displayField ?? '', (v) => { state.colorBy = v || null; renderDisplay(); state.emit('style'); })),
       state.displayField ? styleEditor(state.displayField) : h('span'),
-      labelsToggle(),
     );
   }
   const sec = document.getElementById('secondary-host');
@@ -266,14 +401,14 @@ function secondaryControls(opts: { value: string; label: string }[]): HTMLElemen
       state.secondary = cand?.ref ?? null;
     } else state.secondary = null;
     renderDisplay();
-    if (state.mode === 'models') modelPanel.render();
+    if (state.tool === 'model') modelPanel.render();
     state.emit('style');
   });
   wrap.append(h('label', { class: 'inline' }, on, 'Show secondary data'));
   if (state.secondary) {
     wrap.append(
       h('div', { class: 'hint explain' }, 'Drawn as a thinner strip beside each hole in 3D and on the left of each hole on sections. It has its own colours below.'),
-      field('Secondary data shows', select(opts, state.secondary, (v) => { state.secondary = v || null; renderDisplay(); if (state.mode === 'models') modelPanel.render(); state.emit('style'); })),
+      field('Secondary data shows', select(opts, state.secondary, (v) => { state.secondary = v || null; renderDisplay(); if (state.tool === 'model') modelPanel.render(); state.emit('style'); })),
       styleEditor(state.secondary),
     );
   }
@@ -302,11 +437,7 @@ function styleEditor(ref: string): HTMLElement {
     const classes = st.mode === 'classes';
     host.append(h('div', { class: 'seg small' },
       h('button', { class: classes ? '' : 'active', onclick: () => { st.mode = 'ramp'; render(); upd(); } }, 'Smooth colours'),
-      h('button', { class: classes ? 'active' : '', onclick: () => {
-        st.mode = 'classes';
-        if (!st.breaks?.length || !st.colors || st.colors.length !== st.breaks.length + 1) Object.assign(st, defaultClasses(state.numericValues(ref), st));
-        render(); upd();
-      } }, 'My cut-offs'),
+      h('button', { class: classes ? 'active' : '', onclick: () => { state.materials(ref); render(); upd(); } }, 'My cut-offs'),
     ));
     if (!classes) {
       const logCb = h('input', { type: 'checkbox', checked: st.log });
@@ -318,35 +449,7 @@ function styleEditor(ref: string): HTMLElement {
       );
       return;
     }
-    const breaks = st.breaks!, colors = st.colors!;
-    const unit = f.unit ? ` ${f.unit}` : '';
-    const resort = () => {
-      const pairs = breaks.map((b, i) => ({ b, c: colors[i + 1] })).sort((x, y) => x.b - y.b);
-      st.breaks = pairs.map((x) => x.b);
-      st.colors = [colors[0], ...pairs.map((x) => x.c)];
-    };
-    const list = h('div', { class: 'class-list' });
-    for (let i = breaks.length - 1; i >= 0; i--) {
-      const col = h('input', { type: 'color', value: colors[i + 1], title: `Colour for ≥ ${breaks[i]}` });
-      col.addEventListener('input', () => { colors[i + 1] = col.value; upd(); });
-      const val = numInput(breaks[i], (v) => { breaks[i] = v; resort(); render(); upd(); }, { 'aria-label': 'Cut-off', style: 'width:100%' });
-      list.append(h('div', { class: 'class-row' }, col, h('span', { class: 'hint' }, '≥'), val, h('span', { class: 'hint' }, unit), h('button', { class: 'icon-btn', title: 'Remove cut-off', disabled: breaks.length <= 1, onclick: () => { breaks.splice(i, 1); colors.splice(i + 1, 1); render(); upd(); } }, '✕')));
-    }
-    const below = h('input', { type: 'color', value: colors[0], title: 'Colour below the lowest cut-off' });
-    below.addEventListener('input', () => { colors[0] = below.value; upd(); });
-    list.append(h('div', { class: 'class-row' }, below, h('span', { class: 'hint' }, '<'), h('span', { class: 'below-label' }, `${breaks[0]}${unit}`), h('span'), h('span')));
-    host.append(
-      list,
-      h('button', { class: 'btn small', onclick: () => {
-        const top = breaks[breaks.length - 1];
-        breaks.push(top > 0 ? +(top * 2).toPrecision(3) : 1);
-        const [r, g, b] = hexToRgb(colors[colors.length - 1]);
-        colors.push(rgbToHex([r * 0.6, g * 0.6, b * 0.6]));
-        render(); upd();
-        (host.querySelector('.class-row input[type=number]') as HTMLInputElement | null)?.select();
-      } }, '+ Add cut-off'),
-      h('div', { class: 'hint explain' }, 'Each colour covers values from its cut-off up to the next one.'),
-    );
+    host.append(classEditor(ref));
   };
   render();
   return host;
@@ -407,7 +510,7 @@ async function loadDemo() {
   const p = buildDemoProject();
   await saveProject(p);
   state.setProject(p);
-  toast('Demo project loaded. Try the 3D tab and Model builder', 'ok');
+  toast('Demo project loaded. Try the 3D view, or Compare on the right', 'ok');
 }
 
 async function openProject(id: string) {
@@ -464,13 +567,27 @@ state.on('project', () => {
   const has = !!state.project;
   document.body.classList.toggle('has-project', has);
   if (!has) { projectTitle.textContent = ''; void renderWelcome(); return; }
+  placing = false;
+  plan.onPlace = null;
   renderSidebar();
   renderLegendAll();
-  setView(state.activeView);
+  setTool(state.tool === 'plan' ? 'model' : state.tool);
 });
-state.on('style', renderLegendAll);
-state.on('model', () => { renderDisplay(); renderLegendAll(); });
-state.on('view', () => { renderDisplay(); renderLegendAll(); if (state.mode === 'models') modelPanel.render(); });
+/** Re-render a panel unless the user is typing or picking a colour in it. */
+const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
+state.on('style', () => {
+  renderLegendAll();
+  if (idle(document.getElementById('materials-host'))) renderMaterials();
+  if ((state.tool === 'compare' || state.tool === 'layout') && idle(toolPanel)) renderTool();
+});
+state.on('model', () => {
+  renderDisplay(); renderMine(); renderLegendAll(); syncShell();
+  if ((materialRef() ?? '') !== materialsFor) renderMaterials();
+  if (state.tool !== 'model') renderTool();
+});
+state.on('view', () => { renderDisplay(); renderMine(); renderLegendAll(); if (state.tool === 'model') modelPanel.render(); });
+state.on('mine', () => { renderMine(); renderTool(); });
+state.on('level', () => { if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {
   if (state.selectedHole && state.activeView === 'data') data.render();
 });
@@ -489,7 +606,7 @@ document.addEventListener('drop', (e) => {
   } else openImport(rest);
 });
 
-try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.key === v)) state.activeView = v; } catch { /* ignore */ }
+try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.key === v && !x.tool)) state.activeView = v; } catch { /* ignore */ }
 document.body.classList.remove('has-project');
 void renderWelcome();
 // Reopen the most recent project

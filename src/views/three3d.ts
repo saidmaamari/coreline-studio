@@ -12,6 +12,7 @@ import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
 import type { IntervalRow } from '../core/types';
+import { plannedToe } from '../core/mine';
 
 interface SegInfo { holeId: string; row: IntervalRow | null }
 
@@ -32,6 +33,7 @@ export class ThreeView {
   private topo: THREE.Mesh | null = null;
   private userGroup = new THREE.Group();
   private structGroup = new THREE.Group();
+  private plannedGroup = new THREE.Group();
   private texCache = new Map<string, THREE.Texture>();
   private tubeMesh: THREE.Mesh | null = null;
   private segs: SegInfo[] = [];
@@ -42,6 +44,7 @@ export class ThreeView {
   private needsRender = true;
   private raf = 0;
   private clipCorridor = false;
+  private wasClipped = false;
   private clipTop: number | null = null;
   private clipPlanes: THREE.Plane[] = [];
   private layersEl: HTMLElement;
@@ -65,7 +68,6 @@ export class ThreeView {
     const corridor = h('input', { type: 'checkbox', title: 'Only show the current section corridor' });
     corridor.addEventListener('change', () => { this.clipCorridor = corridor.checked; this.updateClipping(); });
     const alongBtn = h('button', { class: 'btn small', onclick: () => this.viewPreset('section') }, 'Along section');
-    const badgeHost = h('span', { class: 'badge-host' }, modelBadge());
     const syncSection = () => {
       const has = !!state.section;
       alongBtn.disabled = !has;
@@ -75,7 +77,6 @@ export class ThreeView {
     };
     state.on('section', syncSection);
     state.on('project', syncSection);
-    state.on('model', () => badgeHost.replaceChildren(modelBadge()));
     this.el = h('div', { class: 'view three-view' },
       h('div', { class: 'view-toolbar' },
         h('div', { class: 'btn-group' },
@@ -89,7 +90,6 @@ export class ThreeView {
         h('label', { class: 'inline' }, 'Top cut', this.topSlider),
         h('label', { class: 'inline' }, corridor, 'Section corridor'),
         h('span', { class: 'spacer' }),
-        badgeHost,
         h('button', { class: 'btn small', onclick: () => this.screenshot() }, '⎙ PNG'),
       ),
       this.host,
@@ -118,6 +118,7 @@ export class ThreeView {
     state.on('model', () => { this.hidden.clear(); this.blockCut = 0; this.autoHideHost(); this.buildModel(); });
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
     state.on('structures', () => this.buildStructures());
+    state.on('mine', () => this.buildPlanned());
     state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.renderLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
   }
@@ -196,6 +197,7 @@ export class ThreeView {
     this.buildUserLayers();
     this.buildHoles();
     this.buildStructures();
+    this.buildPlanned();
     this.buildModel();
     this.buildSectionPlane();
     this.updateClipping();
@@ -407,6 +409,29 @@ export class ThreeView {
     const zs = niceStep((z1 - z0) / 5);
     for (let z = Math.ceil(z0 / zs) * zs; z <= z1; z += zs) tick(`${z.toFixed(0)} RL`, x0, y0, z, 'rl');
     tick('N ↑', (x0 + x1) / 2, y1 + pad * 0.8, z0, 'north');
+  }
+
+  private buildPlanned() {
+    if (!this.renderer) return;
+    this.disposeGroup(this.plannedGroup);
+    if (!this.plannedGroup.parent) this.world.add(this.plannedGroup);
+    if (state.showPlanned && state.planned.length) {
+      const pos: number[] = [], col: number[] = [];
+      const c = new THREE.Color();
+      for (const p of state.planned) {
+        const t = plannedToe(p);
+        c.set(p.color);
+        pos.push(p.x - this.origin.x, p.y - this.origin.y, p.z - this.origin.z, t[0] - this.origin.x, t[1] - this.origin.y, t[2] - this.origin.z);
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, clippingPlanes: this.clipPlanes }));
+      lines.renderOrder = 60;
+      this.plannedGroup.add(lines);
+    }
+    this.needsRender = true;
   }
 
   /** Oriented-core structures as small discs on the holes, coloured by type. */
@@ -640,7 +665,7 @@ export class ThreeView {
         mesh.renderOrder = 10 + i;
         this.modelGroup.add(mesh);
       });
-      if (r.kind === 'grade' && this.showBlocks) this.buildBlocks();
+      if (r.kind === 'grade' && (this.showBlocks || state.activeModel()?.imported)) this.buildBlocks();
     }
     this.renderLayers();
     this.applyExag();
@@ -651,9 +676,14 @@ export class ThreeView {
     const r = state.model, meta = state.modelMeta;
     if (!r || !meta) return;
     const g = r.grid;
+    if (!this.blockCut) this.blockCut = parseFloat(r.meshes[0]?.label ?? '') || state.materials(meta.field).breaks[0];
     const cut = this.blockCut;
+    const V = r.values, sx = 1, sy = g.nx, sz = g.nx * g.ny;
+    // Only blocks with an open side can be seen; skipping the rest keeps big models smooth.
+    const seenFrom = (i: number, ix: number, iy: number, iz: number) => ix === 0 || iy === 0 || iz === 0 || ix === g.nx - 1 || iy === g.ny - 1 || iz === g.nz - 1
+      || !(V[i - sx] >= cut) || !(V[i + sx] >= cut) || !(V[i - sy] >= cut) || !(V[i + sy] >= cut) || !(V[i - sz] >= cut) || !(V[i + sz] >= cut) || this.clipPlanes.length > 0;
     let count = 0;
-    for (let i = 0; i < r.values.length; i++) if (r.values[i] >= cut) count++;
+    for (let iz = 0, i = 0; iz < g.nz; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) if (V[i] >= cut && seenFrom(i, ix, iy, iz)) count++;
     const maxN = 250000;
     const stride = count > maxN ? Math.ceil(count / maxN) : 1;
     const box = new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94);
@@ -663,8 +693,8 @@ export class ThreeView {
     const st = state.numericStyle(meta.field);
     let k = 0, seen = 0;
     for (let iz = 0; iz < g.nz; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++) {
-      const v = r.values[(iz * g.ny + iy) * g.nx + ix];
-      if (!(v >= cut)) continue;
+      const i = (iz * g.ny + iy) * g.nx + ix, v = V[i];
+      if (!(v >= cut) || !seenFrom(i, ix, iy, iz)) continue;
       if (seen++ % stride) continue;
       m4.makeTranslation(g.ox + ix * g.dx - this.origin.x, g.oy + iy * g.dy - this.origin.y, g.oz + iz * g.dz - this.origin.z);
       inst.setMatrixAt(k, m4);
@@ -687,7 +717,7 @@ export class ThreeView {
     if (!dem) {
       const topo = h('input', { type: 'checkbox', checked: this.showTopo });
       topo.addEventListener('change', () => { this.showTopo = topo.checked; if (this.topo) this.topo.visible = this.showTopo; this.needsRender = true; });
-      el.append(h('label', { class: 'layer-row', title: 'Estimated from collar elevations. Add a DEM under Map layers for real topography.' }, topo, h('span', { class: 'swatch', style: 'background:#b8a582' }), 'Topography (from collars)'));
+      el.append(h('label', { class: 'layer-row', title: 'Estimated from collar elevations. Add a DEM under Design and surfaces for real topography.' }, topo, h('span', { class: 'swatch', style: 'background:#b8a582' }), 'Topography (from collars)'));
     }
     for (const l of state.mapLayers) {
       const cb = h('input', { type: 'checkbox', checked: l.visible });
@@ -707,10 +737,11 @@ export class ThreeView {
       el.append(h('label', { class: 'layer-row' }, h('span', { class: 'swatch', style: 'background:#8592a3' }), 'Drill holes', sel));
     }
     if (!r || !meta) {
-      el.append(h('div', { class: 'hint' }, 'No model shown. Build one, or pick / unhide a model tab under Models in the sidebar.'));
+      el.append(h('div', { class: 'hint' }, 'No model shown. Tick one under Models on the left.'));
       return;
     }
-    el.append(h('div', { class: 'layers-sub' }, `${r.kind === 'grade' ? 'Grade shells' : 'Geology'} · ${meta.label}`));
+    const imported = !!state.activeModel()?.imported;
+    el.append(h('div', { class: 'layers-sub' }, imported ? state.activeModel()!.name : `${r.kind === 'grade' ? 'Grade shells' : 'Geology'} · ${meta.label}`));
     for (const m of displayMeshes(r, meta.field)) {
       if (!m.indices.length) continue;
       const cb = h('input', { type: 'checkbox', checked: !this.hidden.has(m.key) });
@@ -724,14 +755,13 @@ export class ThreeView {
     }
     const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(this.opacity) });
     op.addEventListener('change', () => { this.opacity = parseFloat(op.value); this.buildModel(); });
-    el.append(h('label', { class: 'layer-row col' }, 'Opacity', op));
+    if (!imported) el.append(h('label', { class: 'layer-row col' }, 'Opacity', op));
     if (r.kind === 'grade') {
-      const blocks = h('input', { type: 'checkbox', checked: this.showBlocks });
-      const st = state.numericStyle(meta.field);
-      if (!this.blockCut) this.blockCut = parseFloat(r.meshes[0]?.label ?? String(st.min)) || st.min;
+      const blocks = h('input', { type: 'checkbox', checked: this.showBlocks || imported, disabled: imported });
+      if (!this.blockCut) this.blockCut = parseFloat(r.meshes[0]?.label ?? '') || state.materials(meta.field).breaks[0];
       const cut = h('input', { type: 'number', step: 'any', value: String(this.blockCut), style: 'width:70px' });
       blocks.addEventListener('change', () => { this.showBlocks = blocks.checked; this.buildModel(); });
-      cut.addEventListener('change', () => { const v = parseFloat(cut.value); if (Number.isFinite(v)) { this.blockCut = v; if (this.showBlocks) this.buildModel(); } });
+      cut.addEventListener('change', () => { const v = parseFloat(cut.value); if (Number.isFinite(v)) { this.blockCut = v; if (this.showBlocks || imported) this.buildModel(); } });
       el.append(h('label', { class: 'layer-row' }, blocks, 'Blocks ≥', cut, meta.unit));
     }
   }
@@ -776,6 +806,8 @@ export class ThreeView {
       this.clipPlanes.push(new THREE.Plane(new THREE.Vector3(-vx, -vy, 0), d + s.halfWidth));
     }
     if (this.clipTop !== null) this.clipPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), (this.clipTop - this.origin.z) * this.exag));
+    // Cutting the view opens up hidden blocks, so redraw them when clipping starts or ends.
+    if (this.clipPlanes.length > 0 !== this.wasClipped) { this.wasClipped = this.clipPlanes.length > 0; if (this.modelGroup.getObjectByName('__blocks')) this.buildModel(); }
     this.sectionGroup.visible = this.clipCorridor;
     const tmp = new THREE.Vector3();
     for (const o of this.labelGroup.children) {
@@ -889,6 +921,7 @@ function displayMeshes(r: ModelResult, field: string): DisplayMesh[] {
   const unit = state.field(field)?.unit ?? '';
   const hexOf = (v: number) => { const rgb = state.colorOf(field, v); return rgb ? rgbToHex(rgb) : '#999999'; };
   if (r.kind === 'geology') return r.meshes.map((m) => ({ key: m.label, text: m.label, hex: state.project?.style.categoryColors[field]?.[m.label] ?? '#999999', below: false, positions: m.positions, indices: m.indices }));
+  if (!r.meshes.length) return []; // imported models are drawn as blocks
   const out: DisplayMesh[] = [];
   const levels = r.meshes.map((m) => parseFloat(m.label)).filter(Number.isFinite);
   const lowest = levels.length ? Math.min(...levels) : NaN;
@@ -902,13 +935,6 @@ function displayMeshes(r: ModelResult, field: string): DisplayMesh[] {
   out.push({ key: '__below', text: Number.isFinite(lowest) ? `< ${lowest} ${unit} (rest of model)` : 'All modelled', hex: hexOf(Number.isFinite(lowest) ? lowest * 0.5 : 0), below: true, ...env });
   for (const m of r.meshes) out.push({ key: m.label, text: `≥ ${m.label} ${unit}`, hex: hexOf(parseFloat(m.label)), below: false, positions: m.positions, indices: m.indices });
   return out;
-}
-
-/** Small pill saying which model (if any) the views are showing. */
-export function modelBadge(): HTMLElement {
-  const m = state.activeModel();
-  if (m && m.visible && m.result) return h('span', { class: 'model-badge on', title: 'Model shown in the views. Change it under Models in the sidebar' }, `Model: ${m.name}`);
-  return h('span', { class: 'model-badge', title: 'Build or show a model under Models in the sidebar' }, 'No model shown');
 }
 
 export function niceStep(raw: number): number {

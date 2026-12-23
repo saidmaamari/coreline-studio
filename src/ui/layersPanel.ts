@@ -39,8 +39,8 @@ export function layersPanel(): HTMLElement {
   const render = () => {
     const list = state.mapLayers;
     const kids: Node[] = [input, ...list.map((l) => row(l))];
-    if (!list.length) kids.push(h('div', { class: 'hint' }, 'None yet. GeoTIFF elevation (DEM) or orthophoto, and DXF lines such as pit outlines or contours. You can also drop the files anywhere.'));
-    kids.push(h('button', { class: 'btn small add-layer', onclick: () => input.click() }, '+ Add DEM, orthophoto or DXF'));
+    if (!list.length) kids.push(h('div', { class: 'hint' }, 'None yet. Mine design or contours (DXF), elevation (GeoTIFF DEM) or orthophoto. You can also drop the files anywhere.'));
+    kids.push(h('button', { class: 'btn small add-layer', onclick: () => input.click() }, '+ Add design, DEM or photo'));
     host.replaceChildren(...kids);
   };
   render();

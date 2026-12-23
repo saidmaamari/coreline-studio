@@ -4,12 +4,13 @@ import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { positionAt } from '../core/desurvey';
 import { rgbToHex } from '../core/color';
+import { plannedToe } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
 import { download, h, numInput } from '../ui/dom';
 import { renderLegend } from '../ui/legend';
-import { niceStep, modelBadge } from './three3d';
+import { niceStep } from './three3d';
 
 type Mode = 'section' | 'level';
 
@@ -53,6 +54,7 @@ export class SectionView {
     state.on('section', () => { this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     state.on('model', () => { this.renderControls(); this.rebuildSlice(); this.draw(); });
     state.on('style', () => { this.rebuildSlice(); this.draw(); });
+    state.on('level', () => { if (this.mode === 'level') { this.renderControls(); this.rebuildSlice(); } this.draw(); });
     state.on('selection', () => this.draw());
     state.on('view', () => this.draw());
     state.on('layers', () => this.draw());
@@ -102,7 +104,6 @@ export class SectionView {
       h('label', { class: 'inline' }, mdl, 'Model'),
       h('label', { class: 'inline' }, ints, 'Intercepts'),
       h('span', { class: 'spacer' }),
-      modelBadge(),
       h('button', { class: 'btn small', onclick: () => { this.fittedKey = ''; this.fitIfNeeded(true); this.draw(); } }, '⤢ Fit'),
       h('button', { class: 'btn small', onclick: () => this.exportPng() }, '⎙ PNG'),
     );
@@ -222,7 +223,7 @@ export class SectionView {
     // Model slice
     if (this.showModel && this.sliceImg && this.sliceRect) {
       const r = this.sliceRect;
-      ctx.imageSmoothingEnabled = state.model?.kind === 'grade';
+      ctx.imageSmoothingEnabled = state.model?.kind === 'grade' && !state.activeModel()?.imported;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(this.sliceImg, this.sx(r.u0), this.sy(r.v1), (r.u1 - r.u0) * this.scale, (r.v1 - r.v0) * this.scale);
     }
@@ -230,6 +231,7 @@ export class SectionView {
     if (this.mode === 'section') this.drawTopo();
     this.drawCad();
     this.drawHoles();
+    this.drawPlanned();
     this.drawStructures();
     // Title
     ctx.fillStyle = cssVar('--c-text');
@@ -277,6 +279,24 @@ export class SectionView {
       if (i === 0) ctx.moveTo(this.sx(u), this.sy(z)); else ctx.lineTo(this.sx(u), this.sy(z));
     }
     ctx.stroke();
+  }
+
+  /** Planned holes inside the corridor, dashed because they are not drilled. */
+  private drawPlanned() {
+    if (!state.showPlanned || !state.planned.length) return;
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.font = '600 10px system-ui';
+    for (const p of state.planned) {
+      const t = plannedToe(p), a = this.project(p.x, p.y, p.z), b = this.project(t[0], t[1], t[2]);
+      if (this.mode === 'section' ? !this.inSlab((a[2] + b[2]) / 2) : Math.max(a[2], b[2]) < -state.level.thickness / 2 || Math.min(a[2], b[2]) > state.level.thickness / 2) continue;
+      ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]);
+      ctx.beginPath(); ctx.moveTo(this.sx(a[0]), this.sy(a[1])); ctx.lineTo(this.sx(b[0]), this.sy(b[1])); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.arc(this.sx(a[0]), this.sy(a[1]), 3.5, 0, 7); ctx.fillStyle = p.color; ctx.fill();
+      if (state.planned.length <= 80) { ctx.fillStyle = cssVar('--c-text'); ctx.fillText(p.name, this.sx(a[0]) + 5, this.sy(a[1]) - 5); }
+    }
+    ctx.restore();
   }
 
   /** Structures as short ticks showing the plane's trace (apparent dip on sections, strike on level plans). */

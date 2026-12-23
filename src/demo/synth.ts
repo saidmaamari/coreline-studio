@@ -174,6 +174,7 @@ export function buildDemoProject(): Project {
   p.tables = [tA, tL];
   p.mapLayers = demoMapLayers();
   p.structures = demoStructures(p);
+  p.models = [demoReserve()];
   p.style.categoryColors = {
     'lithology::Lith': { OVB: '#d9c89e', AND: '#4f8f5a', DIO: '#e07b53', BX: '#c9469c', DYK: '#3a3f58', SED: '#8fb3c9' },
     'lithology::Weathering': { OX: '#c0703a', TR: '#e6c35c', FR: '#7d8a99' },
@@ -221,6 +222,26 @@ export function demoQcCsv(p: Project): string {
     lines.push(`${q.holeId}-${q.from}-PD,${q.holeId},${batch},PULP DUP,,${q.holeId}-${q.from},${r3((q.values.Cu_pct as number) * Math.exp(0.04 * gauss()))},${r3((q.values.Au_ppm as number) * Math.exp(0.08 * gauss()))}`);
   }
   return lines.join('\n');
+}
+
+/** A made-up reserve model on 5 m blocks: the same deposit as an earlier, wider-spaced estimate would see it (smoother and slightly shifted). */
+export function demoReserve() {
+  const d = 5, nx = 88, ny = 80, nz = 28, u0 = -220, v0 = -200, w0 = 300;
+  const values = new Float32Array(nx * ny * nz).fill(NaN), density = new Float32Array(nx * ny * nz).fill(NaN);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
+    if (w > topo(u, v)) continue;
+    let cu = 0;
+    for (const [a, b, c] of [[0, 0, 0], [16, 0, 0], [-16, 0, 0], [0, 16, 0], [0, -16, 0], [0, 0, 9], [0, 0, -9]]) cu += geology(u + a - 9, v + b + 6, Math.min(w + c, topo(u, v) - 1), 0).cu / 7;
+    const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);
+    values[at] = Math.round(cu * 1000) / 1000;
+    density[at] = g.lith === 'OVB' ? 1.9 : g.weath === 'OX' ? 2.45 : g.lith === 'BX' ? 2.8 : 2.65;
+  }
+  return {
+    id: 'demo-reserve', kind: 'grade', name: 'Reserve model', visible: false, imported: true, density, settings: null, summary: '', note: 'Demo, made up · blocks of 5.00 × 5.00 × 5.00 m · has density',
+    result: { kind: 'grade', grid: { ox: E0 + u0 + d / 2, oy: N0 + v0 + d / 2, oz: w0 + d / 2, nx, ny, nz, dx: d, dy: d, dz: d }, values, meshes: [], variogram: null, elapsedMs: 0, categories: [], proportions: [] },
+    meta: { field: 'assays::Cu_pct', label: 'Cu_pct (%)', unit: '%', sg: 0, method: 'Imported' },
+  };
 }
 
 /** Demo map layers: a 5 m DEM of the synthetic ground surface and a CAD pit design (benches + licence boundary). */

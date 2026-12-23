@@ -1,0 +1,227 @@
+// Mine-side geometry and maths: benches and flitches, areas, exact volume comparison of block grids, hole patterns.
+import type { GridDef } from '../model/engine';
+import type { Area, Benching, PlannedHole } from './types';
+
+export type Pt = [number, number];
+export const DEFAULT_BENCHING: Benching = { height: 10, flitches: 2, base: 0 };
+
+export const flitchHeight = (b: Benching): number => b.height / b.flitches;
+
+/** Floor of the flitch that contains rl. */
+export function flitchFloor(b: Benching, rl: number): number {
+  const f = flitchHeight(b);
+  return round6(b.base + Math.floor((rl - b.base) / f + 1e-9) * f);
+}
+
+export interface Bench { lo: number; hi: number; flitches: { lo: number; hi: number }[] }
+
+/** Benches (top first) that cover zmin..zmax, each with its flitches (top first). */
+export function benchesFor(b: Benching, zmin: number, zmax: number, max = 200): Bench[] {
+  const f = flitchHeight(b);
+  if (!(f > 0) || !(zmax > zmin)) return [];
+  const k0 = Math.floor((zmin - b.base) / b.height + 1e-9), k1 = Math.ceil((zmax - b.base) / b.height - 1e-9);
+  const out: Bench[] = [];
+  for (let k = k1 - 1; k >= k0 && out.length < max; k--) {
+    const lo = b.base + k * b.height;
+    const flitches = Array.from({ length: b.flitches }, (_, i) => ({ lo: round6(lo + (b.flitches - 1 - i) * f), hi: round6(lo + (b.flitches - i) * f) }));
+    out.push({ lo: round6(lo), hi: round6(lo + b.height), flitches });
+  }
+  return out;
+}
+
+const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+export function polyArea(p: Pt[]): number {
+  let s = 0;
+  // Relative to the first vertex: mine coordinates are large and would lose precision.
+  const [ox, oy] = p[0] ?? [0, 0];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    s += (a[0] - ox) * (b[1] - oy) - (b[0] - ox) * (a[1] - oy);
+  }
+  return Math.abs(s) / 2;
+}
+
+/** Area of polygon ∩ axis-aligned rectangle (Sutherland-Hodgman; exact for any simple polygon). */
+export function clipArea(poly: Pt[], x0: number, y0: number, x1: number, y1: number): number {
+  let p = poly;
+  const cut = (inside: (q: Pt) => boolean, cross: (a: Pt, b: Pt) => Pt) => {
+    const out: Pt[] = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      const ia = inside(a), ib = inside(b);
+      if (ia) out.push(a);
+      if (ia !== ib) out.push(cross(a, b));
+    }
+    p = out;
+  };
+  const atX = (x: number) => (a: Pt, b: Pt): Pt => [x, a[1] + ((x - a[0]) / (b[0] - a[0])) * (b[1] - a[1])];
+  const atY = (y: number) => (a: Pt, b: Pt): Pt => [a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), y];
+  cut((q) => q[0] >= x0, atX(x0));
+  if (p.length) cut((q) => q[0] <= x1, atX(x1));
+  if (p.length) cut((q) => q[1] >= y0, atY(y0));
+  if (p.length) cut((q) => q[1] <= y1, atY(y1));
+  return p.length < 3 ? 0 : polyArea(p);
+}
+
+export function bbox(p: Pt[]): [number, number, number, number] {
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const [x, y] of p) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); }
+  return [a, b, c, d];
+}
+
+export function pointInPoly(x: number, y: number, p: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+    const [xi, yi] = p[i], [xj, yj] = p[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** True when two non-neighbouring edges cross; such an outline has no single correct area. */
+export function selfIntersects(p: Pt[]): boolean {
+  const o = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const n = p.length;
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const a = p[i], b = p[(i + 1) % n], c = p[j], d = p[(j + 1) % n];
+    if (o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b)) return true;
+  }
+  return false;
+}
+
+/** A label position inside the polygon (centroid when it is inside, otherwise the middle of the widest scanline). */
+export function labelPoint(p: Pt[]): Pt {
+  const [x0, y0, x1, y1] = bbox(p);
+  let sx = 0, sy = 0, s = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length];
+    const k = (a[0] - x0) * (b[1] - y0) - (b[0] - x0) * (a[1] - y0);
+    s += k; sx += (a[0] + b[0] - 2 * x0) * k; sy += (a[1] + b[1] - 2 * y0) * k;
+  }
+  if (Math.abs(s) > 1e-9) {
+    const c: Pt = [x0 + sx / (3 * s), y0 + sy / (3 * s)];
+    if (pointInPoly(c[0], c[1], p)) return c;
+  }
+  let best: Pt = [(x0 + x1) / 2, (y0 + y1) / 2], w = -1;
+  for (let k = 1; k < 20; k++) {
+    const y = y0 + ((y1 - y0) * k) / 20;
+    const xs: number[] = [];
+    for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length];
+      if (a[1] > y !== b[1] > y) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((m, n) => m - n);
+    for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > w) { w = xs[i + 1] - xs[i]; best = [(xs[i] + xs[i + 1]) / 2, y]; }
+  }
+  return best;
+}
+
+export interface BlockSource { grid: GridDef; values: Float32Array; density?: Float32Array | null }
+export interface ClassTotal { volume: number; /** Σ grade × volume */ metal: number; /** Σ density × volume, only where density is known */ mass: number; massVolume: number; /** Σ grade × density × volume */ massMetal: number }
+export interface VolumeReport {
+  /** One entry per class: [below first cut-off, ≥ breaks[0], ≥ breaks[1], ...]. */
+  classes: ClassTotal[];
+  /** Volume of the outline itself × height. */
+  total: number;
+  /** Part of that volume where the model has no estimate. */
+  missing: number;
+}
+
+export function classOf(breaks: number[], v: number): number {
+  let i = 0;
+  while (i < breaks.length && v >= breaks[i]) i++;
+  return i;
+}
+
+/**
+ * Exact volumes per class inside an outline between two elevations.
+ * Blocks cut by the outline or by the level count only for the part inside; nothing is resampled.
+ */
+export function volumeByClass(m: BlockSource, poly: Pt[], lo: number, hi: number, breaks: number[]): VolumeReport {
+  const g = m.grid;
+  const classes: ClassTotal[] = Array.from({ length: breaks.length + 1 }, () => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 }));
+  const total = polyArea(poly) * Math.max(0, hi - lo);
+  const [bx0, by0, bx1, by1] = bbox(poly);
+  const ex = g.ox - g.dx / 2, ey = g.oy - g.dy / 2, ez = g.oz - g.dz / 2;
+  const range = (a: number, b: number, e: number, d: number, n: number): [number, number] => [Math.max(0, Math.floor((a - e) / d)), Math.min(n - 1, Math.floor((b - e) / d))];
+  const [ix0, ix1] = range(bx0, bx1, ex, g.dx, g.nx), [iy0, iy1] = range(by0, by1, ey, g.dy, g.ny), [iz0, iz1] = range(lo, hi, ez, g.dz, g.nz);
+  let covered = 0;
+  for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) {
+    const a = clipArea(poly, ex + ix * g.dx, ey + iy * g.dy, ex + (ix + 1) * g.dx, ey + (iy + 1) * g.dy);
+    if (a <= 0) continue;
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const h = Math.min(hi, ez + (iz + 1) * g.dz) - Math.max(lo, ez + iz * g.dz);
+      if (h <= 1e-9) continue;
+      const i = (iz * g.ny + iy) * g.nx + ix;
+      const v = m.values[i];
+      if (Number.isNaN(v)) continue;
+      const vol = a * h, c = classes[classOf(breaks, v)];
+      c.volume += vol; c.metal += vol * v; covered += vol;
+      const d = m.density?.[i];
+      if (d !== undefined && d > 0) { c.mass += vol * d; c.massVolume += vol; c.massMetal += vol * d * v; }
+    }
+  }
+  return { classes, total, missing: Math.max(0, total - covered) };
+}
+
+export function sumReports(rs: VolumeReport[]): VolumeReport {
+  const out: VolumeReport = { classes: rs[0].classes.map(() => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 })), total: 0, missing: 0 };
+  for (const r of rs) {
+    out.total += r.total; out.missing += r.missing;
+    r.classes.forEach((c, i) => { const o = out.classes[i]; o.volume += c.volume; o.metal += c.metal; o.mass += c.mass; o.massVolume += c.massVolume; o.massMetal += c.massMetal; });
+  }
+  return out;
+}
+
+export function mergeTotals(cs: ClassTotal[]): ClassTotal {
+  return cs.reduce((a, c) => ({ volume: a.volume + c.volume, metal: a.metal + c.metal, mass: a.mass + c.mass, massVolume: a.massVolume + c.massVolume, massMetal: a.massMetal + c.massMetal }), { volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 });
+}
+
+/**
+ * Density per class to turn the volumes of a model without density into tonnes: the reserve model's average for
+ * the same class in the same place, or its overall average there when that class is absent. null = no density known.
+ */
+export function densityPerClass(r: VolumeReport): (number | null)[] {
+  const all = mergeTotals(r.classes);
+  const mean = all.massVolume > 0 ? all.mass / all.massVolume : null;
+  return r.classes.map((c) => (c.massVolume > 0 ? c.mass / c.massVolume : mean));
+}
+
+/** Regular drill pattern inside an outline, centred on it. */
+export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0): Pt[] {
+  if (!(dx > 0) || !(dy > 0)) return [];
+  const a = (azimuth * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const [x0, y0, x1, y1] = bbox(poly), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const rot = poly.map(([x, y]): Pt => [(x - cx) * c - (y - cy) * s, (x - cx) * s + (y - cy) * c]);
+  const [u0, v0, u1, v1] = bbox(rot);
+  const nu = Math.floor((u1 - u0) / dx), nv = Math.floor((v1 - v0) / dy);
+  if ((nu + 1) * (nv + 1) > 20000) return [];
+  const su = (u0 + u1 - nu * dx) / 2, sv = (v0 + v1 + nv * dy) / 2;
+  const out: Pt[] = [];
+  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
+    const u = su + i * dx, v = sv - j * dy;
+    if (pointInPoly(u, v, rot)) out.push([cx + u * c + v * s, cy - u * s + v * c]);
+  }
+  return out;
+}
+
+/** Next free name for a prefix: GC-0001, GC-0002, ... */
+export function nextNumber(prefix: string, names: Iterable<string>): number {
+  let n = 0;
+  for (const s of names) if (s.startsWith(prefix)) { const k = parseInt(s.slice(prefix.length), 10); if (Number.isFinite(k)) n = Math.max(n, k); }
+  return n + 1;
+}
+export const holeName = (prefix: string, n: number): string => `${prefix}${String(n).padStart(4, '0')}`;
+
+/** Toe of a straight planned hole (dip negative = down). */
+export function plannedToe(p: PlannedHole): [number, number, number] {
+  const d = (p.dip * Math.PI) / 180, a = (p.azimuth * Math.PI) / 180, h = p.depth * Math.cos(d);
+  return [p.x + h * Math.sin(a), p.y + h * Math.cos(a), p.z + p.depth * Math.sin(d)];
+}
+
+/** Dig block number: flitch floor + the area's order, e.g. 480-03. */
+export const digNumber = (lo: number, index: number): string => `${Math.round(lo * 100) / 100}-${String(index + 1).padStart(2, '0')}`;
+
+export type { Area };

@@ -53,7 +53,40 @@ export interface NumericStyle {
   breaks?: number[];
   /** breaks.length + 1 colours: [below first cut-off, ≥ breaks[0], ≥ breaks[1], …] */
   colors?: string[];
+  /** Material names for the classes (same order as colors), used by Compare and Layout. */
+  names?: string[];
 }
+
+/** Bench layout: base is any bench floor; every bench is split into equal flitches. */
+export interface Benching {
+  height: number;
+  flitches: number;
+  base: number;
+}
+
+/** Outline drawn on the map (project coordinates). Also used as a dig block. */
+export interface Area {
+  id: string;
+  name: string;
+  outline: [number, number][];
+}
+
+/** A hole planned on the map; not drilled yet, so it is kept apart from the drill data. */
+export interface PlannedHole {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  depth: number;
+  azimuth: number;
+  dip: number; // negative = down
+  type: string;
+  color: string;
+}
+
+export type ToolKey = 'plan' | 'model' | 'compare' | 'layout';
+export interface CompareSetup { a: string | null; b: string | null; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
@@ -148,8 +181,11 @@ export interface Project {
   structures?: StructureData;
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
+  benching?: Benching;
+  areas?: Area[];
+  planned?: PlannedHole[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number }; compare?: CompareSetup; showHoles?: boolean };
   created: number;
   updated: number;
 }

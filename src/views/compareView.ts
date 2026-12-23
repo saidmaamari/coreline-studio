@@ -1,0 +1,117 @@
+// Compare screen: the two models side by side at one level, and the volumes underneath.
+import type { Pt } from '../core/mine';
+import { change, compareNow, int, levelText, signed, windowOf, type Comparison, type Problem, type Row } from '../compare';
+import { state, type ModelEntry } from '../state';
+import { download, fmt, h } from '../ui/dom';
+import { cssVar, onThemeChange } from '../ui/theme';
+import { toCsv } from '../io/parse';
+import { drawBlocks, gradeAt } from './blockDraw';
+
+export class CompareView {
+  readonly el = h('div', { class: 'view compare-view' });
+  private maps: { cv: HTMLCanvasElement; read: HTMLElement; m: ModelEntry }[] = [];
+  private now: Comparison | null = null;
+  private tf = { s: 1, x0: 0, y1: 0 };
+  /** Buttons in the empty state. */
+  actions = { importModel: () => {}, buildModel: () => {} };
+
+  constructor() {
+    for (const e of ['project', 'model', 'level', 'mine', 'style'] as const) state.on(e, () => { if (this.el.classList.contains('active')) this.render(); });
+    onThemeChange(() => this.paint());
+    new ResizeObserver(() => this.paint()).observe(this.el);
+  }
+
+  activate() { this.render(); }
+
+  render() {
+    if (!state.project) return;
+    const c = compareNow();
+    if (typeof c === 'string') { this.now = null; this.maps = []; this.el.replaceChildren(this.empty(c)); return; }
+    this.now = c;
+    this.maps = [c.a, c.b].map((m) => {
+      const cv = h('canvas', { role: 'img', 'aria-label': `${m.name} at ${levelText(c.lo, c.hi)}` }), read = h('span', { class: 'coords' });
+      cv.addEventListener('pointermove', (e) => this.hover(e, cv));
+      cv.addEventListener('pointerleave', () => { this.maps.forEach((q) => { q.read.textContent = ''; }); this.paint(); });
+      return { cv, read, m };
+    });
+    this.el.replaceChildren(h('div', { class: 'compare-body' },
+      h('div', { class: 'compare-maps' }, ...this.maps.map((q) => h('figure', null, h('figcaption', null, h('b', null, q.m.name), q.read), q.cv))),
+      this.table(c),
+    ));
+    this.paint();
+  }
+
+  private empty(p: Problem): HTMLElement {
+    const box = (title: string, text: string, ...btn: Node[]) => h('div', { class: 'empty-state' }, h('div', { class: 'box' }, h('h3', null, title), h('div', null, text), h('div', { class: 'btn-row' }, ...btn)));
+    const imp = h('button', { class: 'btn', onclick: () => this.actions.importModel() }, 'Import block model'), build = h('button', { class: 'btn primary', onclick: () => this.actions.buildModel() }, 'Build a grade model');
+    if (p === 'no-model') return box('Two models to compare', 'Import the reserve model, then build a grade model from your holes. They appear here side by side.', imp, build);
+    if (p === 'one-model') return box('One more model needed', `"${state.gradeModels()[0].name}" is ready. Build a grade model from your holes, or import a second block model.`, build, imp);
+    if (p === 'other-field') return box('These models hold different grades', 'Both models must come from the same grade column, for example copper against copper.', build);
+    return box('The models do not overlap', 'They cover different places. Check the coordinates of the imported model.', imp);
+  }
+
+  private table(c: Comparison): HTMLElement {
+    const t = c.byTonnes, unit = t ? 't' : 'm³';
+    const val = (r: Row, k: 0 | 1) => (t ? r.tonnes[k] ?? 0 : r.volume[k]);
+    const num = (s: string, cls = '') => h('td', { class: `num ${cls}` }, s);
+    const row = (r: Row, foot = false) => h('tr', { class: foot ? 'total' : '' },
+      h('th', { scope: 'row' }, r.color ? h('span', { class: 'swatch', style: `background:${r.color}` }) : null, r.name),
+      num(int(val(r, 0))), num(fmt(r.grade[0])), num(int(val(r, 1))), num(fmt(r.grade[1])), num(signed(Math.round(val(r, 1)) - Math.round(val(r, 0)))), num(change(val(r, 0), val(r, 1))));
+    const [ma, mb] = c.reports.map((r) => r.missing);
+    const g = c.unit || 'grade';
+    return h('div', { class: 'compare-table' },
+      h('table', { class: 'grid' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, h('div', null, c.label), h('div', { class: 'hint' }, levelText(c.lo, c.hi))), ...[`${c.a.imported ? 'Reserve' : 'First'}, ${unit}`, g, `${c.b.imported ? 'Second' : 'GC'}, ${unit}`, g, `Difference, ${unit}`, 'Change'].map((x) => h('th', { class: 'num', scope: 'col' }, x)))),
+        h('tbody', null, ...c.rows.map((r) => row(r)), row(c.ore, true),
+          Math.round(ma) || Math.round(mb) ? h('tr', { class: 'missing' }, h('th', { scope: 'row' }, 'No blocks (air or not estimated), m³'), num(int(ma)), num(''), num(int(mb)), num(''), num(''), num('')) : null)),
+      h('div', { class: 'table-foot' },
+        h('span', { class: 'hint' }, t ? 'Grades are weighted by tonnes.' : 'Volumes in place. Grades are weighted by volume.'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn small', onclick: () => this.csv(c) }, 'Save table as CSV')),
+    );
+  }
+
+  private csv(c: Comparison) {
+    const head = ['Material', `${c.a.name} m3`, `${c.a.name} ${c.field}`, `${c.b.name} m3`, `${c.b.name} ${c.field}`, 'Difference m3', ...(c.byTonnes ? [`${c.a.name} t`, `${c.b.name} t`] : [])];
+    const n = (v: number | null, d = 0) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
+    const rows = [...c.rows, c.ore].map((r) => [r.name, n(r.volume[0]), n(r.grade[0], 4), n(r.volume[1]), n(r.grade[1], 4), n(r.volume[1] - r.volume[0]), ...(c.byTonnes ? [n(r.tonnes[0]), n(r.tonnes[1])] : [])]);
+    rows.push(['No blocks (air or not estimated)', n(c.reports[0].missing), null, n(c.reports[1].missing), null, null, ...(c.byTonnes ? [null, null] : [])]);
+    download(`comparison ${c.label} ${c.lo}.csv`.replace(/[^\w.\- ]+/g, ''), toCsv(head, rows));
+  }
+
+  private paint(cross?: [number, number]) {
+    const c = this.now;
+    if (!c || !this.maps.length) return;
+    const W = this.maps[0].cv.parentElement!.clientWidth, H = Math.max(220, Math.min(W * 0.85, this.el.clientHeight - 330));
+    if (!W) return;
+    const win = windowOf(c.areas), s = Math.min(W / (win[2] - win[0]), H / (win[3] - win[1]));
+    const x0 = (win[0] + win[2]) / 2 - W / 2 / s, y1 = (win[1] + win[3]) / 2 + H / 2 / s;
+    this.tf = { s, x0, y1 };
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    for (const { cv, m } of this.maps) {
+      cv.width = W * dpr; cv.height = H * dpr; cv.style.height = `${H}px`;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = cssVar('--bg-3d'); ctx.fillRect(0, 0, cv.width, cv.height);
+      const sx = (x: number) => (x - x0) * s * dpr, sy = (y: number) => (y1 - y) * s * dpr;
+      drawBlocks(ctx, m, state.level.rl, sx, sy, [x0, y1 - H / s, x0 + W / s, y1]);
+      if (!c.whole) for (const a of c.areas) {
+        const path = () => { ctx.beginPath(); (a.outline as Pt[]).forEach(([x, y], i) => (i ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)))); ctx.closePath(); };
+        ctx.lineJoin = 'round';
+        path(); ctx.strokeStyle = cssVar('--bg-3d'); ctx.lineWidth = 6 * dpr; ctx.stroke();
+        path(); ctx.strokeStyle = cssVar('--c-area'); ctx.lineWidth = 2.5 * dpr; ctx.stroke();
+      }
+      if (cross) {
+        ctx.strokeStyle = cssVar('--text'); ctx.lineWidth = dpr;
+        const X = sx(cross[0]), Y = sy(cross[1]), r = 9 * dpr;
+        ctx.beginPath(); ctx.moveTo(X - r, Y); ctx.lineTo(X + r, Y); ctx.moveTo(X, Y - r); ctx.lineTo(X, Y + r); ctx.stroke();
+      }
+    }
+  }
+
+  private hover(e: PointerEvent, cv: HTMLCanvasElement) {
+    const b = cv.getBoundingClientRect(), { s, x0, y1 } = this.tf;
+    const x = x0 + (e.clientX - b.left) / s, y = y1 - (e.clientY - b.top) / s;
+    for (const q of this.maps) { const g = gradeAt(q.m, x, y, state.level.rl); q.read.textContent = `E ${x.toFixed(0)}  N ${y.toFixed(0)}  ${g === null ? 'no block' : `${fmt(g)} ${this.now?.unit ?? ''}`}`; }
+    this.paint([x, y]);
+  }
+}
