@@ -1,7 +1,7 @@
 # Coreline Studio
 
 Local-first drillhole data management, mapping and 3D geology modelling, in the browser.
-**No login. No upload. Works offline.** Your files are read and processed on your own computer.
+**No login. No upload. Works offline once open.** Your files are read and processed on your own computer.
 
 ## Open it
 
@@ -15,7 +15,7 @@ Then either click **Explore the demo project** or **Import my data** (or drag fi
 |---|---|
 | **Import** | CSV / TXT / TSV / XLSX. Collars, surveys, assays, lithology/logging (any interval table). Auto-detects table type and column names (`HoleID/BHID`, `East/X`, `RL/Elev`, `From/To`…), delimiters, below-detection values (`<0.01` → half DL), positive-down dips. |
 | **Data management** | Projects stored in this browser (IndexedDB). Save/open `.coreline.json` project files to back up or move between computers. Validation report (overlaps, beyond-EOH, missing collars, bad surveys). Statistics. CSV export, including desurveyed XYZ. |
-| **Map** | Plan view of collars and hole traces coloured by any field; draw a section line; optional section: press **Draw section** (Explore) and drag across the map, then drag the handles to change width and ends; optional online basemaps (satellite / OSM, off by default; only map tiles are fetched, your data is never sent). |
+| **Map** | Plan view of collars and hole traces coloured by any field; draw a section line; optional section: press **Draw section** (Explore) and drag across the map, then drag the handles to change width and ends; optional online basemaps (satellite / OSM, off by default; only map pictures are fetched; their provider can see the area you look at, not your holes or grades). |
 | **Map layers** | Add your own **drone DEM** and **orthophoto** (GeoTIFF, including COGs; lat/lon or another UTM zone is reprojected) and **DXF** lines (lines, polylines, arcs, 3D faces such as pit shells). The DEM becomes the topography everywhere: shaded relief on the map, real terrain in 3D, the ground line on sections, and the surface that clips models. Orthophotos drape over the terrain; DXF lines show on the map, in 3D, and where they cut sections and level plans. Big files are downsampled in the browser and nothing is uploaded. Try `example-data/demo_ortho.tif` and `demo_pit_shell.dxf` on the demo project. |
 | **3D** | Hole traces as coloured tubes, collar labels, topography from collar RLs or your DEM, coordinate box, view cube, vertical exaggeration, cut to a bench or flitch with extra metres above and below, section-corridor clipping, click-to-inspect intervals, PNG export. |
 | **Sections & level plans** | Cross-section with ± corridor width, step forward/back, rotate; level plan at any RL. Two columns per hole (e.g. Cu + Lith), intercept annotations, model slice behind. |
@@ -56,7 +56,10 @@ See `example-data/` for a complete synthetic Cu-Au dataset (narrow, steep ore sh
 
 - Everything runs in the browser tab. There is no backend.
 - Projects live in the browser's IndexedDB on this computer (clearing site data deletes them, so keep a project file as backup).
-- The only network requests are optional basemap tiles, and only if you switch a basemap on.
+- Once the page is loaded, the only network requests are optional basemap tiles, and only if you switch a basemap on. The provider (Esri or OpenStreetMap) then sees your IP address and which area you look at, so leave it off if the location is confidential. It is off again in every project you open.
+- Loading the website, like any website, shows the host (Cloudflare) your IP address. The support page loads Ko-fi; the app itself never does.
+- Projects are not encrypted in the browser: anyone who uses the same browser profile can open them. Files you save include the company and author names from Settings.
+- Project files from others are checked when opened. The built page also carries a security policy that lets only its own code run and blocks every address except the two map providers.
 
 ## Support
 
@@ -66,7 +69,7 @@ Coreline Studio is free. If it helps you, you can [support it here](https://core
 
 The app is static. There is no server and no database. Users' data never reaches the website: it is read, processed and saved in their own browser.
 
-**Cloudflare Pages (recommended)**
+**Cloudflare (recommended)**
 1. Push this folder to a GitHub repository.
 2. Cloudflare dashboard → Workers & Pages → Create → Pages → *Connect to Git* → pick the repo.
 3. Build command: `npm ci && npm run build` · Build output directory: `dist` · Node version 20+ (set `NODE_VERSION=22` under Environment variables if needed).

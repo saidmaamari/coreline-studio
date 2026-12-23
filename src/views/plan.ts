@@ -43,6 +43,7 @@ export class PlanView {
   private proj: Projector | null = null;
   private mode: 'geo' | 'local' = 'local';
   basemap: Basemap = 'none';
+  private projectId: string | undefined;
   /** Called when section drawing starts or stops, so the ribbon can show it. */
   onDrawing: () => void = () => {};
   private summaryCache = new Map<string, Map<string, number | string | null>>();
@@ -87,6 +88,8 @@ export class PlanView {
   }
 
   private build() {
+    // The map background shows its provider where the project is, so it is asked for again in each project.
+    if (state.project?.id !== this.projectId) { this.projectId = state.project?.id; this.basemap = 'none'; }
     const crs = state.project?.crs ?? null;
     this.proj = projector(crs);
     const mode = this.proj ? 'geo' : 'local';
@@ -321,7 +324,7 @@ export class PlanView {
         fillOpacity: 1,
       });
       const valTxt = v === null ? 'no data' : typeof v === 'number' ? `${f?.kind === 'numeric' ? 'best 10 m: ' : ''}${v.toFixed(3)} ${f?.unit ?? ''}` : v;
-      m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${c.depth} m · az ${c.azimuth ?? '–'} / dip ${c.dip ?? '–'}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
+      m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${esc(c.depth)} m · az ${esc(c.azimuth ?? '–')} / dip ${esc(c.dip ?? '–')}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
       m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
       if (state.showLabels && (named(c) || sel)) {
@@ -387,7 +390,7 @@ export class PlanView {
       const trace = Math.hypot(toe[0] - p.x, toe[1] - p.y) > 0.5 ? L.polyline([this.toLL(p.x, p.y), this.toLL(toe[0], toe[1])], { pane: 'areas', color: p.color, weight: 2.5, dashArray: '5 4', interactive: false }).addTo(this.plannedLayer) : null;
       const m = L.marker(this.toLL(p.x, p.y), {
         draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · ${p.depth} m · dip ${p.dip} · azimuth ${p.azimuth}`,
-        icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${p.color}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+        icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${esc(p.color)}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       });
       m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.pick(sel && !e.originalEvent.shiftKey ? null : { kind: 'planned', id: p.id }, e.originalEvent.shiftKey); });
       m.on('drag', () => {
@@ -650,6 +653,6 @@ export class PlanView {
   }
 }
 
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+function esc(s: string | number): string {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }

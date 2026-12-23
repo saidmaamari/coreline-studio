@@ -1,4 +1,4 @@
-import { positionAt } from './desurvey';
+import { inReach, positionAt } from './desurvey';
 import type { CellValue, HolePath, Intercept, IntervalRow, IntervalTable, Sample3D } from './types';
 
 export function toNumber(v: CellValue | undefined): number | null {
@@ -50,7 +50,8 @@ export function compositeNumeric(
 ): { from: number; to: number; value: number }[] {
   const out: { from: number; to: number; value: number }[] = [];
   if (rows.length === 0 || length <= 0) return out;
-  const sorted = rows.slice().sort((a, b) => a.from - b.from);
+  const sorted = rows.filter((r) => inReach(r.from) && inReach(r.to)).sort((a, b) => a.from - b.from);
+  if (!sorted.length) return out;
   const start = Math.floor(sorted[0].from / length) * length;
   const end = Math.max(...sorted.map((r) => r.to));
   let j0 = 0;
@@ -81,7 +82,8 @@ export function compositeCategorical(
 ): { from: number; to: number; value: string }[] {
   const out: { from: number; to: number; value: string }[] = [];
   if (rows.length === 0 || length <= 0) return out;
-  const sorted = rows.slice().sort((a, b) => a.from - b.from);
+  const sorted = rows.filter((r) => inReach(r.from) && inReach(r.to)).sort((a, b) => a.from - b.from);
+  if (!sorted.length) return out;
   const start = Math.floor(sorted[0].from / length) * length;
   const end = Math.max(...sorted.map((r) => r.to));
   let j0 = 0;

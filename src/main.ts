@@ -224,7 +224,7 @@ const ribbon = new Ribbon([
       { id: 'names', label: 'Hole names', what: 'Show or hide the name at each collar.', icon: 'label', run: () => { state.showLabels = !state.showLabels; state.emit('style'); }, on: () => state.showLabels },
     ] },
     { label: 'Background', tools: [
-      { id: 'basemap', label: 'Map', more: true, what: 'Satellite or street map behind your data. This loads pictures from the internet; your data stays here.', icon: 'basemap', on: () => plan.basemap !== 'none',
+      { id: 'basemap', label: 'Map', more: true, what: 'Satellite or street map behind your data. Off until you switch it on. The pictures come from Esri or OpenStreetMap, who can see which area you are looking at, but not your holes or grades.', icon: 'basemap', on: () => plan.basemap !== 'none',
         run: (b) => { if (!plan.canBasemap) { toast('Set the coordinate system first', 'info'); settings('project'); return; } menu(b, ([['none', 'None'], ['imagery', 'Satellite'], ['osm', 'Street map']] as const).map(([k, label]) => ({ label, on: plan.basemap === k, run: () => { setView('map'); plan.setBasemap(k); ribbon.sync(); } }))); } },
       { id: 'exag', label: 'Stretch', more: true, what: 'Stretch 3D heights so flat ground is easier to read.', icon: 'stretch', on: () => three.getExag() !== 1,
         run: (b) => menu(b, [1, 1.5, 2, 3, 5].map((v) => ({ label: v === 1 ? 'True scale' : `${v} times`, on: three.getExag() === v, run: () => { setView('3d'); three.setExag(v); ribbon.sync(); } }))) },
@@ -239,7 +239,7 @@ const header = h('header', { class: 'topbar' },
   saveBadge(),
   ribbon.tabs,
   h('span', { class: 'spacer' }),
-  h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
+  h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. If you switch on a map background, its provider can see the area you look at. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
   supportButton(),
   themeButton(),
   tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 24)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
@@ -426,7 +426,7 @@ async function renderWelcome() {
         h('ul', { class: 'promise' },
           h('li', null, h('b', null, 'No upload. '), 'Files are read on this computer and never leave it.'),
           h('li', null, h('b', null, 'No login. '), 'Projects are kept in this browser; export a project file any time.'),
-          h('li', null, h('b', null, 'Works offline. '), 'Basemaps are optional and off by default.'),
+          h('li', null, h('b', null, 'Works offline. '), 'Once the page is open it needs no internet. Map backgrounds are optional and off by default.'),
           h('li', null, h('b', null, 'Open source. '), 'The code is free to read and reuse on ', h('a', { href: GITHUB_URL, target: '_blank', rel: 'noopener' }, 'GitHub'), '.'),
         ),
         h('div', { class: 'btn-row big' },
@@ -497,13 +497,18 @@ async function openProject(id: string) {
   state.setProject(p);
 }
 
+/** Shown first and stored after, so a file that cannot be shown is never kept and opened again at the next start. */
+async function showFromFile(f: File) {
+  const p = await deserialiseProject(f);
+  try { state.setProject(p); } catch (e) { console.error(e); state.setProject(null); throw new Error('This project file is damaged and could not be opened'); }
+  await state.save(p);
+}
+
 async function openProjectFile() {
   const [f] = await pickFiles('.json,.coreline.json,.dhs.json', false);
   if (!f) return;
   try {
-    const p = await deserialiseProject(f);
-    await state.save(p);
-    state.setProject(p);
+    await showFromFile(f);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not open file', 'error');
   }
@@ -548,6 +553,7 @@ state.on('project', () => {
   planDefaults();
   renderLegendAll();
   setTool(state.tool === 'plan' ? null : state.tool);
+  ribbon.sync();
 });
 /** Re-render a panel unless the user is typing or picking a colour in it. */
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
@@ -585,7 +591,7 @@ document.addEventListener('drop', (e) => {
   if (layerFiles.length) { void importLayerFiles(layerFiles); if (layerFiles.length === files.length) return; }
   const rest = files.filter((f) => !isLayerFile(f.name));
   if (rest.length === 1 && rest[0].name.endsWith('.json')) {
-    void deserialiseProject(rest[0]).then(async (p) => { await state.save(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
+    void showFromFile(rest[0]).catch((err: unknown) => toast(err instanceof Error ? err.message : 'Could not open file', 'error'));
   } else openImport(rest);
 });
 
