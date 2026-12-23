@@ -1,5 +1,6 @@
 // Oriented core: convert alpha/beta to true dip / dip direction, stereonet maths.
 import { positionAt } from './desurvey';
+import { eigen3 } from '../model/engine';
 import type { HolePath, StructureData, StructureRow, Vec3 } from './types';
 import type { RawTable } from '../io/parse';
 import { toNumber } from './intervals';
@@ -137,8 +138,10 @@ export function poleXY(dip: number, dipDir: number): [number, number] {
 /** Mean plane of a set (vector mean of upward normals) with a spread measure (R-bar, 1 = perfectly parallel). */
 export function meanPlane(items: { normal: V }[]): { dip: number; dipDir: number; rbar: number } | null {
   if (!items.length) return null;
-  // Axial data: flip normals into the hemisphere of the first principal direction before averaging.
-  const ref = items[0].normal;
+  // Axial data: flip normals to the side of the direction most of them share before averaging, so an odd one out cannot decide.
+  const M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const { normal: q } of items) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) M[i][j] += q[i] * q[j];
+  const top = eigen3(M).vectors[0], ref: V = [top[0], top[1], top[2]];
   let sx = 0, sy = 0, sz = 0;
   for (const it of items) {
     const s = dot(it.normal, ref) < 0 ? -1 : 1;

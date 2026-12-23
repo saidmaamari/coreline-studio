@@ -4,6 +4,7 @@ import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox, toGrid } from '../core/grid';
 import { positionAt } from '../core/desurvey';
+import { runsWithin } from '../core/inside';
 import { hexToRgb, rgbToHex } from '../core/color';
 import { blockColour } from './blockDraw';
 import { removeTarget } from '../ui/remove';
@@ -13,11 +14,12 @@ import { bindPointer, boxTakes } from '../ui/move';
 import { tip } from '../ui/tip';
 import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
-import type { Intercept, IntervalRow } from '../core/types';
+import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
 import { download, h, numInput } from '../ui/dom';
 import { renderLegend } from '../ui/legend';
 import { niceStep } from './three3d';
+import { stepDecimals } from '../core/steps';
 
 type Mode = 'section' | 'level';
 
@@ -171,6 +173,18 @@ export class SectionView {
     return [dx * Math.sin(a) + dy * Math.cos(a), z, dx * Math.cos(a) - dy * Math.sin(a)];
   }
 
+  /** Depths of a hole that are on this section (inside the corridor and between A and A') or level. */
+  private runs(path: HolePath, from = 0, to = path.md[path.md.length - 1]): [number, number][] {
+    const w = this.mode === 'section' ? state.section!.halfWidth : this.slab().half, L = state.section?.halfLength ?? 0;
+    const across = [(x: number, y: number, z: number) => w - this.project(x, y, z)[2], (x: number, y: number, z: number) => w + this.project(x, y, z)[2]];
+    const along = [(x: number, y: number, z: number) => L - this.project(x, y, z)[0], (x: number, y: number, z: number) => L + this.project(x, y, z)[0]];
+    return runsWithin(path, from, to, this.mode === 'section' ? [...across, ...along] : across);
+  }
+  /** Screen points of a stretch of a hole, following its bends. */
+  private line(path: HolePath, d0: number, d1: number): [number, number][] {
+    return [d0, ...Array.from(path.md).filter((d) => d > d0 && d < d1), d1].map((d) => { const p = positionAt(path, d), [u, v] = this.project(p.x, p.y, p.z); return [this.sx(u), this.sy(v)]; });
+  }
+
   private rebuildSlice() {
     this.sliceImg = null;
     this.sliceRect = null;
@@ -281,8 +295,8 @@ export class SectionView {
     for (let u = Math.ceil(uA / su) * su; u <= uB; u += su) { const x = Math.round(this.sx(u)) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, H); }
     for (let v = Math.ceil(vA / svv) * svv; v <= vB; v += svv) { const y = Math.round(this.sy(v)) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
     ctx.stroke();
-    for (let u = Math.ceil(uA / su) * su; u <= uB; u += su) ctx.fillText(this.mode === 'section' ? `${u.toFixed(0)} m` : `${u.toFixed(0)}E`, this.sx(u) + 3, H - 6);
-    for (let v = Math.ceil(vA / svv) * svv; v <= vB; v += svv) if (this.sy(v) > 36) ctx.fillText(this.mode === 'section' ? `${v.toFixed(0)} RL` : `${v.toFixed(0)}N`, 4, this.sy(v) - 3);
+    for (let u = Math.ceil(uA / su) * su; u <= uB; u += su) ctx.fillText(this.mode === 'section' ? `${u.toFixed(stepDecimals(su))} m` : `${u.toFixed(stepDecimals(su))}E`, this.sx(u) + 3, H - 6);
+    for (let v = Math.ceil(vA / svv) * svv; v <= vB; v += svv) if (this.sy(v) > 36) ctx.fillText(this.mode === 'section' ? `${v.toFixed(stepDecimals(svv))} RL` : `${v.toFixed(stepDecimals(svv))}N`, 4, this.sy(v) - 3);
   }
 
   private drawTopo() {
@@ -344,12 +358,14 @@ export class SectionView {
     ctx.save();
     ctx.font = '600 10px system-ui';
     for (const p of state.planned) {
-      const t = plannedToe(p), a = this.project(p.x, p.y, p.z), b = this.project(t[0], t[1], t[2]);
-      if (this.mode === 'section' ? !this.inSlab((a[2] + b[2]) / 2) : Math.max(a[2], b[2]) < -this.slab().half || Math.min(a[2], b[2]) > this.slab().half) continue;
+      const t = plannedToe(p), whole: HolePath = { holeId: p.name, md: Float64Array.of(0, p.depth), x: Float64Array.of(p.x, t[0]), y: Float64Array.of(p.y, t[1]), z: Float64Array.of(p.z, t[2]), depth: p.depth };
+      const run = this.runs(whole)[0];
+      if (!run) continue;
+      const [a, b] = (this.mode === 'section' ? run : [0, p.depth]).map((d) => { const q = positionAt(whole, d); return this.project(q.x, q.y, q.z); });
       ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]);
       ctx.beginPath(); ctx.moveTo(this.sx(a[0]), this.sy(a[1])); ctx.lineTo(this.sx(b[0]), this.sy(b[1])); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.beginPath(); ctx.arc(this.sx(a[0]), this.sy(a[1]), 3.5, 0, 7); ctx.fillStyle = p.color; ctx.fill();
+      if (this.mode === 'level' || run[0] === 0) { ctx.beginPath(); ctx.arc(this.sx(a[0]), this.sy(a[1]), 3.5, 0, 7); ctx.fillStyle = p.color; ctx.fill(); } // the collar
       if (state.planned.length <= 80) { ctx.fillStyle = cssVar('--c-text'); ctx.fillText(p.name, this.sx(a[0]) + 5, this.sy(a[1]) - 5); }
     }
     ctx.restore();
@@ -374,6 +390,7 @@ export class SectionView {
         const across = (it.pos.x - s.cx) * ca - (it.pos.y - s.cy) * sa;
         if (Math.abs(across) > s.halfWidth) continue;
         u = (it.pos.x - s.cx) * sa + (it.pos.y - s.cy) * ca; v = it.pos.z;
+        if (Math.abs(u) > s.halfLength) continue;
         // Trace of the plane in the section = plane normal x section normal.
         const sn = [ca, -sa, 0];
         const d = [n[1] * sn[2] - n[2] * sn[1], n[2] * sn[0] - n[0] * sn[2], n[0] * sn[1] - n[1] * sn[0]];
@@ -405,6 +422,8 @@ export class SectionView {
     if (!layers.length) return;
     const ctx = this.ctx;
     const s = state.section;
+    ctx.save();
+    if (this.mode === 'section' && s) { ctx.beginPath(); ctx.rect(this.sx(-s.halfLength), 0, 2 * s.halfLength * this.scale, this.H); ctx.clip(); } // the section ends at A and A'
     for (const L of layers) {
       let tr;
       if (this.mode === 'section' && s) {
@@ -434,10 +453,7 @@ export class SectionView {
       }
       ctx.globalAlpha = 1;
     }
-  }
-
-  private inSlab(across: number): boolean {
-    return this.mode === 'section' ? Math.abs(across) <= state.section!.halfWidth : Math.abs(across) <= this.slab().half;
+    ctx.restore();
   }
 
   private drawHoles() {
@@ -465,14 +481,14 @@ export class SectionView {
       .filter((c) => { if (seen.has(c.holeId)) return false; seen.add(c.holeId); return state.paths.has(c.holeId); })
       .map((c) => {
         const path = state.paths.get(c.holeId)!;
-        let dmin = Infinity;
-        for (let i = 0; i < path.md.length; i++) dmin = Math.min(dmin, Math.abs(this.project(path.x[i], path.y[i], path.z[i])[2]));
+        let dmin = Infinity, side = 0;
+        for (let i = 0; i < path.md.length; i++) { const q = this.project(path.x[i], path.y[i], path.z[i])[2]; if (side && Math.sign(q) !== side) dmin = 0; side = Math.sign(q); dmin = Math.min(dmin, Math.abs(q)); }
         return { c, d: dmin };
       })
       .sort((x, y) => y.d - x.d);
     for (const { c, d: dist } of order) {
       const path = state.paths.get(c.holeId)!;
-      const sel = state.holeSel(c.holeId);
+      const sel = state.holeSel(c.holeId), runs = this.runs(path);
       ctx.globalAlpha = this.mode === 'section' && !sel ? Math.max(0.3, 1 - 0.7 * Math.min(1, dist / Math.max(1, halfW))) : 1;
       // Trace
       let first: [number, number] | null = null;
@@ -485,76 +501,58 @@ export class SectionView {
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        let pen0 = false;
-        for (let i = 0; i < path.md.length; i++) {
-          const [u, v, ac] = this.project(path.x[i], path.y[i], path.z[i]);
-          if (this.mode === 'level' ? i === 0 : this.inSlab(ac)) {
-            const X = this.sx(u), Y = this.sy(v);
-            if (!pen0) { ctx.moveTo(X, Y); pen0 = true; ctx.lineTo(X + 0.1, Y); } else ctx.lineTo(X, Y);
-          } else pen0 = false;
-        }
+        const halo = this.mode === 'level' ? [this.line(path, 0, 1e-6)] : runs.map(([a, b]) => this.line(path, a, b));
+        for (const l of halo) l.forEach(([X, Y], i) => { if (!i) { ctx.moveTo(X, Y); ctx.lineTo(X + 0.1, Y); } else ctx.lineTo(X, Y); });
         ctx.stroke();
         ctx.restore();
       }
       ctx.strokeStyle = sel ? cssVar('--c-hl') : cssVar('--c-trace');
       ctx.lineWidth = sel ? 2 : 1;
       ctx.beginPath();
-      let pen = false;
-      let anyIn = false;
-      for (let i = 0; i < path.md.length; i++) {
-        const [u, v, ac] = this.project(path.x[i], path.y[i], path.z[i]);
-        if (this.inSlab(ac)) {
-          const X = this.sx(u), Y = this.sy(v);
-          if (!pen) { ctx.moveTo(X, Y); pen = true; } else ctx.lineTo(X, Y);
-          if (!first) first = [X, Y];
-          anyIn = true;
-        } else pen = false;
-      }
+      for (const [a, b] of runs) this.line(path, a, b).forEach(([X, Y], i) => { if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); first ??= [X, Y]; });
       if (this.mode === 'section') ctx.stroke();
-      if (!anyIn && this.mode === 'section') { ctx.globalAlpha = 1; continue; }
+      if (!runs.length && this.mode === 'section') { ctx.globalAlpha = 1; continue; }
       const drawCol = (refX: string | null, fx: ReturnType<typeof state.field>, side: number) => {
         if (!refX || !fx) return;
         for (const row of state.rowsFor(refX, c.holeId)) {
-          const a = positionAt(path, row.from), b = positionAt(path, row.to);
-          const pa = this.project(a.x, a.y, a.z), pb = this.project(b.x, b.y, b.z);
-          if (this.mode === 'level') {
-            // interval crosses the slab?
-            const L = this.slab();
-            const lo = Math.min(a.z, b.z), hi = Math.max(a.z, b.z);
-            if (hi < L.mid - L.half || lo > L.mid + L.half) continue;
-          } else if (!this.inSlab((pa[2] + pb[2]) / 2)) continue;
           const rgb = state.colorOf(refX, row.values[fx.column]);
           if (!rgb) continue;
-          let ax = this.sx(pa[0]), ay = this.sy(pa[1]), bx = this.sx(pb[0]), by = this.sy(pb[1]);
-          if (this.mode === 'level') {
-            ctx.fillStyle = rgbToHex(rgb);
+          // Only the part of the interval that is on this section or level, where the hole really is.
+          const parts = row.to <= path.md[path.md.length - 1] ? runs.map(([p, q]) => [Math.max(p, row.from), Math.min(q, row.to)]).filter(([p, q]) => q - p > 1e-6) : this.runs(path, row.from, row.to);
+          for (const [from, to] of parts) {
+            const a = positionAt(path, from), b = positionAt(path, to);
+            const pa = this.project(a.x, a.y, a.z), pb = this.project(b.x, b.y, b.z);
+            let ax = this.sx(pa[0]), ay = this.sy(pa[1]), bx = this.sx(pb[0]), by = this.sy(pb[1]);
+            if (this.mode === 'level') {
+              ctx.fillStyle = rgbToHex(rgb);
+              ctx.beginPath();
+              ctx.arc((ax + bx) / 2 + side * 5, (ay + by) / 2, 5, 0, Math.PI * 2);
+              ctx.fill();
+              this.drawn.push({ holeId: c.holeId, row, ax: (ax + bx) / 2, ay: (ay + by) / 2, bx: (ax + bx) / 2, by: (ay + by) / 2 });
+              continue;
+            }
+            const dx = bx - ax, dy = by - ay;
+            const len = Math.hypot(dx, dy) || 1;
+            const nx = (-dy / len) * side * 5, ny = (dx / len) * side * 5;
+            ax += nx; ay += ny; bx += nx; by += ny;
+            ctx.strokeStyle = rgbToHex(rgb);
+            ctx.lineWidth = 7;
+            ctx.lineCap = 'butt';
             ctx.beginPath();
-            ctx.arc((ax + bx) / 2 + side * 5, (ay + by) / 2, 5, 0, Math.PI * 2);
-            ctx.fill();
-            this.drawn.push({ holeId: c.holeId, row, ax: (ax + bx) / 2, ay: (ay + by) / 2, bx: (ax + bx) / 2, by: (ay + by) / 2 });
-            continue;
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(bx, by + (Math.abs(dy) < 0.5 ? 0.5 : 0));
+            ctx.stroke();
+            this.drawn.push({ holeId: c.holeId, row, ax, ay, bx, by });
           }
-          const dx = bx - ax, dy = by - ay;
-          const len = Math.hypot(dx, dy) || 1;
-          const nx = (-dy / len) * side * 5, ny = (dx / len) * side * 5;
-          ax += nx; ay += ny; bx += nx; by += ny;
-          ctx.strokeStyle = rgbToHex(rgb);
-          ctx.lineWidth = 7;
-          ctx.lineCap = 'butt';
-          ctx.beginPath();
-          ctx.moveTo(ax, ay);
-          ctx.lineTo(bx, by + (Math.abs(dy) < 0.5 ? 0.5 : 0));
-          ctx.stroke();
-          this.drawn.push({ holeId: c.holeId, row, ax, ay, bx, by });
         }
       };
       drawCol(ref, f, 1);
       drawCol(ref2, f2, -1);
       if (this.mode === 'section' && ints.has(c.holeId) && fi) {
-        for (const it of ints.get(c.holeId)!.slice(0, 4)) {
-          const m = positionAt(path, (it.from + it.to) / 2);
-          const [u, v, ac] = this.project(m.x, m.y, m.z);
-          if (this.inSlab(ac)) labels.push({ x: this.sx(u) + 12, y: this.sy(v), txt: `${it.length.toFixed(0)}m @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
+        for (const { it, run } of ints.get(c.holeId)!.flatMap((q) => { const r = this.runs(path, q.from, q.to)[0]; return r ? [{ it: q, run: r }] : []; }).slice(0, 4)) {
+          const m = positionAt(path, (run[0] + run[1]) / 2);
+          const [u, v] = this.project(m.x, m.y, m.z);
+          labels.push({ x: this.sx(u) + 12, y: this.sy(v), txt: `${it.length.toFixed(0)}m @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
         }
       }
       // Label
@@ -631,7 +629,7 @@ export class SectionView {
   /** Tell the bottom bar where the pointer is, in mine coordinates. */
   private track(e: PointerEvent) {
     const r = this.canvas.getBoundingClientRect(), u = this.iu(e.clientX - r.left), v = this.iv(e.clientY - r.top), s = state.section;
-    if (this.mode === 'level') cursor.set({ x: u, y: v, z: state.mapRl ?? state.level.rl });
+    if (this.mode === 'level') cursor.set({ x: u, y: v, z: state.picked?.lo ?? state.level.rl, at: state.level.rl });
     else if (s) { const a = (s.azimuth * Math.PI) / 180; cursor.set({ x: s.cx + u * Math.sin(a), y: s.cy + u * Math.cos(a), z: v }); }
   }
 

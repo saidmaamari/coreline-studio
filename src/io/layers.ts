@@ -8,6 +8,14 @@ import { boxesOverlap, layerBounds } from '../core/layers';
 import { newId } from '../store/db';
 import type { DemLayer, ImageLayer, LinesLayer, MapLayer } from '../core/types';
 
+/** Outer corners of a raster. Files whose coordinates name the middle of a pixel start half a pixel further out. */
+function rasterBox(img: GeoTIFFImage): number[] {
+  const b = img.getBoundingBox();
+  if (Number((img.getGeoKeys() ?? {}).GTRasterTypeGeoKey) !== 2) return b;
+  const hx = (b[2] - b[0]) / img.getWidth() / 2, hy = (b[3] - b[1]) / img.getHeight() / 2;
+  return [b[0] - hx, b[1] + hy, b[2] - hx, b[3] + hy];
+}
+
 const DEM_MAX = 1024; // cells on the long side
 const IMG_MAX = 4096; // pixels on the long side (JPEG)
 const IMG_MAX_ALPHA = 3072; // PNG keeps transparency but is bigger
@@ -61,7 +69,7 @@ type XY = (x: number, y: number) => [number, number];
 
 /** Work out how to bring file coordinates into project coordinates. */
 function planTransform(img: GeoTIFFImage, ctx: LayerContext): { fwd: XY | null; inv: XY | null; note?: string } {
-  const bbox = img.getBoundingBox();
+  const bbox = rasterBox(img);
   let src = fileCrs(img);
   if (!src && looksGeographic(bbox)) src = 'EPSG:4326';
   const geographic = src === 'EPSG:4326' || src === 'EPSG:4269' || src === 'EPSG:4258';
@@ -102,18 +110,22 @@ async function readGeoTiff(file: File, ctx: LayerContext): Promise<MapLayer> {
 
 async function readDem(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoTIFFImage, name: string, ctx: LayerContext): Promise<DemLayer> {
   const W = first.getWidth(), H = first.getHeight();
-  const [bx0, by0, bx1, by1] = first.getBoundingBox();
+  const [bx0, by0, bx1, by1] = rasterBox(first);
   const plan = planTransform(first, ctx);
   const scale = Math.min(1, DEM_MAX / Math.max(W, H));
   const nxs = Math.max(2, Math.round(W * scale)), nys = Math.max(2, Math.round(H * scale));
   const img = await pickImage(tiff, nxs);
-  const ras = await img.readRasters({ samples: [0], width: nxs, height: nys, resampleMethod: 'bilinear', interleave: true });
-  const nodata = first.getGDALNoData();
-  const src = new Float32Array(nxs * nys);
-  for (let i = 0; i < src.length; i++) {
-    const v = Number((ras as unknown as ArrayLike<number>)[i]);
-    src[i] = !Number.isFinite(v) || (nodata !== null && Math.abs(v - nodata) < 1e-6) || v < -1e4 || v > 1e5 ? NaN : v;
+  // Every cell is the mean of the pixels in it. Pixels without data are left out, never blended in.
+  const nodata = first.getGDALNoData(), iw = img.getWidth(), ih = img.getHeight(), sum = new Float64Array(nxs * nys), cnt = new Uint32Array(nxs * nys);
+  const bad = (v: number) => !Number.isFinite(v) || (nodata !== null && Math.abs(v - nodata) <= Math.abs(nodata) * 1e-6) || v <= -9999 || v > 1e5;
+  for (let y0 = 0; y0 < ih; y0 += 512) { // in strips, so a big file is never in memory as a whole
+    const y1 = Math.min(ih, y0 + 512), ras = (await img.readRasters({ samples: [0], window: [0, y0, iw, y1], interleave: true })) as unknown as ArrayLike<number>;
+    for (let y = y0, k = 0; y < y1; y++) {
+      const row = Math.min(nys - 1, Math.floor(((y + 0.5) * nys) / ih)) * nxs;
+      for (let x = 0; x < iw; x++, k++) { const v = Number(ras[k]); if (bad(v)) continue; const c = row + Math.min(nxs - 1, Math.floor(((x + 0.5) * nxs) / iw)); sum[c] += v; cnt[c]++; }
+    }
   }
+  const src = Float32Array.from(sum, (v, i) => (cnt[i] ? v / cnt[i] : NaN));
   // Source cell centres (row 0 = north).
   const sdx = (bx1 - bx0) / nxs, sdy = (by1 - by0) / nys;
   const srcAt = (x: number, y: number): number => {
@@ -149,7 +161,7 @@ async function readDem(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoTIF
 
 async function readOrtho(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoTIFFImage, name: string, ctx: LayerContext): Promise<ImageLayer> {
   const W = first.getWidth(), H = first.getHeight();
-  const [bx0, by0, bx1, by1] = first.getBoundingBox();
+  const [bx0, by0, bx1, by1] = rasterBox(first);
   const plan = planTransform(first, ctx);
   const spp = first.getSamplesPerPixel();
   const hasAlpha = spp === 4 || spp === 2 || first.getGDALNoData() !== null;
@@ -203,7 +215,7 @@ const ACI: Record<number, string> = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 
 interface DxfPoint { x: number; y: number; z?: number }
 interface DxfEntity {
   type: string; layer?: string; colorIndex?: number; color?: number;
-  vertices?: (DxfPoint & { bulge?: number; threeDPolylineMesh?: boolean; faceA?: number; faceB?: number; faceC?: number; faceD?: number })[]; elevation?: number; shape?: boolean;
+  vertices?: (DxfPoint & { bulge?: number; threeDPolylineMesh?: boolean; faceA?: number; faceB?: number; faceC?: number; faceD?: number })[]; elevation?: number; shape?: boolean; /** Corners of a SOLID, the last two crossed over. */ points?: DxfPoint[];
   center?: DxfPoint; radius?: number; startAngle?: number; endAngle?: number;
   controlPoints?: DxfPoint[]; fitPoints?: DxfPoint[];
   isPolyfaceMesh?: boolean; is3dPolygonMesh?: boolean;
@@ -246,23 +258,37 @@ export function linesFromEntities(entities: DxfEntity[], name: string, layerTabl
     const n = Math.max(8, Math.ceil((sweep / (Math.PI * 2)) * 48));
     return Array.from({ length: n + 1 }, (_, i) => ({ x: c.x + r * Math.cos(a0 + (sweep * i) / n), y: c.y + r * Math.sin(a0 + (sweep * i) / n), z: c.z ?? 0 }));
   };
+  /** Polyline with its curved parts drawn out. A bulge is the tangent of a quarter of the arc's angle, positive anticlockwise. */
+  const curved = (e: DxfEntity): DxfPoint[] => {
+    const v = e.vertices ?? [];
+    if (!v.some((p) => p.bulge)) return v;
+    return v.flatMap((p, i) => {
+      const q = v[i + 1] ?? (e.shape ? v[0] : null), t = 4 * Math.atan(p.bulge ?? 0);
+      if (!q || Math.abs(t) < 1e-6) return [p];
+      const L = Math.hypot(q.x - p.x, q.y - p.y);
+      if (L < 1e-9) return [p];
+      const k = 0.5 / Math.tan(t / 2), cx = (p.x + q.x) / 2 - (q.y - p.y) * k, cy = (p.y + q.y) / 2 + (q.x - p.x) * k;
+      const r = Math.hypot(p.x - cx, p.y - cy), a0 = Math.atan2(p.y - cy, p.x - cx), n = Math.max(2, Math.ceil(Math.abs(t) / (Math.PI / 24)));
+      return Array.from({ length: n }, (_, j) => (j ? { x: cx + r * Math.cos(a0 + (t * j) / n), y: cy + r * Math.sin(a0 + (t * j) / n), z: p.z === undefined ? undefined : p.z + ((q.z ?? p.z) - p.z) * (j / n) } : p));
+    });
+  };
   for (const e of entities) {
     switch (e.type) {
       case 'LINE':
         if (e.vertices) push(e.vertices, 0, e);
         break;
       case 'LWPOLYLINE':
-        if (e.vertices) push(e.vertices, e.shape ? 1 : 0, e, e.elevation ?? 0);
+        if (e.vertices) push(curved(e), e.shape ? 1 : 0, e, e.elevation ?? 0);
         break;
       case 'POLYLINE':
         if (e.vertices && e.isPolyfaceMesh) { // corners first, then faces that name them by number; how most mining packages write wireframes
           const v = e.vertices.filter((q) => q.threeDPolylineMesh);
           for (const f of e.vertices) if (f.faceA !== undefined && !f.threeDPolylineMesh) push([f.faceA, f.faceB, f.faceC, f.faceD].flatMap((i) => (i && v[Math.abs(i) - 1] ? [v[Math.abs(i) - 1]] : [])), 2, e);
-        } else if (e.vertices) push(e.vertices, e.shape ? 1 : 0, e);
+        } else if (e.vertices) push(curved(e), e.shape ? 1 : 0, e);
         break;
       case '3DFACE':
       case 'SOLID': {
-        const v = (e.vertices ?? []).filter((p, i, a) => i === 0 || p.x !== a[i - 1].x || p.y !== a[i - 1].y || p.z !== a[i - 1].z);
+        const s = e.points, v = (e.vertices ?? (s && s.length > 3 ? [s[0], s[1], s[3], s[2]] : s) ?? []).filter((p, i, a) => i === 0 || p.x !== a[i - 1].x || p.y !== a[i - 1].y || p.z !== a[i - 1].z);
         if (v.length >= 3) push(v.slice(0, 4), 2, e);
         break;
       }
