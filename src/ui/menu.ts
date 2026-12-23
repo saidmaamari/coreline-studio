@@ -7,7 +7,7 @@ export function menu(anchor: HTMLElement, items: MenuItem[]): void {
   document.querySelector('.menu')?.remove();
   const close = () => { el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
   const el = h('div', { class: 'menu', role: 'menu' }, ...items.map((m) =>
-    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, 18) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
+    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, 26) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
   const out = (e: Event) => { if (!el.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); }

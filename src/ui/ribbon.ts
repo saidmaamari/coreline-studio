@@ -34,7 +34,7 @@ export class Ribbon {
     this.live = [];
     this.strip.replaceChildren(...this.list.find((t) => t.id === id)!.groups.map((g) => h('div', { class: 'rib-group', role: 'group', 'aria-label': g.label },
       h('div', { class: 'rib-tools' }, ...g.tools.map((t) => {
-        const b = tip(h('button', { class: 'rib-btn', 'data-tool': t.id, onclick: () => { if (b.getAttribute('aria-disabled') !== 'true') t.run(b); } }, icon(t.icon, 24), h('span', { class: 'rib-label' }, t.label, t.more ? ' ▾' : '')), t.label, t.what) as HTMLButtonElement & { why?: string };
+        const b = tip(h('button', { class: 'rib-btn', 'data-tool': t.id, onclick: () => { if (b.getAttribute('aria-disabled') !== 'true') t.run(b); } }, icon(t.icon, 32), h('span', { class: 'rib-label' }, t.label, t.more ? ' ▾' : '')), t.label, t.what) as HTMLButtonElement & { why?: string };
         this.live.push({ t, b });
         return b;
       })),

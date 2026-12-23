@@ -41,9 +41,9 @@ export class LayerTree {
 
   constructor(private host: TreeHost) {
     const add = tip(h('button', { class: 'icon-btn add', onclick: () => menu(add, [
-      { label: 'CSV or Excel file', hint: '.csv  .txt  .tsv  .xlsx', icon: 'csv', run: () => host.importTable() },
-      { label: 'DXF file', hint: '.dxf', icon: 'lines', run: () => host.importDxf() },
-      { label: 'GeoTIFF file', hint: '.tif  .tiff', icon: 'dem', run: () => host.importTif() },
+      { label: 'CSV or Excel file', hint: '.csv  .txt  .tsv  .xlsx', icon: 'fileCsv', run: () => host.importTable() },
+      { label: 'DXF file', hint: '.dxf', icon: 'fileDxf', run: () => host.importDxf() },
+      { label: 'GeoTIFF file', hint: '.tif  .tiff', icon: 'fileTif', run: () => host.importTif() },
       { label: 'Draw an outline', hint: 'On the map', icon: 'area', run: () => host.drawArea() },
     ]) }, icon('plus', 18)), 'Add a layer', 'Open a file, or draw one. You name it.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
@@ -98,7 +98,7 @@ export class LayerTree {
     return h('div', { class: `tree-item d${depth} ${n.dim ? 'dim' : ''}`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(this.isSel(n)), ...(kids.length ? { 'aria-expanded': String(open) } : {}) },
       h('div', { class: `tree-row ${this.isSel(n) ? 'sel' : ''}` },
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
-        n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 18) : null,
+        n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
         h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,

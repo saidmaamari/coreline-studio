@@ -132,9 +132,9 @@ const digTool = { id: 'dxf', label: 'Dig plan DXF', what: 'Dig blocks for the su
 const ribbon = new Ribbon([
   { id: 'project', label: 'Project', groups: [
     { label: 'Import', tools: [
-      { id: 'table', label: 'CSV, Excel', what: 'Open .csv, .txt, .tsv or .xlsx files, then choose what each one is and which columns to use.', icon: 'csv', run: () => void pickTables() },
-      { id: 'dxf-in', label: 'DXF', what: 'Open lines, polylines and faces from .dxf files.', icon: 'lines', run: () => void pickLayerFiles('.dxf') },
-      { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'dem', run: () => void pickLayerFiles('.tif,.tiff') },
+      { id: 'table', label: 'CSV, Excel', what: 'Open .csv, .txt, .tsv or .xlsx files, then choose what each one is and which columns to use.', icon: 'fileCsv', run: () => void pickTables() },
+      { id: 'dxf-in', label: 'DXF', what: 'Open lines, polylines and faces from .dxf files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf') },
+      { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'fileTif', run: () => void pickLayerFiles('.tif,.tiff') },
     ] },
     { label: 'File', tools: [
       { id: 'save', label: 'Save to file', what: 'Everything in one file you can open on any computer. Your work is also saved in this browser as you go.', icon: 'save', run: () => exportProject() },
@@ -160,7 +160,7 @@ const ribbon = new Ribbon([
   { id: 'model', label: 'Model', groups: [
     { label: 'Create', tools: [
       { id: 'build', label: 'Build model', what: 'Estimate a grade or geology block model from your holes.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
-      { id: 'blocks2', label: 'Import CSV', what: 'Open a block model exported as .csv, with block centres.', icon: 'csv', run: () => void openBlockImport() },
+      { id: 'blocks2', label: 'Import CSV', what: 'Open a block model exported as .csv, with block centres.', icon: 'fileCsv', run: () => void openBlockImport() },
     ] },
     { label: 'Check', tools: [compareTool] },
   ] },
@@ -214,7 +214,7 @@ const header = h('header', { class: 'topbar' },
   h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. Projects are saved in this browser\'s local storage on this computer.' }, '🔒 Stays on this computer'),
   supportButton(),
   themeButton(),
-  tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 20)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
+  tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 24)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
 );
 
 const tree = new LayerTree({
@@ -237,7 +237,7 @@ looks.names = looks.names;
 
 for (const v of VIEWS) {
   viewHost.append(v.el);
-  tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, icon(v.icon, 16), v.label));
+  tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, icon(v.icon, 20), v.label));
 }
 
 /** Data and Hole log use the full width, so the tool panel steps aside there. */
