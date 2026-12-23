@@ -2,6 +2,10 @@ import type { Collar, HolePath, SurveyStation, Vec3 } from './types';
 
 const D2R = Math.PI / 180;
 
+/** Deepest measured depth that is drawn. The deepest hole ever drilled is about 12 km (40,000 ft); more is a typing error, and following it would freeze the app. */
+export const MAX_DEPTH = 50000;
+export const inReach = (d: number): boolean => Math.abs(d) <= MAX_DEPTH;
+
 /** Unit direction vector from azimuth (deg, clockwise from north) and dip (deg, negative = down). */
 export function dirVector(azimuth: number, dip: number): Vec3 {
   const a = azimuth * D2R;
@@ -20,8 +24,9 @@ function lerpAngleDeg(a: number, b: number, t: number): number {
  * interpolating azimuth/dip so that positions between stations follow the arc.
  */
 export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5): HolePath {
-  const depth = Math.max(collar.depth || 0, surveys.length ? surveys[surveys.length - 1].depth : 0);
-  let st = surveys
+  const reach = surveys.filter((s) => inReach(s.depth));
+  const depth = Math.max(inReach(collar.depth) ? collar.depth : 0, reach.length ? reach[reach.length - 1].depth : 0);
+  let st = reach
     .filter((s) => Number.isFinite(s.depth) && Number.isFinite(s.azimuth) && Number.isFinite(s.dip))
     .slice()
     .sort((a, b) => a.depth - b.depth);

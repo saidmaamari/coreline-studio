@@ -1,5 +1,6 @@
 // Local persistence in IndexedDB. Nothing is ever sent over the network.
 import type { Project } from '../core/types';
+import { sanitiseProject } from './sanitise';
 import { slim } from '../models';
 import type { ModelEntry } from '../state';
 
@@ -99,7 +100,7 @@ export async function deleteProject(id: string): Promise<void> {
 export async function listProjects(): Promise<ProjectSummary[]> {
   const stored = (await hasDatabase()) ? await tx<Project[]>('readonly', (s) => s.getAll() as IDBRequest<Project[]>) : [];
   return [...stored.filter((p) => !memory.has(p.id)), ...memory.values()]
-    .map((p) => ({ id: p.id, name: p.name, holes: p.collars.length, updated: p.updated, unsaved: memory.has(p.id) }))
+    .map((p) => ({ id: p.id, name: typeof p.name === 'string' ? p.name : 'Untitled project', holes: p.collars?.length ?? 0, updated: p.updated, unsaved: memory.has(p.id) }))
     .sort((a, b) => b.updated - a.updated);
 }
 
@@ -152,9 +153,7 @@ export async function deserialiseProject(file: File): Promise<Project> {
     return v;
   });
   if (!raw || typeof raw !== 'object' || !['coreline-studio', 'drillhole-studio'].includes(String((raw as { format?: unknown }).format))) throw new Error('Not a Coreline Studio project file');
-  const p = (raw as { project: Project }).project;
-  if (!p || !Array.isArray(p.collars) || !Array.isArray(p.tables)) throw new Error('Project file is incomplete');
+  const p = sanitiseProject((raw as { project?: unknown }).project);
   p.id = newId();
-  p.style ??= { categoryColors: {}, numericRanges: {} };
   return p;
 }
