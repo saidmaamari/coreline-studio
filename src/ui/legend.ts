@@ -18,8 +18,8 @@ export function renderLegend(el: HTMLElement, ref: string | null, title?: string
     if (st.mode === 'classes' && st.breaks && st.colors && st.colors.length === st.breaks.length + 1) {
       const b = st.breaks, unit = f.unit ? ` ${f.unit}` : '';
       for (let i = b.length; i >= 0; i--) {
-        const label = i === b.length ? `≥ ${b[i - 1]}${unit}` : i === 0 ? `< ${b[0]}${unit}` : `${b[i - 1]} – ${b[i]}${unit}`;
-        el.append(h('div', { class: 'legend-row' }, h('span', { class: 'swatch', style: `background:${st.colors[i]}` }), label));
+        const label = i === b.length ? `≥ ${b[i - 1]}${unit}` : i === 0 ? `< ${b[0]}${unit}` : `${b[i - 1]} to ${b[i]}${unit}`;
+        el.append(h('div', { class: 'legend-row' }, h('span', { class: 'swatch', style: `background:${st.colors[i]}` }), st.names?.length === b.length + 1 ? h('span', null, st.names[i]) : null, h('span', { class: st.names?.length === b.length + 1 ? 'legend-range' : '' }, label)));
       }
       return;
     }

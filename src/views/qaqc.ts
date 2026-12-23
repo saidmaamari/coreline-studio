@@ -2,7 +2,8 @@ import { blankCheck, buildQc, crmCheck, DUP_LABEL, dupCheck, failedBatches, type
 import { demoQcCsv, DEMO_CRMS } from '../demo/synth';
 import { parseFile, parseText } from '../io/parse';
 import { state } from '../state';
-import { download, fmt, h, numInput, select, toast } from '../ui/dom';
+import { ask, download, fluid, fmt, h, numInput, select, toast } from '../ui/dom';
+import { icon } from '../ui/icons';
 
 let element = '';
 let sub: 'crm' | 'blank' | 'dup' | 'batches' = 'crm';
@@ -63,9 +64,9 @@ export function renderQaqc(rerender: () => void): HTMLElement {
       ),
       h('p', null, 'File format: one row per sample with SampleID, Batch, a QC type column (e.g. STD / BLANK / FDUP / PULP DUP / Primary), the CRM name for standards, the Original sample ID for duplicates, and element columns. Include the primary (original) samples so duplicates can be paired.'),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn primary', onclick: () => void importQc(rerender) }, '⇪ Load QC file…'),
-        h('button', { class: 'btn', onclick: () => download('qaqc_template.csv', isDemo ? demoQcCsv(p) : 'SampleID,HoleID,Batch,QCType,CRM,Original,Cu_pct,Au_ppm\nRK001-0,RK001,JOB-001,Primary,,,0.45,0.12\nJOB-001-STD,RK001,JOB-001,STD,OREAS 501d,,0.27,0.24\nJOB-001-BLK,RK001,JOB-001,BLANK,,,0.002,0.003\nRK001-0-FD,RK001,JOB-001,FDUP,,RK001-0,0.41,0.11\n') }, '⇩ Example file'),
-        isDemo ? h('button', { class: 'btn', onclick: () => loadDemoQc(rerender) }, '▶ Load demo QC data') : null,
+        h('button', { class: 'btn primary', onclick: () => void importQc(rerender) }, icon('upload', 14), 'Load QC file…'),
+        h('button', { class: 'btn', onclick: () => download('qaqc_template.csv', isDemo ? demoQcCsv(p) : 'SampleID,HoleID,Batch,QCType,CRM,Original,Cu_pct,Au_ppm\nRK001-0,RK001,JOB-001,Primary,,,0.45,0.12\nJOB-001-STD,RK001,JOB-001,STD,OREAS 501d,,0.27,0.24\nJOB-001-BLK,RK001,JOB-001,BLANK,,,0.002,0.003\nRK001-0-FD,RK001,JOB-001,FDUP,,RK001-0,0.41,0.11\n') }, icon('download', 14), 'Example file'),
+        isDemo ? h('button', { class: 'btn', onclick: () => loadDemoQc(rerender) }, icon('play', 13), 'Load demo QC data') : null,
       ),
     ));
     return wrap;
@@ -75,7 +76,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
   const crms = [...new Set(qc.samples.filter((s) => s.type === 'crm' && s.crm).map((s) => s.crm!))];
   // Summary
   let cp = 0, cn = 0;
-  for (const c of crms) { const r = crmCheck(qc, c, element); cp += r.pass + r.warn; cn += r.points.length; }
+  for (const c of crms) { const r = crmCheck(qc, c, element); if (r.checked) { cp += r.pass + r.warn; cn += r.checked; } }
   const bl = blankCheck(qc, element);
   const dupTypes = (['field-dup', 'coarse-dup', 'pulp-dup'] as const).filter((t) => qc.samples.some((s) => s.type === t));
   const dups = dupTypes.map((t) => ({ t, r: dupCheck(qc, element, t) }));
@@ -88,10 +89,10 @@ export function renderQaqc(rerender: () => void): HTMLElement {
       h('label', { class: 'inline' }, 'Element', select(qc.elements.map((e) => ({ value: e, label: e })), element, (v) => { element = v; rerender(); })),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn small', onclick: () => void importQc(rerender) }, 'Replace file…'),
-      h('button', { class: 'btn small danger', onclick: () => { if (confirm('Remove the QC data from this project?')) { p.qc = undefined; state.touch(); rerender(); } } }, 'Remove'),
+      h('button', { class: 'btn small danger', onclick: async () => { if (await ask('Remove the QC data?', 'The lab control samples go from this project.', 'Remove')) { p.qc = undefined; state.touch(); rerender(); } } }, 'Remove'),
     ),
     h('div', { class: 'qc-cards' },
-      card('CRMs', cn ? `${((cp / cn) * 100).toFixed(0)}% OK` : 'n/a', certMissing ? 'enter certificate values ⚠' : `${cn} results · ${crms.length} CRMs`, cn > 0 && cp / cn < 0.95, 'crm'),
+      card('CRMs', cn ? `${((cp / cn) * 100).toFixed(0)}% OK` : 'n/a', certMissing ? 'enter certificate values' : `${cn} results · ${crms.length} CRMs`, cn > 0 && cp / cn < 0.95, 'crm'),
       card('Blanks', bl.points.length ? `${(((bl.points.length - bl.fails) / bl.points.length) * 100).toFixed(0)}% clean` : 'n/a', `${bl.points.length} blanks · limit ${bl.limit}`, bl.fails > 0, 'blank'),
       card('Duplicates', dups.length ? dups.map((d) => `${Number.isFinite(d.r.withinPct) ? d.r.withinPct.toFixed(0) : '–'}%`).join(' / ') : 'n/a', dups.map((d) => DUP_LABEL[d.t].split(' ')[0]).join(' / ') + ' within tolerance', dups.some((d) => d.r.withinPct < 90), 'dup'),
       card('Failed batches', String(fb.length), fb.length ? 'click to see which holes' : 'no batch failed', fb.length > 0, 'batches'),
@@ -111,7 +112,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
         ),
         !(ct.sd > 0) ? h('div', { class: 'warn' }, 'Type the certified value and standard deviation from the CRM certificate to check these results.') :
           h('div', { class: 'hint' }, `Mean ${fmt(r.mean, 3)} · bias ${Number.isFinite(r.biasPct) ? r.biasPct.toFixed(1) : '–'}% · ${r.pass} pass · ${r.warn} warning · ${r.fail} fail`),
-        controlChart(r.points.map((pt) => ({ y: pt.value, status: pt.status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), ct.sd > 0 ? ct.value : null, ct.sd > 0 ? ct.sd : null),
+        fluid((w) => controlChart(w, r.points.map((pt) => ({ y: pt.value, status: pt.status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), ct.sd > 0 ? ct.value : null, ct.sd > 0 ? ct.sd : null)),
       ));
     }
     if (!crms.length) wrap.append(h('div', { class: 'empty' }, 'No CRM (standard) rows found in the QC file.'));
@@ -119,8 +120,8 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     wrap.append(h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('b', null, `Blanks · ${element}`), h('span', { class: 'spacer' }),
         h('label', { class: 'inline' }, 'Fail above', numInput(bl.limit, (v) => { qc.blankLimit[element] = v; state.touch(); rerender(); }, { style: 'width:80px' }))),
-      h('div', { class: 'hint' }, `${bl.fails} of ${bl.points.length} blanks above the limit. Default limit = 5 × the smallest reported value (≈ detection limit).`),
-      controlChart(bl.points.map((pt) => ({ y: pt.value, status: (pt.fail ? 'fail' : 'pass') as Status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), null, null, bl.limit),
+      h('div', { class: 'hint' }, `${bl.fails} of ${bl.points.length} blanks above the limit. Default limit = 5 × the detection limit in your file (the smallest reported value when none is given).`),
+      fluid((w) => controlChart(w, bl.points.map((pt) => ({ y: pt.value, status: (pt.fail ? 'fail' : 'pass') as Status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), null, null, bl.limit)),
     ));
   } else if (sub === 'dup') {
     if (!dups.length) wrap.append(h('div', { class: 'empty' }, 'No duplicate rows found (or their original samples are missing from the file).'));
@@ -133,17 +134,17 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     }
   } else {
     wrap.append(fb.length
-      ? h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
+      ? h('div', { class: 'table-scroll short' }, h('table', { class: 'grid' },
         h('thead', null, h('tr', null, h('th', null, 'Batch'), h('th', null, 'Problems'), h('th', null, 'Holes in this batch'))),
         h('tbody', null, ...fb.map((b) => h('tr', null, h('td', null, b.batch), h('td', null, b.reasons.join('; ')), h('td', null, b.holes.join(', ') || 'None')))),
       ))
-      : h('div', { class: 'empty' }, `✓ No batch failed for ${element}.`));
+      : h('div', { class: 'empty' }, `No batch failed for ${element}.`));
   }
   return wrap;
 }
 
-function controlChart(points: { y: number; status: Status; label: string }[], center: number | null, sd: number | null, limit?: number): SVGSVGElement {
-  const W = 720, H = 200, pl = 48, pb = 18;
+function controlChart(W: number, points: { y: number; status: Status; label: string }[], center: number | null, sd: number | null, limit?: number): SVGSVGElement {
+  const H = 220, pl = 64, pb = 18;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart qc' });
   if (!points.length) return svg;
   const ys = points.map((p) => p.y);

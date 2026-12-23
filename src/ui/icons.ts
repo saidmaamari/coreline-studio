@@ -1,0 +1,128 @@
+// Own icon set, drawn as small shaded objects in greys: light comes from the top left. 32 px grid.
+// Fills f1 (light) to f5 (deep) and the gradients are set per theme in styles.css.
+type P2 = [number, number];
+const n = (v: number) => +v.toFixed(2);
+const poly = (pts: P2[], cls: string) => `<path class="${cls}" d="M${pts.map(([x, y]) => `${n(x)} ${n(y)}`).join('L')}z"/>`;
+const line = (d: string, cls = 's') => `<path class="${cls}" d="${d}"/>`;
+
+/** Box seen from the south-west corner. (cx, cy) is the front bottom corner, w to the right, d to the left, h up. */
+function box(cx: number, cy: number, w: number, d: number, h: number, t = 'f1 o', l = 'f3 o', r = 'f4 o'): string {
+  const k = 0.866, A: P2 = [cx, cy], B: P2 = [cx + w * k, cy - w / 2], D: P2 = [cx - d * k, cy - d / 2], C: P2 = [B[0] - d * k, B[1] - d / 2], up = ([x, y]: P2): P2 => [x, y - h];
+  return poly([A, D, up(D), up(A)], l) + poly([A, B, up(B), up(A)], r) + poly([up(A), up(B), up(C), up(D)], t);
+}
+/** Stack of cubes; `at` returns null for a missing cube, or 0..2 for how dark it is. */
+function cubes(cx: number, cy: number, s: number, m: number, at: (i: number, j: number, k: number) => number | null): string {
+  let o = '';
+  for (let k = 0; k < m; k++) for (let j = m - 1; j >= 0; j--) for (let i = m - 1; i >= 0; i--) {
+    const v = at(i, j, k);
+    if (v === null) continue;
+    const q = [['f1', 'f3', 'f4'], ['f2', 'f4', 'f5'], ['f4', 'f5', 'f6']][v];
+    o += box(cx + (i - j) * s * 0.866, cy - (i + j) * s / 2 - k * s, s, s, s, `${q[0]} o`, `${q[1]} o`, `${q[2]} o`);
+  }
+  return o;
+}
+const page = (inside: string, tag = '') => `<path class="ga o" d="M6 2.5h14l6 6v21H6z"/><path class="f3 o" d="M20 2.5v6h6z"/>${inside}${tag ? `<path class="f6" d="M3 19.5h23v8H3z"/><text class="tag" x="14.5" y="26" text-anchor="middle">${tag}</text>` : ''}`;
+const rod = (x: number, y: number, len: number, w = 4, turn = 0, bands = '') => `<g transform="rotate(${turn} ${x} ${y})"><path class="gc o" d="M${x - w / 2} ${y}h${w}v${len}h${-w}z"/>${bands}<ellipse class="f1 o" cx="${x}" cy="${y}" rx="${w / 2}" ry="${w / 5}"/></g>`;
+const gear = (cx: number, cy: number, r: number, teeth: number) => {
+  let d = '';
+  for (let i = 0; i < teeth; i++) for (const [a, q] of [[-0.3, 0.78], [-0.19, 1], [0.19, 1], [0.3, 0.78]]) { const t = ((i + a) / teeth) * Math.PI * 2; d += `${d ? 'L' : 'M'}${n(cx + Math.cos(t) * r * q)} ${n(cy + Math.sin(t) * r * q)}`; }
+  return `<path class="gb o" fill-rule="evenodd" d="${d}zM${cx - r * 0.34} ${cy}a${r * 0.34} ${r * 0.34} 0 1 0 ${r * 0.68} 0a${r * 0.34} ${r * 0.34} 0 1 0 ${-r * 0.68} 0z"/><circle class="s thin" cx="${cx}" cy="${cy}" r="${r * 0.56}"/>`;
+};
+const arrow = (x: number, y: number, turn: number, s = 1) => `<path class="f6 h" transform="translate(${x} ${y}) rotate(${turn}) scale(${s})" d="M0 -6l5 5.5h-2.8v6h-4.4v-6h-2.8z"/>`;
+const land = (y: number) => `<path class="f3" d="M3 ${y}l7-9 5 5 5-8 9 12v6H3z"/><path class="f5" d="M10 ${y - 9}l5 5 5-8v18l-8-4z" opacity=".55"/><path class="f1" d="M10 ${y - 9}l-2.6 3.4 2.4-.6 2.1 1.4zM20 ${y - 12}l-2.6 4.1 2.8-1 2.4 1.5z"/>`;
+
+const P = {
+  // Files
+  fileCsv: page('<path class="s thin" d="M9 11.5h14M9 15h14M13.5 9v9M18.5 9v9"/>', 'CSV'),
+  fileDxf: page('<path class="s" d="M9 16l3-6.5 5 4 4-3"/><g class="f6"><path d="M8 15h2v2H8zM11 8.5h2v2h-2zM16 12.5h2v2h-2zM20 9.5h2v2h-2z"/></g>', 'DXF'),
+  fileObj: page('<path class="f3 o" d="M9 16l5-6.5 8 2 1 5.5-7 1.5z"/><path class="s thin" d="M9 16l8-1 5-3.5M14 9.5l3 5.5-1 3.5"/>', 'OBJ'),
+  gcholes: [5, 11, 17, 23, 29].map((x) => rod(x - 1, 4, 24, 3)).join(''),
+  fileTif: page('<path class="f3" d="M8.5 17.5l4-6 3 3 3-4.5 5 7.5z"/><path class="f5" d="M12.5 11.5l3 3 3-4.5v7.5h-4z" opacity=".6"/>', 'TIF'),
+  csv: `${page('<path class="f3" d="M9 9h8v3H9z"/><path class="s thin" d="M9 9h8v13H9zM9 12h8M9 15.3h8M9 18.6h8M13 9v13"/>')}${arrow(24, 23, 90, 1.05)}`,
+  importData: `${page('<path class="s thin" d="M10 11h12M10 15h12M10 19h7"/>')}${arrow(24, 23, 180, 1.05)}`,
+  pdf: page('<path class="s thin" d="M9 8h7M9 11h7M9 14h14M9 17h14"/>', 'PDF'),
+  save: '<path class="gb o" d="M4 4h21l3 3v21H4z"/><path class="f1 o" d="M8 16h16v12H8z"/><path class="s thin" d="M10.5 19.5h11M10.5 22.5h11"/><path class="f2 o" d="M10 4h12v8H10z"/><path class="f6" d="M17.5 5.5h3v5h-3z"/>',
+  folder: '<path class="f4 o" d="M3 7h9l2.5 3H27v5H3z"/><path class="f1 o" d="M7 9h17v9H7z"/><path class="ga o" d="M2 14h25.5l3-0L27 27H4z"/>',
+  settings: gear(13, 13, 10.5, 9) + gear(23.5, 23.5, 7, 8),
+  // Explore
+  section: `${box(16, 29, 15, 15, 5, 'f3 o', 'f5 o', 'f6 o')}${box(16, 24, 15, 15, 4, 'f3 o', 'f3 o', 'f4 o')}${box(16, 20, 15, 15, 4, 'ga o', 'f1 o', 'f2 o')}<path class="gl h" d="M9.5 4.5l13 7.5v15.5l-13-7.5z"/><path class="s" d="M9.5 4.5l13 7.5v15.5"/>`,
+  crosscut: '<path class="f1 o" d="M2.5 10c5-4 9 2 14-1s8-3 13-1v5c-5-1-9 1-14 2s-8-1-13 1z"/><path class="f3 o" d="M2.5 16c5-2 8 0 13-1s9-3 14-2v7c-5 0-9 3-14 3s-9-2-13 0z"/><path class="f5 o" d="M2.5 23c4-2 8 0 13 0s9-3 14-3v9h-27z"/><path class="gc o" d="M19 3l3 .8-7 23-3-.9z"/>',
+  table: '<path class="f1 o" d="M3 5h26v22H3z"/><path class="gb" d="M3 5h26v6H3z"/><path class="f3" d="M3 11h7v16H3z"/><path class="s thin" d="M3 11h26M3 16.3h26M3 21.6h26M10 5v22M19.5 5v22"/><path class="o" d="M3 5h26v22H3z"/>',
+  chart: `${box(8, 28, 5, 4, 8)}${box(17, 28, 5, 4, 15, 'f1 o', 'f4 o', 'f5 o')}${box(26, 28, 5, 4, 21, 'f1 o', 'f3 o', 'f4 o')}`,
+  intercept: `${rod(11, 4, 25, 7, 0, '<path class="f6" d="M7.5 12h7v8h-7z"/><path class="hl" d="M9 12h1.6v8H9z"/>')}<path class="s x" d="M19 12h7M19 20h7M22.5 12v8"/><path class="xf" d="M22.5 11.8l2 3h-4zM22.5 20.2l2-3h-4z"/>`,
+  stereonet: '<circle class="gr o" cx="16" cy="16" r="13"/><path class="s thin" d="M16 3v26M3 16h26M16 3c-8 8-8 18 0 26M16 3c8 8 8 18 0 26M4.6 10c7 4.5 16 4.5 22.8 0M4.6 22c7-4.5 16-4.5 22.8 0"/><g class="f6 h"><circle cx="21" cy="9.5" r="1.9"/><circle cx="23.5" cy="12.5" r="1.9"/><circle cx="19" cy="12.8" r="1.9"/><circle cx="10" cy="22" r="1.9"/></g>',
+  qaqc: '<path class="ga o" d="M12.5 3h7v8.5l7 13.2c1 2-.2 4.3-2.4 4.3H7.9c-2.2 0-3.4-2.3-2.4-4.3l7-13.2z"/><path class="f4" d="M9.6 19h12.8l3.2 6c.7 1.5-.1 3.2-1.7 3.2H8.1c-1.6 0-2.4-1.7-1.7-3.2z"/><ellipse class="f2" cx="16" cy="19" rx="6.4" ry="1.3"/><path class="hl" d="M10 21.5l-2 4 1.5 1 2.3-5z"/><path class="f3 o" d="M11 2h10v2.6H11z"/>',
+  formula: '<path class="gb o" d="M6 2.5h20v27H6z"/><path class="f1 o" d="M9 5.5h14v6H9z"/><path class="s thin" d="M18 8.5h3.5"/><g class="f1 o"><path d="M9 14.5h3.6v3.2H9zM14.2 14.5h3.6v3.2h-3.6zM19.4 14.5H23v3.2h-3.6zM9 19.3h3.6v3.2H9zM14.2 19.3h3.6v3.2h-3.6zM9 24.1h3.6v3.2H9zM14.2 24.1h3.6v3.2h-3.6z"/></g><path class="f6 o" d="M19.4 19.3H23v8h-3.6z"/>',
+  log: rod(16, 4, 25, 11, 0, '<path class="f1" d="M10.5 8h11v4h-11z" opacity=".75"/><path class="f5" d="M10.5 12h11v5h-11z" opacity=".85"/><path class="f6" d="M10.5 20h11v3h-11z" opacity=".85"/><path class="hl" d="M13 5v24h2V5z"/>') + '<path class="s thin x" d="M5 6h3M6.5 10.5H8M5 15h3M6.5 19.5H8M5 24h3M6.5 28H8"/>',
+  // Models
+  blocks: cubes(16, 30.5, 4.8, 3, (i, j, k) => (k === 2 && i === 0 && j === 0 ? null : k === 2 && i + j === 1 ? (i ? 1 : null) : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0)),
+  model: '<path class="s thin x" d="M16 2l12 6.9v14L16 30 4 22.9v-14zM4 8.9l12 7 12-7M16 15.9V30" opacity=".6"/><path class="gr o" d="M8 20c-1.5-4 1.5-6.5 4.5-7.5 2.5-.9 3-4 6.5-4.5 4-.5 6.5 3 5 7-1.2 3.2-4 3.5-6 6-2.3 2.8-8.3 3.5-10-1z"/><path class="f5" d="M10.5 22.3c3 .5 5-.6 6.6-2.6 2-2.5 5-2.7 6.3-5.7.4 4.5-3.4 4.7-5.4 7.2-1.8 2.3-5.5 3.1-7.5 1.1z" opacity=".7"/>',
+  reserve: `${cubes(13, 30, 4.6, 3, (i, j, k) => (k === 2 && i + j < 2 ? null : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0))}${arrow(25, 8, 180, 1.2)}`,
+  compare: `${cubes(9, 25, 4.3, 2, (i, j, k) => (i + k) % 2)}${cubes(23, 25, 4.3, 2, (i, j, k) => (k === 1 && !i && !j ? null : (j + k) % 2 ? 2 : 0))}<path class="s thin x" d="M16 4v24" stroke-dasharray="2 2"/>`,
+  // Mine
+  drill: '<path class="f5 o" d="M4 25.5h17a2.3 2.3 0 0 1 0 4.5H4a2.3 2.3 0 0 1 0-4.5z"/><g class="f2"><circle cx="5" cy="27.75" r="1.2"/><circle cx="10" cy="27.75" r="1.2"/><circle cx="15" cy="27.75" r="1.2"/><circle cx="20" cy="27.75" r="1.2"/></g><path class="gb o" d="M3 19h13v6.5H3z"/><path class="ga o" d="M9 13h7v8H9z"/><path class="f5" d="M10.5 14.5h4v3.5h-4z"/><path class="f2 o" d="M20 2h5v26h-5z"/><path class="s thin" d="M20 7l5-5M20 12l5-5M20 17l5-5M20 22l5-5M20 27l5-5"/><path class="gb o" d="M19 9h7v4h-7z"/><path class="xf" d="M21.7 13h1.6v17h-1.6z"/><path class="s x" d="M16 16l4-4"/>',
+  pattern: (() => { const at = (i: number, j: number): P2 => [16 + (i - j) * 3.9, 21.7 - (i + j) * 2.25]; let o = box(16, 27, 16, 16, 4, 'ga o', 'f3 o', 'f4 o'); for (let j = 2; j >= 0; j--) for (let i = 2; i >= 0; i--) { const [x, y] = at(i, j); o += `<path class="f6" d="M${n(x - 0.9)} ${n(y - 5)}h1.8v5h-1.8z"/><ellipse class="f5" cx="${n(x)}" cy="${n(y)}" rx="1.9" ry="1"/><ellipse class="f1 o" cx="${n(x)}" cy="${n(y - 5)}" rx="1.5" ry=".8"/>`; } return o; })(),
+  area: '<path class="f5 o" d="M4 15l9-7 14 3 1 8v4l-13 6-11-8z"/><path class="ga o" d="M4 15l9-7 14 3 1 8-13 6z"/><g class="f6 h"><path d="M2.3 13.3h3.4v3.4H2.3zM11.3 6.3h3.4v3.4h-3.4zM25.3 9.3h3.4v3.4h-3.4zM26.3 17.3h3.4v3.4h-3.4zM13.3 23.3h3.4v3.4h-3.4z"/></g>',
+  digplan: `${box(16, 30, 16, 16, 4, 'f3 o', 'f4 o', 'f5 o')}${box(16, 26, 10, 16, 5, 'ga o', 'f3 o', 'f5 o')}${box(8.5, 16.5, 6, 6, 4, 'f5 o', 'f5 o', 'f6 o')}<path class="s thin" d="M12 22l8-4.6" stroke-dasharray="2 1.5"/>${arrow(24, 9, 55, 1.05)}`,
+  // Share
+  sheet: '<path class="f5" d="M4.5 7H30v21.5H4.5z" opacity=".45"/><path class="f1 o" d="M2.5 4.5h26v22h-26z"/><path class="f3 o" d="M5 7h14v12H5z"/><path class="f5" d="M7.5 16.5l3-6.5 5 1.5 1.5 4-5 2.5z"/><path class="s thin" d="M21.5 8h4.5M21.5 11h4.5M21.5 14h4.5M5 22h14M5 24.3h9"/><path class="f4 o" d="M20.5 19h6v5.5h-6z"/>',
+  image: `<path class="f1 o" d="M2.5 5h27v22h-27z"/><g clip-path="url(#ic-im)"><path class="ga" d="M5 7.5h22v17H5z"/>${land(24)}</g><path class="o" d="M5 7.5h22v17H5z"/>`,
+  camera: '<path class="gb o" d="M2.5 10h6l2.5-4h10l2.5 4h6v16.5h-27z"/><path class="f2" d="M3 10.5h26v3H3z"/><circle class="f1 o" cx="16" cy="18" r="7"/><circle class="gd o" cx="16" cy="18" r="5"/><path class="hl" d="M12.5 17a4 4 0 0 1 4-3.3v1.3a2.7 2.7 0 0 0-2.7 2z"/><path class="f1" d="M25 11.3h2.5v1.5H25z"/>',
+  // View
+  fit: `${box(16, 24, 9, 9, 8)}<path class="s bold" d="M3 9V3h6M29 9V3h-6M3 23v6h6M29 23v6h-6"/>`,
+  iso: box(16, 30, 15, 15, 14.5),
+  top: box(16, 30, 15, 15, 14.5, 'f6 o', 'f1 o', 'f2 o'),
+  north: box(16, 30, 15, 15, 14.5, 'f1 o', 'f6 o', 'f2 o'),
+  east: box(16, 30, 15, 15, 14.5, 'f1 o', 'f2 o', 'f6 o'),
+  along: `<path class="ga o" d="M3 9l12-6v20L3 29z"/><path class="f4" d="M3.5 17c4-3 7-2 11-6v5c-4 4-7 3-11 6z"/>${arrow(24, 16, -90, 1.4)}`,
+  slice: `<g opacity=".45">${box(16, 31, 14, 14, 5, 'f2 o', 'f2 o', 'f3 o')}</g>${box(16, 23.5, 14, 14, 4, 'f3 o', 'f5 o', 'f6 o')}<g opacity=".45">${box(16, 17, 14, 14, 3, 'f1 o', 'f2 o', 'f3 o')}</g>`,
+  corridor: `<g opacity=".5">${box(16, 30, 15, 15, 14, 'f1 o', 'f2 o', 'f3 o')}</g><path class="f6 o" d="M10.5 27l13-7.5v-14l-13 7.5z" opacity=".9"/><path class="f3 o" d="M7 25l3.5 2v-14L7 11zM7 11l13-7.5 3.5 2-13 7.5z"/>`,
+  label: '<path class="f5" d="M4.5 9.5h15l10 8-10 8h-15z" opacity=".5"/><path class="ga o" d="M3 7.5h15.5l10 8-10 8H3z"/><circle class="f6" cx="22.5" cy="15.5" r="1.8"/><path class="s" d="M6.5 13h10M6.5 18h7"/>',
+  basemap: '<circle class="gr o" cx="16" cy="16" r="13"/><path class="f5" d="M8 7.5c3-2.5 7-2 8.5-.5s-1 3-2.5 4 .5 3-1.5 4.5-3-1-5-1-2.5-4.5.5-7zM18.5 14c2.5-1.5 6.5-.5 7.5 1.5s-1.5 6-4 8-3-1-3-3.5-3-4.5-.5-6zM9.5 21c1.5-.5 3.5 1 3.5 3s-1 2-2 1.5-3-4-1.5-4.5z" opacity=".8"/><path class="s thin" d="M3 16h26M16 3c-7 7-7 19 0 26M16 3c7 7 7 19 0 26" opacity=".6"/>',
+  stretch: `<path class="f3 o" d="M2.5 27l6-8 4 3.5 5-9.5 5 14z"/><path class="f5" d="M12.5 22.5l5-9.5v14h-7z" opacity=".6"/><path class="xf" d="M26 3l4 5h-2.7v16H30l-4 5-4-5h2.7V8H22z"/>`,
+  // Views
+  map: '<path class="f1 o" d="M2.5 7l9-3v21l-9 3z"/><path class="f3 o" d="M11.5 4l9 3.5v21l-9-3.5z"/><path class="f1 o" d="M20.5 7.5l9-3.5v21l-9 3.5z"/><path class="s" d="M4 20c4-1 4-7 8-7s5 6 8 5 4-6 8-7"/><path class="f6 h" d="M16 5.5a3.8 3.8 0 0 1 3.8 3.8c0 2.7-3.8 6.7-3.8 6.7s-3.8-4-3.8-6.7A3.8 3.8 0 0 1 16 5.5z"/><circle class="f1" cx="16" cy="9.3" r="1.4"/>',
+  cube: box(16, 30, 15, 15, 14.5, 'f1 o', 'gb o', 'f5 o'),
+  level: `${box(16, 30.5, 16, 16, 4.5, 'f2 o', 'f3 o', 'f4 o')}${box(16, 23, 16, 16, 3.5, 'f6 o', 'f5 o', 'f6 o')}${box(16, 16.5, 11, 11, 3, 'f1 o', 'f3 o', 'f4 o')}`,
+  // Layout
+  text: '<path class="f5" d="M4 6h26v23H4z" opacity=".4"/><path class="ga o" d="M2.5 4h26v23h-26z"/><path class="f6" d="M9.5 8.5h12.5v4h-1.7l-.5-1.7h-2.6v10.7l2 .5v1.5h-6.9v-1.5l2-.5V10.8h-2.6l-.5 1.7H9.5z"/>',
+  legend: '<path class="f5" d="M5 5h24v25H5z" opacity=".4"/><path class="f1 o" d="M3 3h24v25H3z"/><path class="f6 o" d="M6 6.5h5.5v4H6z"/><path class="f4 o" d="M6 13.5h5.5v4H6z"/><path class="f2 o" d="M6 20.5h5.5v4H6z"/><path class="s" d="M14.5 8.5h9M14.5 15.5h9M14.5 22.5h7"/>',
+  ruler: '<path class="gb o" d="M2 11h28v11H2z"/><path class="f1" d="M2.5 11.5h27v3h-27z" opacity=".5"/><path class="s" d="M6 11.5v6M11 11.5v4M16 11.5v6M21 11.5v4M26 11.5v6"/><path class="f1" d="M3 19.5h26v1.5H3z" opacity=".35"/>',
+  compass: '<circle class="gb o" cx="16" cy="17" r="12.5"/><circle class="f1 o" cx="16" cy="17" r="9.5"/><path class="f6 o" d="M16 8.5l3 8.5h-6z"/><path class="f3 o" d="M16 25.5l-3-8.5h6z"/><circle class="f1 o" cx="16" cy="17" r="1.5"/><path class="f4 o" d="M13.5 1.5h5v3.5h-5z"/>',
+  frame: '<path class="gb o" fill-rule="evenodd" d="M3 5h26v22H3zM7.5 9.5v13h17v-13z"/><path class="s thin" d="M3 5l4.5 4.5M29 5l-4.5 4.5M3 27l4.5-4.5M29 27l-4.5-4.5"/>',
+  fileBlank: page(''),
+  copy: '<path class="f3 o" d="M4 3h15v20H4z"/><path class="ga o" d="M11 9h11l5 5v15.5H11z"/><path class="f3 o" d="M22 9v5h5z"/>',
+  // Layers
+  holes: rod(6.5, 4, 24, 4.5) + rod(15, 4, 26, 4.5, -8, '<path class="f6" d="M12.75 14h4.5v7h-4.5z"/>') + rod(23, 4, 25, 4.5, -14, '<path class="f5" d="M20.75 9h4.5v5h-4.5z"/>'),
+  disc: `${rod(16, 2.5, 27, 6)}<g transform="rotate(-24 16 16)"><ellipse class="f6" cx="16" cy="17.5" rx="13" ry="4.6"/><ellipse class="ga o" cx="16" cy="16" rx="13" ry="4.6"/><path class="gc" d="M13.5 8h5.5v7.5h-5.5z" opacity="0"/></g><path class="gc o" d="M13 3h6v11.8c-1.6.9-4 1.6-6 1.9z"/><ellipse class="f1 o" cx="16" cy="3" rx="3" ry="1.2"/>`,
+  strip: `${rod(11, 3.5, 25, 8, 0, '<path class="f6" d="M7 10h8v6H7z" opacity=".8"/>')}${rod(22, 3.5, 25, 4, 0, '<path class="f5" d="M20 7h4v5h-4zM20 18h4v7h-4z"/>')}`,
+  dem: '<path class="f5 o" d="M2 20l14 8.5 14-8.5v3L16 31 2 23z"/><path class="ga o" d="M2 20c3-1 4-8 7-9s3 3 5.5 1S18 5 20.5 6 26 18 30 20l-14 8.5z"/><path class="f4" d="M20.5 6C23 7 26 18 30 20l-9 5.5c0-6-3-10-.5-19.5z" opacity=".75"/><path class="s thin" d="M6.5 22.7c3-1.5 4-7 7-7.5s4-6 7-5M11.3 25.6c3-1.5 5-6 7.5-6.5s4-3 6-2.5M7 17l14 8.5M11 12.5l14 10" opacity=".7"/>',
+  photo: `<path class="f5" d="M5 6h25v23H5z" opacity=".45"/><g clip-path="url(#ic-ph)"><path class="f3" d="M2.5 3h25v23h-25z"/><path class="f1" d="M2 3h10l-3 9-7 4zM17 26l3-10 8-3v13z"/><path class="f5" d="M12 3h8l-2 8-6 7-4 8H2.5V17l7-4z" opacity=".7"/><path class="s" d="M27 5c-5 1-8 5-10 9s-5 7-7 12"/></g><path class="o" d="M2.5 3h25v23h-25z"/>`,
+  lines: '<path class="f4 o" d="M2 13c0-5 6-8 14-8s14 3 14 8c0 7-7 14-14 14S2 20 2 13z"/><path class="f3 o" d="M5.5 14c0-3.5 4.5-6 10.5-6s10.5 2.5 10.5 6c0 5-5 10-10.5 10S5.5 19 5.5 14z"/><path class="f2 o" d="M9 15c0-2.3 3-4 7-4s7 1.7 7 4-3.5 6-7 6-7-3.7-7-6z"/><path class="f1 o" d="M12.5 15.8c0-1 1.5-1.8 3.5-1.8s3.5.8 3.5 1.8-1.7 2.7-3.5 2.7-3.5-1.7-3.5-2.7z"/>',
+  // Small controls stay plain strokes
+  up: '<path class="s ctl" d="M8 20l8-8 8 8"/>', down: '<path class="s ctl" d="M8 12l8 8 8-8"/>', right: '<path class="s ctl" d="M12 8l8 8-8 8"/>',
+  left: '<path class="s ctl" d="M20 8l-8 8 8 8"/>', download: '<path class="s ctl" d="M16 5v15M9.5 14l6.5 6.5 6.5-6.5M6 26.5h20"/>', upload: '<path class="s ctl" d="M16 21V6M9.5 12L16 5.5l6.5 6.5M6 26.5h20"/>', turn: '<path class="s ctl" d="M25.5 16a9.5 9.5 0 1 1-3-6.9M23.5 4v5.5H18"/>', undo: '<path class="s ctl" d="M6.5 16a9.5 9.5 0 1 0 3-6.9M8.5 4v5.5H14"/>', play: '<path class="s ctl" d="M10.5 7l14 9-14 9z"/>', check: '<path class="s ctl" d="M7 17l6 6L25.5 9.5"/>',
+  plus: '<path class="s ctl" d="M16 7v18M7 16h18"/>', minus: '<path class="s ctl" d="M7 16h18"/>', close: '<path class="s ctl" d="M8 8l16 16M24 8L8 24"/>', pen: '<path class="s ctl" d="M7 25l1.3-5L21 7.3l3.7 3.7L12 23.7z"/>', trash: '<path class="s ctl" d="M7 9.5h18M12 9V6h8v3M9.5 9.5L11 26h10l1.5-16.5"/>', panel: '<path class="f1 o" d="M3 5h26v22H3z"/><path class="f4 o" d="M3 5h8v22H3z"/>',
+} as const;
+export type IconName = keyof typeof P;
+
+/** Shared gradients, once per page. */
+function defs() {
+  if (document.getElementById('ico-defs')) return;
+  const g = (id: string, stops: [number, string][], attr: string, kind = 'linear') => `<${kind}Gradient id="${id}" ${attr}>${stops.map(([o, v]) => `<stop offset="${o}" style="stop-color:var(--${v})"/>`).join('')}</${kind}Gradient>`;
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.id = 'ico-defs'; s.setAttribute('width', '0'); s.setAttribute('height', '0'); s.setAttribute('aria-hidden', 'true');
+  s.style.position = 'absolute';
+  s.innerHTML = `<defs><clipPath id="ic-im"><path d="M5 7.5h22v17H5z"/></clipPath><clipPath id="ic-ph"><path d="M2.5 3h25v23h-25z"/></clipPath>${g('ic-a', [[0, 'i1'], [1, 'i3']], 'x1="0" y1="0" x2="0.6" y2="1"')}${g('ic-b', [[0, 'i2'], [1, 'i5']], 'x1="0" y1="0" x2="0.5" y2="1"')}${g('ic-c', [[0, 'i4'], [0.35, 'i1'], [1, 'i5']], 'x1="0" y1="0" x2="1" y2="0"')}${g('ic-d', [[0, 'i4'], [1, 'i6']], 'x1="0" y1="0" x2="1" y2="1"')}${g('ic-r', [[0, 'i1'], [0.55, 'i3'], [1, 'i5']], 'cx="0.35" cy="0.3" r="0.8"', 'radial')}</defs>`;
+  document.body.prepend(s);
+}
+
+export function icon(name: IconName, size = 20): SVGSVGElement {
+  defs();
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 32 32');
+  s.setAttribute('width', String(size)); s.setAttribute('height', String(size));
+  s.setAttribute('class', 'ico'); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = P[name];
+  return s;
+}

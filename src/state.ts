@@ -1,11 +1,17 @@
+import { orientAll, type OrientedStructure } from './core/structures';
+import { demSample, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type Team, type ToolKey } from './core/types';
+import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
-import { saveProject } from './store/db';
+import { saveProject, storageMode } from './store/db';
+import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
+import { plainName, unitFactor, unitIn } from './io/blockModel';
+import { scopeOf, type Scope } from './core/inside';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope';
 
 export interface SectionDef {
   cx: number;
@@ -22,6 +28,11 @@ export interface LevelDef {
 
 export interface ModelEntry {
   id: string;
+  /** Every column of data this model holds, on the same blocks. */
+  attrs: ModelAttr[];
+  /** Column on screen; only written when saving. */
+  shown?: string;
+  /** kind, result and meta are those of the column on screen (see models.ts). */
   kind: 'grade' | 'geology';
   name: string;
   visible: boolean;
@@ -29,6 +40,14 @@ export interface ModelEntry {
   meta: ModelMeta | null;
   settings: unknown; // owned by the model panel
   summary: string;
+  /** The reserve model came from exploration; the grade control model from the mine's own holes. One of each. */
+  role?: 'reserve' | 'gc';
+  /** Read from a file (e.g. the reserve model) instead of built here. */
+  imported?: boolean;
+  /** Density per block, when the file has it. */
+  density?: Float32Array | null;
+  /** One line about where it came from. */
+  note?: string;
 }
 
 export interface ModelMeta {
@@ -48,7 +67,21 @@ export interface FieldInfo {
   label: string;
 }
 
+/** The last thing clicked: what the Delete key removes. */
+export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'area' | 'planned' | 'layer' | 'model'; id: string };
+
+/** Cut-offs people commonly start from. Only a start: every project sets its own. */
+const USUAL_CUTS: Record<string, { unit: string; cuts: number[] }> = {
+  cu: { unit: '%', cuts: [0.3, 0.6, 1] }, au: { unit: 'g/t', cuts: [0.3, 0.6, 1] }, ag: { unit: 'g/t', cuts: [30, 60, 120] },
+  zn: { unit: '%', cuts: [2, 4, 8] }, pb: { unit: '%', cuts: [1, 3, 6] }, ni: { unit: '%', cuts: [0.4, 0.8, 1.2] }, fe: { unit: '%', cuts: [30, 45, 55] },
+};
+const NO_ROWS: IntervalTable = { id: 'model', name: 'Block model', role: 'other', columns: [], rows: [] };
+
 class AppState {
+  /** Everything selected; the last one leads. */
+  targets: Target[] = [];
+  private pickedHoles = new Set<string>();
+  get target(): Target | null { return this.targets[this.targets.length - 1] ?? null; }
   project: Project | null = null;
   paths = new Map<string, HolePath>();
   byHole = new Map<string, Map<string, IntervalRow[]>>(); // tableId -> hole -> rows
@@ -61,8 +94,26 @@ class AppState {
   level: LevelDef = { rl: 0, thickness: 10 };
   /** What drill holes show while a model is on screen (default: hidden). */
   holesWithModel: HolesWithModel = 'off';
-  /** Sidebar mode: plain data exploration, or model building (models are only shown in 'models'). */
-  mode: 'explore' | 'models' = 'explore';
+  /** Drill holes switched on, for each team. */
+  shownTeams: Record<Team, boolean> = { exp: true, gc: true };
+  /** Holes of each team, by name. */
+  private teams = new Map<string, Team>();
+  showPlanned = true;
+  /** Open tool on the right, or none. */
+  tool: ToolKey | null = null;
+  /** Bench, flitch or slab the user picked; null = all levels. */
+  picked: { lo: number; hi: number } | null = null;
+  /** 3D shows only the picked level, plus this much ground above and below it. */
+  cut = { on: false, above: 0, below: 0 };
+  /** Material classes and rock units switched off: `${field}|${class index or rock code}`. */
+  hiddenClasses = new Set<string>();
+  compare: CompareSetup = { a: null, b: null, field: null, area: '*', tonnes: false };
+  /** Hole log and Data show only what is inside this area; null = everything. */
+  inArea: string | null = null;
+  /** Hole log and Data show only one team's holes; null = both. */
+  inTeam: Team | null = null;
+  private scoped: { key: string; scope: Scope } | null = null;
+  selectedPlanned: string | null = null;
   selectedHole: string | null = null;
   showLabels = true;
   section: SectionDef | null = null;
@@ -71,6 +122,8 @@ class AppState {
   private listeners = new Map<AppEvent, Set<() => void>>();
   private saveTimer = 0;
   saveStatus: 'saved' | 'saving' | 'error' = 'saved';
+  /** Why the last save failed, in words for the user. */
+  saveProblem: string | null = null;
   private catIndex = new Map<string, Map<string, number>>();
 
   on(evt: AppEvent, fn: () => void): () => void {
@@ -81,7 +134,7 @@ class AppState {
   }
 
   emit(evt: AppEvent) {
-    if ((evt === 'model' || evt === 'view') && this.project) this.touch();
+    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures' || evt === 'mine') && this.project) this.touch();
     this.listeners.get(evt)?.forEach((fn) => {
       try {
         fn();
@@ -98,13 +151,11 @@ class AppState {
 
   /** The one model drawn in the views (active, built and visible), or null. */
   get model(): ModelResult | null {
-    if (this.mode !== 'models') return null;
     const m = this.activeModel();
     return m && m.visible && m.result ? m.result : null;
   }
 
   get modelMeta(): ModelMeta | null {
-    if (this.mode !== 'models') return null;
     const m = this.activeModel();
     return m && m.visible && m.result ? m.meta : null;
   }
@@ -134,9 +185,35 @@ class AppState {
     return this.secondary && this.secondary !== this.colorBy ? this.secondary : null;
   }
 
-  /** Holes are drawn when no model is shown, or when the user asked to see them with it. */
-  holesVisible(): boolean {
-    return !this.model || this.holesWithModel === 'model' || this.holesShowOther;
+  /** Holes and models are separate layers: showing one never hides the other. */
+  holesVisible(): boolean { return (this.shownTeams.exp && this.teamCount('exp') > 0) || (this.shownTeams.gc && this.teamCount('gc') > 0); }
+  teamOf(holeId: string): Team { return this.teams.get(holeId) ?? 'exp'; }
+  holeShown(holeId: string): boolean { return this.shownTeams[this.teamOf(holeId)]; }
+  teamCount(t: Team): number { let n = 0; for (const x of this.teams.values()) if (x === t) n++; return n; }
+  /** Collars drawn in the views. */
+  shownCollars(): Collar[] { return (this.project?.collars ?? []).filter((c) => this.shownTeams[c.team ?? 'exp']); }
+
+  setHolesShown(on: boolean, team?: Team) {
+    if (team) this.shownTeams[team] = on; else this.shownTeams = { exp: on, gc: on };
+    this.emit('view'); this.emit('style');
+  }
+
+  reserveModel(): ModelEntry | null { return this.models.find((m) => m.role === 'reserve') ?? null; }
+  gcModel(): ModelEntry | null { return this.models.find((m) => m.role === 'gc') ?? null; }
+  /** Make this the reserve or grade control model; the one that was becomes an ordinary model. */
+  setRole(id: string, role: ModelEntry['role']) {
+    const m = this.models.find((x) => x.id === id);
+    if (role) for (const old of this.models) if (old.role === role && old !== m) {
+      old.role = undefined;
+      if (old.name !== m?.name) continue;
+      // Two models under one name could not be told apart in the lists.
+      const base = `Earlier ${old.name.charAt(0).toLowerCase()}${old.name.slice(1)}`; let n = 1, name = base;
+      while (this.models.some((x) => x.name === name)) name = `${base} ${++n}`;
+      old.name = name;
+    }
+    if (m) m.role = role;
+    this.compare.a = this.compare.b = null; // compare the two roles again
+    this.emit('model');
   }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
@@ -154,11 +231,153 @@ class AppState {
     this.emit('style');
   }
 
-  setMode(mode: 'explore' | 'models') {
-    if (this.mode === mode) return;
-    this.mode = mode;
+  /** Show one model in every view, or none. */
+  showModel(id: string | null) {
+    for (const m of this.models) m.visible = m.id === id;
+    if (id) this.activeModelId = id;
     this.emit('model');
     this.emit('style');
+  }
+
+  /** Show another column of a model: gold instead of copper, or its rock types. */
+  setAttr(id: string, field: string) {
+    const m = this.models.find((x) => x.id === id);
+    if (!m || m.meta?.field === field) return;
+    useAttr(m, field);
+    this.emit('model');
+    this.emit('style');
+  }
+
+  /** Give the rock codes of a model their colours. */
+  colourAttrs(m: ModelEntry) {
+    for (const a of m.attrs) if (a.kind === 'geology') { const of = a.meta.field.startsWith(ZONES) ? this.materials(a.meta.field.slice(ZONES.length)) : null, map = (this.project!.style.categoryColors[a.meta.field] ??= {}); if (of) of.names.forEach((c, i) => { map[c] = of.colors[i]; }); a.result.categories.forEach((c, i) => { map[c] ??= defaultCategoryColor(c, i); }); }
+  }
+
+  get benching(): Benching { return this.project?.benching ?? DEFAULT_BENCHING; }
+  get areas(): Area[] { return this.project?.areas ?? []; }
+  get shownAreas(): Area[] { return this.areas.filter((a) => !a.hidden); }
+  setAreasShown(on: boolean, id?: string) { for (const a of this.areas) if (!id || a.id === id) a.hidden = !on; this.emit('mine'); }
+
+  /** What is inside the area chosen in Hole log and Data, or null when nothing is chosen. */
+  scope(): Scope | null {
+    const a = this.areas.find((x) => x.id === this.inArea);
+    if (!a) return null;
+    const key = JSON.stringify([a.id, a.outline, a.lo, a.hi]);
+    if (this.scoped?.key !== key) this.scoped = { key, scope: scopeOf(a, this.paths) };
+    return this.scoped.scope;
+  }
+  setInTeam(t: Team | null) { this.inTeam = t; this.emit('scope'); }
+  /** Left in by the team choice of Hole log and Data. */
+  ofTeam(holeId: string): boolean { return !this.inTeam || this.teamOf(holeId) === this.inTeam; }
+  setInArea(id: string | null) { this.inArea = id; this.touch(); this.emit('scope'); }
+
+  get planned(): PlannedHole[] { return this.project?.planned ?? []; }
+
+  setBenching(b: Benching) {
+    if (!this.project) return;
+    this.project.benching = b;
+    this.clearSlice(); // old levels may not exist in the new layout
+  }
+
+  /** The ground being looked at: the picked level, or everything from the lowest to the highest block. */
+  get slice(): { lo: number; hi: number } { return this.picked ?? this.fullRange(); }
+
+  fullRange(): { lo: number; hi: number } {
+    let lo = Infinity, hi = -Infinity;
+    for (const m of this.models) if (m.result) { const g = m.result.grid; lo = Math.min(lo, g.oz - g.dz / 2); hi = Math.max(hi, g.oz + (g.nz - 0.5) * g.dz); }
+    if (hi > lo) return { lo, hi };
+    const e = this.extent();
+    return e ? { lo: e.minZ, hi: e.maxZ } : { lo: 0, hi: 1 };
+  }
+
+  /** Elevation maps are cut at, or null to look down on the top of the model. */
+  get mapRl(): number | null { return this.picked ? this.level.rl : null; }
+  /** The same for any level: half-way up its top flitch. */
+  rlOf(l: { lo: number; hi: number } | null): number | null { return l ? l.hi - Math.min(l.hi - l.lo, flitchHeight(this.benching)) / 2 : null; }
+
+  /** Short name of a level: 480, or 480-U / 480-L when flitches are called upper and lower. */
+  levelName(lo: number, hi: number): string {
+    const b = this.benching, r = (v: number) => String(Math.round(v * 100) / 100);
+    if (b.naming === 'ul' && b.flitches === 2 && Math.abs(hi - lo - b.height / 2) < 1e-6) {
+      const bench = Math.floor((lo - b.base) / b.height + 1e-9) * b.height + b.base;
+      if (Math.abs(lo - bench) < 1e-6) return `${r(bench)}-L`;
+      if (Math.abs(lo - bench - b.height / 2) < 1e-6) return `${r(bench)}-U`;
+    }
+    return r(lo);
+  }
+
+  /** Dig block number of an area at the current level, e.g. RAK-480-U-03. */
+  digName(index: number, level: { lo: number; hi: number } | null = this.picked): string {
+    const pre = this.project?.settings?.digPrefix?.trim();
+    return [pre || null, level ? this.levelName(level.lo, level.hi) : null, String(index + 1).padStart(2, '0')].filter(Boolean).join('-');
+  }
+
+  clearSlice() {
+    this.picked = null;
+    this.touch();
+    this.emit('level');
+  }
+
+  /** Back to the plain picture: every level, no block model, all holes and layers shown. */
+  resetView() {
+    this.cut.on = false;
+    this.hiddenClasses.clear();
+    this.showPlanned = true; this.shownTeams = { exp: true, gc: true };
+    for (const a of this.areas) a.hidden = false;
+    for (const l of this.mapLayers) { l.visible = true; if (l.kind === 'lines') l.hiddenGroups = []; }
+    this.setTargets([]);
+    this.clearSlice();
+    this.showModel(null);
+    for (const e of ['view', 'layers', 'mine', 'style'] as const) this.emit(e);
+  }
+
+  classShown(ref: FieldRef, key: number | string): boolean { return !this.hiddenClasses.has(`${ref}|${key}`); }
+  setClassShown(ref: FieldRef, key: number | string, on: boolean) {
+    if (on) this.hiddenClasses.delete(`${ref}|${key}`); else this.hiddenClasses.add(`${ref}|${key}`);
+    this.touch();
+    this.emit('style');
+  }
+
+  /** Pick a flitch, a bench or any slab. Maps show the blocks half-way up its top flitch. */
+  setSlice(lo: number, hi: number) {
+    this.picked = { lo, hi };
+    this.level = { rl: Math.round((hi - Math.min(hi - lo, flitchHeight(this.benching)) / 2) * 1000) / 1000, thickness: hi - lo };
+    this.touch();
+    this.emit('level');
+  }
+
+  /** Models with something in their blocks. */
+  builtModels(): ModelEntry[] { return this.models.filter((m) => m.attrs.length > 0); }
+
+  /** Classes (waste first) of a numeric field, set up with sensible names and cut-offs the first time. */
+  materials(ref: FieldRef): { breaks: number[]; colors: string[]; names: string[] } {
+    const st = (this.project!.style.numericRanges[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
+    if (st.mode !== 'classes' && st.breaks?.length && st.colors?.length === st.breaks.length + 1) {
+      st.mode = 'classes'; // cut-offs set earlier are kept
+      this.touch();
+      queueMicrotask(() => this.emit('style'));
+    } else if (!st.breaks?.length || st.colors?.length !== st.breaks.length + 1) {
+      st.mode = 'classes';
+      st.breaks = this.startCuts(ref);
+      st.colors = ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'].slice(0, st.breaks.length + 1);
+      st.names = undefined;
+      this.touch();
+      queueMicrotask(() => this.emit('style')); // holes and legends follow the new classes
+    }
+    const n = st.breaks!.length + 1;
+    if (st.names?.length !== n) st.names = defaultMaterialNames(n);
+    return { breaks: st.breaks!, colors: st.colors!, names: st.names };
+  }
+
+  /** First cut-offs for a column: usual ones for the metal when the data reaches them, else the richer part of the samples. */
+  private startCuts(ref: FieldRef): number[] {
+    const f = this.field(ref), v = this.numericValues(ref).sort((x, y) => x - y), usual = f ? USUAL_CUTS[plainName(f.column)] : undefined;
+    const by = usual ? unitFactor(usual.unit, f!.unit || unitIn(f!.column)) : null;
+    const above = (c: number) => { let lo = 0, hi = v.length; while (lo < hi) { const m = (lo + hi) >> 1; if (v[m] >= c) hi = m; else lo = m + 1; } return v.length - lo; };
+    if (usual && by) { const cuts = usual.cuts.map((c) => +(c * by).toPrecision(3)); if (above(cuts[0]) >= Math.max(5, v.length * 0.01)) return cuts; }
+    const nice = (n: number) => { const p = Math.pow(10, Math.floor(Math.log10(Math.max(n, 1e-9)))); return +(Math.round((n / p) * 2) / 2 * p).toPrecision(3); };
+    const q = (pp: number) => nice(v[Math.floor(pp * (v.length - 1))] ?? pp), out = [...new Set([q(0.8), q(0.9), q(0.97)])].filter((c) => c > 0);
+    return out.length ? out : [1];
   }
 
   setActiveModel(id: string | null) {
@@ -179,27 +398,55 @@ class AppState {
     this.models = [];
     this.activeModelId = null;
     this.selectedHole = null;
+    this.targets = []; this.pickedHoles.clear();
     this.section = null; // no section until the user draws one
     this.rebuild();
     const fields = this.fields();
     const prefer = fields.find((f) => f.kind === 'numeric') ?? fields[0];
     this.displayField = prefer?.ref ?? null;
     this.secondary = null;
-    this.mode = 'explore';
+    this.shownTeams = { exp: true, gc: true };
+    this.showStructures = false;
+    this.hiddenStructureTypes.clear();
+    this.selectedPlanned = null;
+    this.tool = null;
+    this.picked = null;
+    this.cut = { on: false, above: 0, below: 0 };
+    this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
+    this.compare = { a: null, b: null, field: null, area: '*', tonnes: false };
+    this.inArea = p?.ui?.inArea ?? null;
+    this.inTeam = null;
     if (p) this.ensureStyles();
     if (p) {
       // Restore saved models and view settings
       const fieldOk = (r: string | null | undefined) => (r && this.field(r) ? r : null);
-      this.models = ((p.models ?? []) as ModelEntry[]).filter((m) => m && m.result && m.meta && this.field(m.meta.field));
+      const known = new Set(this.fields().map((f) => f.ref));
+      this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { reopen(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
+      for (const m of this.models) this.colourAttrs(m);
+      if (!this.models.some((m) => m.role)) { // projects from before models had a role
+        const r = this.models.find((m) => m.imported), g = this.models.find((m) => !m.imported && /grade control/i.test(m.name));
+        if (r) r.role = 'reserve';
+        if (g) g.role = 'gc';
+      }
       const ui = p.ui ?? {};
       this.activeModelId = this.models.some((m) => m.id === ui.activeModelId) ? ui.activeModelId ?? null : this.models[0]?.id ?? null;
       this.displayField = fieldOk(ui.displayField) ?? this.displayField;
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
-      this.mode = ui.mode === 'models' ? 'models' : 'explore';
+      if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
+      if (ui.tool !== undefined) this.tool = (ui.tool as string) === 'layout' ? null : ui.tool; // 'layout' was a tool before it had its own tab
+      if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
+      this.shownTeams = { exp: ui.showHoles ?? true, gc: ui.showGcHoles ?? true };
+      this.showStructures = ui.showStructures ?? false;
+      this.hiddenStructureTypes = new Set(ui.hiddenStructures ?? []);
     }
     const e = this.extent();
-    this.level = { rl: e ? Math.round((e.maxZ * 0.6 + e.minZ * 0.4) / 5) * 5 : 0, thickness: 10 };
+    const g0 = this.models[0]?.result?.grid;
+    const mid = g0 ? g0.oz + (g0.nz * g0.dz) / 2 : e ? e.maxZ * 0.6 + e.minZ * 0.4 : 0;
+    const fl = flitchHeight(this.benching), lo = flitchFloor(this.benching, mid);
+    this.picked = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : null;
+    const sl = this.picked ?? { lo, hi: lo + fl };
+    this.level = { rl: sl.hi - Math.min(sl.hi - sl.lo, fl) / 2, thickness: sl.hi - sl.lo };
     this.initIntercept();
     this.emit('project');
     this.emit('model');
@@ -208,7 +455,10 @@ class AppState {
 
   rebuild() {
     const p = this.project;
+    this.teams = new Map((p?.collars ?? []).map((c) => [c.holeId, c.team ?? 'exp']));
     this.paths = p ? desurveyAll(p.collars, p.surveys) : new Map();
+    this.oriented = null;
+    this.scoped = null;
     this.byHole = new Map();
     this.catIndex = new Map();
     if (p) for (const t of p.tables) this.byHole.set(t.id, groupByHole(t.rows));
@@ -231,18 +481,32 @@ class AppState {
     if (this.saveStatus !== 'saving') { this.saveStatus = 'saving'; this.emit('save'); }
     this.saveTimer = window.setTimeout(() => {
       this.snapshotInto(p);
-      saveProject(p)
-        .then(() => { this.saveStatus = 'saved'; })
-        .catch((e: unknown) => { console.error(e); this.saveStatus = 'error'; })
-        .finally(() => this.emit('save'));
+      void this.save(p);
     }, 600);
+  }
+
+  /** Forget a save that is still waiting, so a project being deleted is not written back. */
+  cancelSave() { clearTimeout(this.saveTimer); }
+
+  /** Store a project now. Never throws: a failure shows in saveStatus, and the project can still be worked on. */
+  async save(p: Project): Promise<boolean> {
+    try {
+      await saveProject(p);
+      this.saveProblem = storageMode() === 'memory' ? 'This browser blocks storage.' : null;
+    } catch (e) {
+      console.error(e);
+      this.saveProblem = e instanceof DOMException && e.name === 'QuotaExceededError' ? 'Storage for this browser is full.' : 'This browser could not store your project. Its storage may be full.';
+    }
+    this.saveStatus = this.saveProblem ? 'error' : 'saved';
+    this.emit('save');
+    return !this.saveProblem;
   }
 
   /** Copy models + view settings onto the project object before saving/exporting. */
   snapshotInto(p: Project) {
     if (p !== this.project) return;
-    p.models = this.models.filter((m) => m.result);
-    p.ui = { mode: this.mode, activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel };
+    p.models = this.models.filter((m) => m.result).map(packed);
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, showHoles: this.shownTeams.exp, showGcHoles: this.shownTeams.gc, showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
@@ -257,7 +521,14 @@ class AppState {
 
   field(ref: FieldRef | null): FieldInfo | null {
     if (!ref) return null;
-    return this.fields().find((f) => f.ref === ref) ?? null;
+    return this.fields().find((f) => f.ref === ref) ?? this.modelField(ref);
+  }
+
+  /** A column that only block models have, such as RQD: it has no drill hole rows. */
+  private modelField(ref: FieldRef): FieldInfo | null {
+    if (!isModelOnly(ref)) return null;
+    const a = this.models.map((m) => attrOf(m, ref)).find(Boolean);
+    return a ? { ref, table: NO_ROWS, column: columnOf(ref), kind: a.kind === 'grade' ? 'numeric' : 'categorical', unit: a.meta.unit, label: a.meta.label } : null;
   }
 
   rowsFor(ref: FieldRef, holeId: string): IntervalRow[] {
@@ -276,7 +547,8 @@ class AppState {
       const k = String(v);
       counts.set(k, (counts.get(k) ?? 0) + (r.to - r.from));
     }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+    const logged = [...counts.entries()].sort((a, b) => b[1] - a[1]).map((e) => e[0]);
+    return [...new Set([...logged, ...this.models.flatMap((m) => attrOf(m, ref)?.result.categories ?? [])])]; // a model can hold codes the holes never met
   }
 
   numericValues(ref: FieldRef): number[] {
@@ -287,6 +559,7 @@ class AppState {
       const v = toNumber(r.values[f.column]);
       if (v !== null) out.push(v);
     }
+    if (!out.length && isModelOnly(ref)) for (const m of this.models) { const v = attrOf(m, ref)?.result.values; if (v) for (let i = 0, step = Math.max(1, Math.floor(v.length / 50000)); i < v.length; i += step) if (!Number.isNaN(v[i])) out.push(v[i]); }
     return out;
   }
 
@@ -297,7 +570,7 @@ class AppState {
       if (f.kind === 'categorical') {
         const map = (p.style.categoryColors[f.ref] ??= {});
         this.categories(f.ref).forEach((c, i) => {
-          map[c] ??= defaultCategoryColor(c, i);
+          if (!Object.hasOwn(map, c)) map[c] = defaultCategoryColor(c, i); // a code such as "constructor" is not a colour
         });
       } else if (!p.style.numericRanges[f.ref]) {
         const s = numericStats(this.numericValues(f.ref));
@@ -328,7 +601,7 @@ class AppState {
     if (!f || !this.project) return null;
     if (f.kind === 'categorical') {
       const hex = this.project.style.categoryColors[ref]?.[String(value)];
-      return hex ? hexToRgb(hex) : [150, 150, 150];
+      return typeof hex === 'string' ? hexToRgb(hex) : [150, 150, 150];
     }
     const v = toNumber(value);
     if (v === null) return null;
@@ -374,8 +647,8 @@ class AppState {
   }
 
   /** Median nearest-neighbour collar spacing. */
-  holeSpacing(): number {
-    const c = this.project?.collars ?? [];
+  holeSpacing(team?: Team): number {
+    const c = (this.project?.collars ?? []).filter((q) => !team || (q.team ?? 'exp') === team);
     if (c.length < 2) return 50;
     const d: number[] = [];
     const sample = c.length > 400 ? c.filter((_, i) => i % Math.ceil(c.length / 400) === 0) : c;
@@ -392,8 +665,66 @@ class AppState {
     return d[Math.floor(d.length / 2)] ?? 50;
   }
 
-  /** Topography by inverse-distance of collar elevations. */
+  /** Show structure discs / ticks on the holes (3D, sections). */
+  showStructures = false;
+  /** Structure types the user switched off. */
+  hiddenStructureTypes = new Set<string>();
+  private oriented: { items: OrientedStructure[]; skipped: number } | null = null;
+
+  /** Structural measurements converted to true dip / dip direction (cached). */
+  orientedStructures(): { items: OrientedStructure[]; skipped: number } {
+    const d = this.project?.structures;
+    if (!d) return { items: [], skipped: 0 };
+    if (!this.oriented) this.oriented = orientAll(d, this.paths);
+    return this.oriented;
+  }
+
+  setStructures(d: StructureData | undefined) {
+    if (!this.project) return;
+    this.project.structures = d;
+    this.oriented = null;
+    this.hiddenStructureTypes.clear();
+    this.emit('structures');
+  }
+
+  structureTypes(): string[] {
+    return [...new Set((this.project?.structures?.rows ?? []).map((r) => r.type))].sort();
+  }
+
+  /** Map layers of the open project (DEM, orthophoto, DXF). */
+  get mapLayers(): MapLayer[] {
+    return this.project?.mapLayers ?? [];
+  }
+
+  addMapLayer(l: MapLayer) {
+    if (!this.project) return;
+    const list = (this.project.mapLayers ??= []);
+    // One DEM drives the topography: a new DEM replaces the old one.
+    if (l.kind === 'dem') this.project.mapLayers = list.filter((x) => x.kind !== 'dem');
+    this.project.mapLayers.push(l);
+    this.emit('layers');
+  }
+
+  removeMapLayer(id: string) {
+    if (!this.project?.mapLayers) return;
+    this.project.mapLayers = this.project.mapLayers.filter((l) => l.id !== id);
+    this.emit('layers');
+  }
+
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[] }) {
+    const l = this.mapLayers.find((x) => x.id === id);
+    if (!l) return;
+    Object.assign(l, patch);
+    this.emit('layers');
+  }
+
+  /** Topography: the DEM where there is one, otherwise inverse-distance of collar elevations. */
   topoAt(x: number, y: number): number {
+    const dem = projectDem(this.project?.mapLayers);
+    if (dem) {
+      const z = demSample(dem, x, y);
+      if (Number.isFinite(z)) return z;
+    }
     const c = this.project?.collars ?? [];
     if (!c.length) return 0;
     let ws = 0, vs = 0;
@@ -414,7 +745,34 @@ class AppState {
   }
 
   /** Select a hole; with focus=true the map and 3D view also move to it. */
+  setTarget(t: Target | null) { this.targets = t ? [t] : []; this.pickedHoles = new Set(t?.kind === 'hole' ? [t.id] : []); this.emit('target'); }
+  isTarget(kind: Target['kind'], id?: string): boolean { return this.targets.some((t) => t.kind === kind && (id === undefined || ('id' in t && t.id === id))); }
+  /** Drawn as selected: picked alone or with others. */
+  holeSel(id: string): boolean { return this.selectedHole === id || this.pickedHoles.has(id); }
+
+  /** Select several things at once, on the map, in 3D or on a section. */
+  setTargets(list: Target[]) {
+    const holes = list.flatMap((t) => (t.kind === 'hole' ? [t.id] : [])), planned = list.flatMap((t) => (t.kind === 'planned' ? [t.id] : []));
+    this.targets = list;
+    this.pickedHoles = new Set(holes);
+    this.selectedHole = holes.length === 1 ? holes[0] : null;
+    const was = this.selectedPlanned;
+    this.selectedPlanned = planned.length === 1 ? planned[0] : null;
+    this.emit('selection');
+    this.emit('target');
+    if (was !== this.selectedPlanned) this.emit('mine');
+  }
+
+  /** A click on one item. With Shift it joins or leaves the selection. */
+  pick(t: Target | null, add = false) {
+    if (!add) { this.setTargets(t ? [t] : []); return; }
+    if (!t) return;
+    const same = (q: Target) => q.kind === t.kind && ('id' in q ? q.id : '') === ('id' in t ? t.id : '');
+    this.setTargets(this.targets.some(same) ? this.targets.filter((q) => !same(q)) : [...this.targets, t]);
+  }
+
   select(holeId: string | null, focus = false) {
+    this.setTarget(holeId ? { kind: 'hole', id: holeId } : null);
     this.selectedHole = holeId;
     this.emit('selection');
     if (focus && holeId) this.emit('focus');
@@ -449,4 +807,12 @@ function round3(n: number): number {
   return Math.round(n * m) / m;
 }
 
+export function defaultMaterialNames(n: number): string[] {
+  if (n === 2) return ['Waste', 'Ore'];
+  if (n === 3) return ['Waste', 'Low grade', 'High grade'];
+  if (n === 4) return ['Waste', 'Low grade', 'Medium grade', 'High grade'];
+  return Array.from({ length: n }, (_, i) => (i === 0 ? 'Waste' : `Class ${i}`));
+}
+
 export const state = new AppState();
+onClasses((ref) => state.materials(ref));

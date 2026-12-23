@@ -2,7 +2,12 @@
 
 export type CellValue = number | string | null;
 
+/** Who drilled a hole or made a model: the exploration team, or the mine's grade control. */
+export type Team = 'exp' | 'gc';
+
 export interface Collar {
+  /** Missing = exploration. */
+  team?: Team;
   holeId: string;
   x: number; // Easting
   y: number; // Northing
@@ -33,13 +38,15 @@ export interface IntervalTable {
   id: string;
   name: string; // e.g. "Assays", "Lithology"
   role: 'assay' | 'lithology' | 'other';
-  columns: { name: string; kind: ColumnKind; unit?: string }[];
+  columns: { name: string; kind: ColumnKind; unit?: string; /** Calculated field: formula over other columns of this table. */ formula?: string }[];
   rows: IntervalRow[];
 }
 
 export interface ProjectStyle {
   categoryColors: Record<string, Record<string, string>>; // column -> value -> #hex
   numericRanges: Record<string, NumericStyle>;
+  /** Structure type -> colour picked by the user. */
+  structureColors?: Record<string, string>;
 }
 
 export interface NumericStyle {
@@ -53,12 +60,173 @@ export interface NumericStyle {
   breaks?: number[];
   /** breaks.length + 1 colours: [below first cut-off, ≥ breaks[0], ≥ breaks[1], …] */
   colors?: string[];
+  /** Material names for the classes (same order as colors), used by Compare and Layout. */
+  names?: string[];
 }
+
+/** Bench layout: base is any bench floor; every bench is split into equal flitches. */
+export interface Benching {
+  height: number;
+  flitches: number;
+  base: number;
+  /** How flitches are called: by floor elevation (485, 480) or upper and lower (480-U, 480-L; two flitches only). */
+  naming?: 'rl' | 'ul';
+}
+
+/** Outline drawn on the map (project coordinates). Also used as a dig block. */
+export interface Area {
+  id: string;
+  name: string;
+  outline: [number, number][];
+  /** Bottom and top elevation. Missing = not limited, so it follows the picked level or the whole model. */
+  lo?: number;
+  hi?: number;
+  /** Switched off in the layer list. */
+  hidden?: boolean;
+}
+
+/** A hole planned on the map; not drilled yet, so it is kept apart from the drill data. */
+export interface PlannedHole {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  depth: number;
+  azimuth: number;
+  dip: number; // negative = down
+  type: string;
+  color: string;
+}
+
+/** General project settings. */
+export interface ProjectSettings {
+  /** Put in front of dig block numbers, e.g. RAK. */
+  digPrefix?: string;
+  preparedBy?: string;
+  company?: string;
+  holePrefix?: string;
+  holeDepth?: number;
+  holeType?: string;
+}
+
+/** One thing on a layout page. Position and size in millimetres from the top left of the paper. */
+interface OnPage { id: string; x: number; y: number; w: number; h: number }
+export type MapPart = 'blocks' | 'grid' | 'coords' | 'design' | 'areas' | 'labels' | 'holes' | 'holeNames' | 'planned';
+export interface LayoutMap extends OnPage {
+  type: 'map';
+  /** Block model drawn, or '' for none. */
+  model: string;
+  /** Which of the model's columns is drawn; missing = the one on screen. */
+  attr?: string;
+  /** Follow the page's area at the best standard scale; otherwise cx, cy and scale are the user's. */
+  fit: boolean;
+  cx: number; cy: number;
+  /** 1 : scale */
+  scale: number;
+  show: Record<MapPart, boolean>;
+}
+export interface LayoutText extends OnPage { type: 'text'; text: string; /** Letter height, mm. */ size: number; bold: boolean; align: 'left' | 'center' | 'right'; frame: boolean }
+export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
+export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
+export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'compass' | 'simple' }
+export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; /** Counts this model, whichever two are being compared. */ model?: string; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
+export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
+export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
+export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
+export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1';
+export interface Layout {
+  id: string; name: string; paper: PaperSize; portrait: boolean;
+  /** Ground the maps and the table cover: an area id, 'all', or '*' for the default: what the model window showed. */
+  area: string;
+  /** Model window when the page was made: min x, min y, max x, max y. */
+  view?: [number, number, number, number] | null;
+  /** Level kept for this page; null follows the level bar. */
+  level: { lo: number; hi: number } | null;
+  items: LayoutItem[];
+}
+
+export type ToolKey = 'plan' | 'model' | 'compare';
+export interface CompareSetup { a: string | null; b: string | null; /** Column compared. */ field?: string | null; /** Count every block, even where the other model has none. Off: only the ground both models have. */ allGround?: boolean; /** How the comparison is looked at. */ view?: 'map' | '3d'; show?: 'both' | 'a' | 'b'; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
 /** What drill holes show while a model is on screen: nothing, the model's own field, or other data only. */
 export type HolesWithModel = 'off' | 'model' | 'other';
+
+/** One structural measurement: alpha/beta from oriented core, or a true dip/dip direction. */
+export interface StructureRow {
+  holeId: string;
+  depth: number;
+  alpha: number | null;
+  beta: number | null;
+  dip: number | null;
+  dipDir: number | null;
+  type: string;
+}
+
+export interface StructureData {
+  source: string;
+  rows: StructureRow[];
+}
+
+interface MapLayerBase {
+  id: string;
+  name: string;
+  /** Original file name. */
+  source: string;
+  visible: boolean;
+  opacity: number;
+  /** Shown under the layer name (e.g. "reprojected from EPSG:4326"). */
+  note?: string;
+}
+
+/** Elevation grid in project coordinates. Row 0 is the SOUTH edge; z[iy * nx + ix] is the cell centre at (ox + ix*dx, oy + iy*dy). NaN = no data. */
+export interface DemLayer extends MapLayerBase {
+  kind: 'dem';
+  ox: number;
+  oy: number;
+  dx: number;
+  dy: number;
+  nx: number;
+  ny: number;
+  z: Float32Array;
+  zmin: number;
+  zmax: number;
+}
+
+/** Georeferenced picture (orthophoto), axis-aligned in project coordinates. */
+export interface ImageLayer extends MapLayerBase {
+  kind: 'image';
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+}
+
+/**
+ * CAD lines from a DXF. Vertices of line k are xyz[3*starts[k] .. 3*starts[k+1]).
+ * kinds[k]: 0 = open polyline, 1 = closed polyline, 2 = face (triangle/quad from 3DFACE).
+ * draped = the file had no elevations (all z = 0), so lines sit on the topography. A NaN z drapes just that vertex.
+ */
+export interface LinesLayer extends MapLayerBase {
+  kind: 'lines';
+  xyz: Float64Array;
+  starts: Uint32Array;
+  kinds: Uint8Array;
+  group: Uint16Array;
+  groupNames: string[];
+  groupColors: string[];
+  /** Indexes of DXF layers switched off. */
+  hiddenGroups?: number[];
+  draped: boolean;
+  bbox: [number, number, number, number, number, number];
+}
+
+export type MapLayer = DemLayer | ImageLayer | LinesLayer;
 
 export interface Project {
   id: string;
@@ -72,8 +240,19 @@ export interface Project {
   models?: unknown[];
   /** QA/QC: imported control samples + CRM certificates. */
   qc?: QcData;
+  /** Oriented-core structural measurements (veins, faults, bedding...). */
+  structures?: StructureData;
+  /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
+  mapLayers?: MapLayer[];
+  benching?: Benching;
+  settings?: ProjectSettings;
+  areas?: Area[];
+  planned?: PlannedHole[];
+  layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
+  /** Only on the demo project. */
+  demoVersion?: number;
   created: number;
   updated: number;
 }

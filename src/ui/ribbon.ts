@@ -1,0 +1,57 @@
+// The ribbon: general headings on top, each opening a strip of grouped tools drawn as icons.
+import { h } from './dom';
+import { icon, type IconName } from './icons';
+import { tip } from './tip';
+
+export interface Tool {
+  id: string; label: string; what: string; icon: IconName;
+  run: (btn: HTMLElement) => void;
+  /** Lit up while its panel, view or switch is on. */
+  on?: () => boolean;
+  /** Returns the reason when the tool cannot be used now. */
+  off?: () => string | null;
+  /** Opens a list. */
+  more?: boolean;
+}
+export interface Tab { id: string; label: string; groups: { label: string; tools: Tool[] }[] }
+
+export class Ribbon {
+  readonly tabs = h('nav', { class: 'ribbon-tabs', role: 'tablist', 'aria-label': 'Tool headings' });
+  readonly strip = h('div', { class: 'ribbon', role: 'toolbar', 'aria-label': 'Tools' });
+  private cur: string;
+  private live: { t: Tool; b: HTMLButtonElement & { why?: string } }[] = [];
+
+  constructor(private list: Tab[]) {
+    this.cur = list[1].id;
+    try { const v = localStorage.getItem('cs.ribbon'); if (list.some((t) => t.id === v)) this.cur = v!; } catch { /* storage may be blocked */ }
+    this.open(this.cur);
+  }
+
+  get current(): string { return this.cur; }
+
+  open(id: string) {
+    this.cur = id;
+    try { localStorage.setItem('cs.ribbon', id); } catch { /* storage may be blocked */ }
+    this.tabs.replaceChildren(...this.list.map((t) => h('button', { class: `ribbon-tab ${t.id === id ? 'active' : ''}`, role: 'tab', 'aria-selected': String(t.id === id), 'data-key': t.id, onclick: () => { this.open(t.id); (this.tabs.querySelector('.active') as HTMLElement)?.focus({ preventScroll: true }); } }, t.label)));
+    this.live = [];
+    this.strip.replaceChildren(...this.list.find((t) => t.id === id)!.groups.map((g) => h('div', { class: 'rib-group', role: 'group', 'aria-label': g.label },
+      h('div', { class: 'rib-tools' }, ...g.tools.map((t) => {
+        const b = tip(h('button', { class: 'rib-btn', 'data-tool': t.id, onclick: () => { if (b.getAttribute('aria-disabled') !== 'true') t.run(b); } }, icon(t.icon, 32), h('span', { class: 'rib-label' }, t.label, t.more ? ' ▾' : '')), t.label, t.what) as HTMLButtonElement & { why?: string };
+        this.live.push({ t, b });
+        return b;
+      })),
+      h('div', { class: 'rib-name' }, g.label))));
+    this.sync();
+  }
+
+  /** Refresh which tools are lit or unavailable. */
+  sync() {
+    for (const { t, b } of this.live) {
+      const why = t.off?.() ?? null, on = !!t.on?.();
+      b.classList.toggle('on', on);
+      if (t.on) b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-disabled', String(!!why));
+      b.why = why ?? undefined;
+    }
+  }
+}

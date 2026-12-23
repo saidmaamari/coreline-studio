@@ -17,6 +17,7 @@ function read(): ThemePref {
 function apply() {
   const light = pref === 'light' || (pref === 'system' && !!media?.matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#ffffff' : '#161b21');
   listeners.forEach((fn) => fn());
 }
 
@@ -51,6 +52,6 @@ export function cssVar(name: string, fallback = '#888888'): string {
 
 /** CSS hex colour → number for Three.js. */
 export function cssHex(name: string, fallback = 0x888888): number {
-  const m = /^#([0-9a-f]{6})$/i.exec(cssVar(name, ''));
-  return m ? parseInt(m[1], 16) : fallback;
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(cssVar(name, '')); // the build shortens #ffffff to #fff
+  return m ? parseInt(m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1], 16) : fallback;
 }

@@ -19,7 +19,8 @@ export function crsOptions(): CrsOption[] {
   return out;
 }
 
-function defFor(crs: string): string | null {
+export function defFor(crs: string): string | null {
+  if (crs === 'EPSG:4326') return '+proj=longlat +datum=WGS84 +no_defs';
   const m = /^EPSG:(32[67])(\d\d)$/.exec(crs);
   if (m) return `+proj=utm +zone=${parseInt(m[2], 10)}${m[1] === '327' ? ' +south' : ''} +datum=WGS84 +units=m +no_defs`;
   if (crs.startsWith('proj4:')) return crs.slice(6);
@@ -56,4 +57,16 @@ export function guessCrs(xs: number[], ys: number[]): string | null {
   const my = ys.reduce((a, b) => a + b, 0) / ys.length;
   if (mx > 160000 && mx < 840000 && my > 0 && my < 10000000) return 'utm?';
   return null;
+}
+
+/** Point transform between two CRS keys (EPSG:326xx/327xx, EPSG:4326 or proj4:...). Null if either is unknown. */
+export function transformer(from: string, to: string): ((x: number, y: number) => [number, number]) | null {
+  const a = defFor(from), b = defFor(to);
+  if (!a || !b) return null;
+  try {
+    const t = proj4(a, b);
+    return (x, y) => { const r = t.forward([x, y]); return [r[0], r[1]]; };
+  } catch {
+    return null;
+  }
 }

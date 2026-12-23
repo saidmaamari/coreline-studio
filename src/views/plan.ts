@@ -5,10 +5,22 @@ import { projector, type Projector } from '../core/crs';
 import { rgbToHex } from '../core/color';
 import { compositeNumeric, toNumber } from '../core/intervals';
 import { positionAt } from '../core/desurvey';
-import { state } from '../state';
+import { state, type Target } from '../state';
 import { h, toast } from '../ui/dom';
+import { icon, type IconName } from '../ui/icons';
+import { tip } from '../ui/tip';
+import { bindPointer, boxTakes, type Box } from '../ui/move';
+import { hillshadeRGBA } from '../core/layers';
+import { isLight } from '../ui/theme';
+import type { DemLayer, LinesLayer, Team } from '../core/types';
+import { r2 } from '../compare';
+import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
+import { cursor } from '../ui/cursor';
+import { levelImage } from './blockDraw';
+import { GroundImage } from './groundImage';
+import type { GridDef } from '../model/engine';
 
-type Basemap = 'none' | 'imagery' | 'osm';
+export type Basemap = 'none' | 'imagery' | 'osm';
 
 export class PlanView {
   readonly el: HTMLElement;
@@ -16,56 +28,69 @@ export class PlanView {
   private mapEl: HTMLElement;
   private layer = L.layerGroup();
   private sectionLayer = L.layerGroup();
+  private userLayers = L.layerGroup();
+  private blockLayer = L.layerGroup();
+  private areaLayer = L.layerGroup();
+  /** Thin lines between blocks, only when zoomed in enough to see them. */
+  private blockLines = false;
+  private plannedLayer = L.layerGroup();
+  private banner = h('div', { class: 'map-banner hidden', role: 'status' });
+  /** Set by the Plan tool: a click on the map places a hole here. */
+  onPlace: ((x: number, y: number) => void) | null = null;
+  private lineRenderer: L.Canvas | null = null;
+  private shadeCache = new WeakMap<DemLayer, { light: boolean; url: string }>();
   private tiles: L.TileLayer | null = null;
   private renderer = L.canvas({ padding: 0.3, tolerance: 6 });
   private proj: Projector | null = null;
   private mode: 'geo' | 'local' = 'local';
-  private basemap: Basemap = 'none';
-  private drawBtn: HTMLButtonElement;
-  private clearBtn: HTMLButtonElement;
-  private sectionInfo: HTMLElement;
-  private coordEl: HTMLElement;
-  private baseSel: HTMLSelectElement;
+  basemap: Basemap = 'none';
+  private projectId: string | undefined;
+  /** Called when section drawing starts or stops, so the ribbon can show it. */
+  onDrawing: () => void = () => {};
   private summaryCache = new Map<string, Map<string, number | string | null>>();
   private fitted = false;
 
   constructor() {
+    const nav = (name: IconName, label: string, what: string, fn: () => void) => tip(h('button', { class: 'nav-btn', onclick: fn }, icon(name, 18)), label, what, 'left');
     this.mapEl = h('div', { class: 'leaflet-host' });
-    this.drawBtn = h('button', { class: 'btn small draw-section-btn', title: 'Optional: press and drag on the map to draw a cross-section line', onclick: () => this.startDraw() }, '✎ Draw section');
-    this.clearBtn = h('button', { class: 'btn small hidden', title: 'Remove the section', onclick: () => { state.section = null; state.emit('section'); } }, '✕ Clear section');
-    this.sectionInfo = h('span', { class: 'hint' }, '');
-    this.coordEl = h('span', { class: 'coords' }, '');
-    this.baseSel = h('select', { title: 'Background map (online tiles; your data is never sent)' },
-      h('option', { value: 'none' }, 'No basemap (offline)'),
-      h('option', { value: 'imagery' }, 'Satellite imagery (online)'),
-      h('option', { value: 'osm' }, 'OpenStreetMap (online)'),
-    );
-    this.baseSel.addEventListener('change', () => this.setBasemap(this.baseSel.value as Basemap));
     this.el = h('div', { class: 'view plan-view' },
-      h('div', { class: 'view-toolbar' },
-        this.drawBtn,
-        this.clearBtn,
-        this.sectionInfo,
-        h('button', { class: 'btn small', onclick: () => this.fit() }, '⤢ Fit'),
-        this.baseSel,
-        h('span', { class: 'spacer' }),
-        this.coordEl,
-      ),
-      this.mapEl,
+      h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
+        h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
+          nav('fit', 'Fit', 'Bring all holes back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
+          nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
+          nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
     );
+    bindPointer(this.mapEl, {
+      move: (dx, dy) => this.map?.panBy([-dx, -dy], { animate: false }),
+      box: (b) => this.boxSelect(b),
+      busy: () => this.busy(),
+    });
+    // Leaflet's own drag is only for fingers.
+    const wrap = this.mapEl.parentElement!;
+    wrap.addEventListener('mousedown', () => this.map?.dragging.disable(), true);
+    wrap.addEventListener('touchstart', () => { if (!this.isDrawing) this.map?.dragging.enable(); }, { capture: true, passive: true });
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
-    state.on('style', () => { this.summaryCache.clear(); this.draw(); });
+    state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); });
     state.on('selection', () => this.draw());
+    state.on('target', () => { this.drawSection(); this.drawAreas(); this.drawPlanned(); });
     state.on('focus', () => {
       const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
     });
     state.on('section', () => this.drawSection());
-    onThemeChange(() => { this.draw(); this.drawSection(); });
+    state.on('layers', () => this.drawUserLayers());
+    state.on('model', () => this.drawBlocks());
+    state.on('level', () => { this.drawBlocks(); this.drawAreas(); });
+    state.on('mine', () => { this.drawAreas(); this.drawPlanned(); });
+    state.on('tool', () => { this.drawAreas(); this.drawPlanned(); this.syncCursor(); });
+    state.on('view', () => this.draw());
+    onThemeChange(() => { this.draw(); this.drawSection(); this.drawUserLayers(); });
   }
 
   private build() {
+    // The map background shows its provider where the project is, so it is asked for again in each project.
+    if (state.project?.id !== this.projectId) { this.projectId = state.project?.id; this.basemap = 'none'; }
     const crs = state.project?.crs ?? null;
     this.proj = projector(crs);
     const mode = this.proj ? 'geo' : 'local';
@@ -77,30 +102,100 @@ export class PlanView {
         minZoom: mode === 'geo' ? 2 : -12,
         maxZoom: mode === 'geo' ? 21 : 8,
         zoomSnap: 0.25,
+        zoomControl: false,
         preferCanvas: true,
         attributionControl: true,
       });
       this.map.attributionControl.setPrefix('');
       L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(this.map);
+      // User map layers sit between the basemap and the drill holes.
+      this.map.createPane('userImages').style.zIndex = '330';
+      this.map.createPane('userLines').style.zIndex = '360';
+      this.lineRenderer = L.canvas({ pane: 'userLines', padding: 0.3 });
+      this.map.createPane('blocks').style.zIndex = '345';
+      this.map.createPane('areas').style.zIndex = '420';
+      this.userLayers = L.layerGroup().addTo(this.map);
+      this.blockLayer = L.layerGroup().addTo(this.map);
+      this.areaLayer = L.layerGroup().addTo(this.map);
+      this.plannedLayer = L.layerGroup().addTo(this.map);
       this.layer.addTo(this.map);
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
-        this.coordEl.textContent = `E ${x.toFixed(1)}   N ${y.toFixed(1)}`;
+        cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) });
       });
+      this.map.on('zoomend', () => {
+        const g = state.model?.grid;
+        if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
+      });
+      this.map.on('moveend', () => { if (state.showLabels && state.shownTeams.gc && state.teamCount('gc')) { const was = this.gcNames; this.namesFit(); if (was || this.gcNames) this.draw(); } });
+      this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
       this.fitted = false;
     }
-    this.baseSel.disabled = mode !== 'geo';
-    if (mode !== 'geo') { this.baseSel.value = 'none'; this.basemap = 'none'; }
+    if (mode !== 'geo') this.basemap = 'none';
     this.setBasemap(this.basemap);
     this.draw();
     this.drawSection();
+    this.drawUserLayers();
+    this.drawBlocks();
+    this.drawAreas();
+    this.drawPlanned();
+    this.syncCursor();
     if (!this.fitted) this.fit();
   }
 
-  private setBasemap(b: Basemap) {
+  private demUrl(d: DemLayer): string {
+    const light = isLight();
+    const c = this.shadeCache.get(d);
+    if (c && c.light === light) return c.url;
+    const cv = document.createElement('canvas');
+    cv.width = d.nx; cv.height = d.ny;
+    cv.getContext('2d')!.putImageData(new ImageData(hillshadeRGBA(d, light), d.nx, d.ny), 0, 0);
+    const url = cv.toDataURL('image/png');
+    this.shadeCache.set(d, { light, url });
+    return url;
+  }
+
+  /** DEM (shaded relief), orthophotos and DXF lines the user added. */
+  private drawUserLayers() {
+    if (!this.map) return;
+    this.userLayers.clearLayers();
+    for (const l of state.mapLayers) {
+      if (!l.visible) continue;
+      if (l.kind === 'dem' || l.kind === 'image') {
+        const b = l.kind === 'dem' ? [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy] : [l.minX, l.minY, l.maxX, l.maxY];
+        const url = l.kind === 'dem' ? this.demUrl(l) : l.dataUrl;
+        new GroundImage(url, this.corners(b), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
+      } else this.drawLines(l);
+    }
+  }
+
+  private drawLines(l: LinesLayer) {
+    const n = l.starts.length - 1;
+    let faces = 0;
+    for (let k = 0; k < n; k++) if (l.kinds[k] === 2) faces++;
+    const drawFaces = faces <= 6000;
+    const byGroup = new Map<number, L.LatLng[][]>();
+    for (let k = 0; k < n; k++) {
+      if ((l.kinds[k] === 2 && !drawFaces) || l.hiddenGroups?.includes(l.group[k])) continue;
+      const pts: L.LatLng[] = [];
+      for (let i = l.starts[k]; i < l.starts[k + 1]; i++) pts.push(this.toLL(l.xyz[3 * i], l.xyz[3 * i + 1]));
+      if (l.kinds[k] !== 0) pts.push(pts[0]);
+      let arr = byGroup.get(l.group[k]);
+      if (!arr) byGroup.set(l.group[k], (arr = []));
+      arr.push(pts);
+    }
+    for (const [g, lines] of byGroup) {
+      L.polyline(lines, { renderer: this.lineRenderer ?? undefined, color: l.groupColors[g], weight: drawFaces && faces ? 0.8 : 1.6, opacity: (drawFaces && faces ? 0.55 : 0.95) * l.opacity, interactive: false }).addTo(this.userLayers);
+    }
+  }
+
+  /** Online backgrounds need a coordinate system. */
+  get canBasemap(): boolean { return this.mode === 'geo'; }
+
+  setBasemap(b: Basemap) {
     this.basemap = b;
     if (!this.map) return;
     if (this.tiles) { this.tiles.remove(); this.tiles = null; }
@@ -112,6 +207,9 @@ export class PlanView {
     this.tiles?.addTo(this.map).bringToBack();
     this.mapEl.classList.toggle('no-basemap', b === 'none');
   }
+
+  /** North-west, north-east and south-west corners of a box of ground. */
+  private corners(b: number[]): [L.LatLng, L.LatLng, L.LatLng] { return [this.toLL(b[0], b[3]), this.toLL(b[2], b[3]), this.toLL(b[0], b[1])]; }
 
   toLL(x: number, y: number): L.LatLng {
     if (this.proj) {
@@ -126,14 +224,24 @@ export class PlanView {
     return [ll.lng, ll.lat];
   }
 
+  zoom(d: number) { this.map?.setZoom(this.map.getZoom() + d); }
+
   fit() {
     const e = state.extent();
     if (!this.map || !e) return;
+    if (this.poly) return;
     if (!this.mapEl.clientWidth || !this.mapEl.clientHeight) { this.fitted = false; return; }
     this.map.invalidateSize();
     const pad = Math.max(20, (e.maxX - e.minX) * 0.05);
     this.map.fitBounds(L.latLngBounds(this.toLL(e.minX - pad, e.minY - pad), this.toLL(e.maxX + pad, e.maxY + pad)));
     this.fitted = true;
+  }
+
+  /** Ground on screen: min x, min y, max x, max y. Null before the map was ever shown. */
+  window(): [number, number, number, number] | null {
+    if (!this.map || !this.fitted) return null;
+    const s = this.map.getSize(), a = this.toXY(this.map.containerPointToLatLng([0, s.y])), b = this.toXY(this.map.containerPointToLatLng([s.x, 0]));
+    return s.x && s.y ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] : null;
   }
 
   invalidate() {
@@ -175,14 +283,16 @@ export class PlanView {
     if (!this.map) return;
     this.layer.clearLayers();
     const p = state.project;
-    if (!p) return;
+    if (!p || !state.holesVisible()) return;
+    // Hundreds of close-spaced holes would hide the map under their names, so those names wait until they fit.
+    const named = this.namesFit();
     const ref = state.holeField;
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
-    for (const c of p.collars) {
-      const path = state.paths.get(c.holeId);
+    for (const c of state.shownCollars()) {
+      const path = state.paths.get(c.holeId), gc = c.team === 'gc';
       if (!path) continue;
-      const sel = c.holeId === state.selectedHole;
+      const sel = state.holeSel(c.holeId);
       // Trace (projected)
       const pts: L.LatLng[] = [];
       for (let i = 0; i < path.md.length; i += Math.max(1, Math.floor(path.md.length / 60))) pts.push(this.toLL(path.x[i], path.y[i]));
@@ -195,14 +305,16 @@ export class PlanView {
           // Coloured intervals, merged where colour is unchanged
           const rows = state.rowsFor(ref, c.holeId);
           let run: L.LatLng[] = [];
-          let runCol = '';
+          let runCol = '', end = -Infinity;
           const flush = () => { if (run.length > 1 && runCol) L.polyline(run, { renderer: this.renderer, color: runCol, weight: 5, opacity: 0.95, interactive: false, lineCap: 'butt' }).addTo(this.layer); };
           for (const r of rows) {
             const col = state.colorOf(ref, r.values[f.column]);
             const hex = col ? rgbToHex(col) : '';
             const a = positionAt(path, r.from), b = positionAt(path, r.to);
-            if (hex !== runCol) { flush(); run = [this.toLL(a.x, a.y)]; runCol = hex; }
-            run.push(this.toLL(b.x, b.y));
+            if (hex !== runCol || r.from > end + 0.01) { // ground nobody sampled stays bare
+              flush(); run = [this.toLL(a.x, a.y)]; runCol = hex;
+            }
+            run.push(this.toLL(b.x, b.y)); end = r.to;
           }
           flush();
         }
@@ -211,17 +323,17 @@ export class PlanView {
       const col = ref ? state.colorOf(ref, v) : null;
       const m = L.circleMarker(this.toLL(c.x, c.y), {
         renderer: this.renderer,
-        radius: sel ? 8 : 5,
+        radius: sel ? 8 : gc ? 3.5 : 5,
         color: sel ? cssVar('--c-hl') : cssVar('--c-collar-edge'),
-        weight: sel ? 4 : 1.2,
+        weight: sel ? 4 : gc ? 0.8 : 1.2,
         fillColor: col ? rgbToHex(col) : '#9aa4b2',
         fillOpacity: 1,
       });
       const valTxt = v === null ? 'no data' : typeof v === 'number' ? `${f?.kind === 'numeric' ? 'best 10 m: ' : ''}${v.toFixed(3)} ${f?.unit ?? ''}` : v;
-      m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${c.depth} m · az ${c.azimuth ?? '–'} / dip ${c.dip ?? '–'}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
-      m.on('click', (e) => { if (this.isDrawing) return; L.DomEvent.stop(e); state.select(c.holeId); });
+      m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${esc(c.depth)} m · az ${esc(c.azimuth ?? '–')} / dip ${esc(c.dip ?? '–')}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
+      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
-      if (state.showLabels) {
+      if (state.showLabels && (named(c) || sel)) {
         L.marker(this.toLL(c.x, c.y), {
           icon: L.divIcon({ className: 'hole-label' + (sel ? ' sel' : ''), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
           interactive: false,
@@ -231,20 +343,181 @@ export class PlanView {
     }
   }
 
+  /** Which names to write: exploration holes always, grade control holes once they are far enough apart on screen. */
+  private namesFit(): (c: { team?: Team; x: number; y: number }) => boolean {
+    if (!this.map || !this.fitted || !state.teamCount('gc')) return (c) => c.team !== 'gc';
+    const o = state.project!.collars[0], s = state.holeSpacing('gc'), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
+    this.gcNames = px > 55;
+    return (c) => c.team !== 'gc' || (this.gcNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
+  }
+  private gcNames = false;
+
+  /** Width of one block on screen; 0 before the map has a position. */
+  private blockPx(g: GridDef): number {
+    if (!this.map || !this.fitted) return 0;
+    return this.map.latLngToContainerPoint(this.toLL(g.ox, g.oy)).distanceTo(this.map.latLngToContainerPoint(this.toLL(g.ox + g.dx, g.oy)));
+  }
+
+  /** Blocks of the shown model at the level picked on the ladder. */
+  private drawBlocks() {
+    this.blockLayer.clearLayers();
+    const m = state.activeModel();
+    if (!this.map || !m || !m.visible || !m.result || !m.meta) return;
+    this.blockLines = this.blockPx(m.result.grid) >= 9;
+    const im = levelImage(m, state.mapRl, this.blockLines);
+    if (!im) return;
+    const b = im.bounds;
+    new GroundImage(im.url, this.corners(b), { pane: 'blocks', opacity: 0.88, interactive: false, className: this.blockLines ? '' : 'block-image' }).addTo(this.blockLayer);
+  }
+
+  private drawAreas() {
+    this.areaLayer.clearLayers();
+    if (!this.map) return;
+    state.areas.forEach((a, i) => {
+      if (a.hidden) return;
+      const here = !state.picked || !!areaRange(a, state.picked); // an area above or below the picked level is only a faint dashed line
+      const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
+      const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'area', id: a.id }, e.originalEvent.shiftKey); };
+      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (on ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      // A wide unseen edge makes the outline easy to click without covering the holes inside it.
+      L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
+      const [x, y] = labelPoint(a.outline);
+      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: `area-label${here ? '' : ' away'}`, html: `<span>${esc(a.name)}<small>${esc(here ? state.digName(i) : `RL ${r2(a.lo!)} to ${r2(a.hi!)}`)}</small></span>`, iconSize: [0, 0] }), keyboard: false, bubblingMouseEvents: true }).on('click', pick).addTo(this.areaLayer);
+    });
+  }
+
+  private drawPlanned() {
+    this.plannedLayer.clearLayers();
+    if (!this.map || !state.showPlanned) return;
+    const editable = state.tool === 'plan', labels = state.planned.length <= 150;
+    for (const p of state.planned) {
+      const sel = p.id === state.selectedPlanned || state.isTarget('planned', p.id);
+      const toe = plannedToe(p);
+      const trace = Math.hypot(toe[0] - p.x, toe[1] - p.y) > 0.5 ? L.polyline([this.toLL(p.x, p.y), this.toLL(toe[0], toe[1])], { pane: 'areas', color: p.color, weight: 2.5, dashArray: '5 4', interactive: false }).addTo(this.plannedLayer) : null;
+      const m = L.marker(this.toLL(p.x, p.y), {
+        draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · ${p.depth} m · dip ${p.dip} · azimuth ${p.azimuth}`,
+        icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${esc(p.color)}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+      });
+      m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.pick(sel && !e.originalEvent.shiftKey ? null : { kind: 'planned', id: p.id }, e.originalEvent.shiftKey); });
+      m.on('drag', () => {
+        const [x, y] = this.toXY(m.getLatLng());
+        this.say(`${p.name}   E ${x.toFixed(1)}   N ${y.toFixed(1)}`);
+        trace?.setLatLngs([this.toLL(x, y), this.toLL(x + toe[0] - p.x, y + toe[1] - p.y)]);
+      });
+      m.on('dragend', () => {
+        const [x, y] = this.toXY(m.getLatLng());
+        p.x = Math.round(x * 100) / 100; p.y = Math.round(y * 100) / 100;
+        state.pick({ kind: 'planned', id: p.id });
+        this.say(null);
+        state.emit('mine');
+      });
+      m.addTo(this.plannedLayer);
+    }
+  }
+
+  /** Leave the placing mode; set by the shell. */
+  onStopPlacing: () => void = () => {};
+  /** Message over the map, always with a button to get out. With nothing to say it falls back to the placing hint. */
+  private say(t: string | null, ...out: [string, () => void][]) {
+    if (!t && !this.poly && !this.isDrawing && this.onPlace && state.tool === 'plan') { t = 'Click the map to place holes.'; out = [['Done', () => this.onStopPlacing()]]; }
+    this.banner.classList.toggle('hidden', !t);
+    this.banner.replaceChildren(t ?? '', ...out.map(([label, fn]) => h('button', { class: 'btn small', onclick: fn }, label)));
+  }
+
+  /** Crosshair while a click would do something. */
+  syncCursor() {
+    if (!this.poly && !this.isDrawing) this.say(null);
+    this.mapEl.classList.toggle('placing', !!this.poly || (!!this.onPlace && state.tool === 'plan'));
+  }
+
+  // ---------- Outline drawing ----------
+  private poly: { pts: Pt[]; line: L.Polyline; dots: L.LayerGroup; done: (p: Pt[] | null) => void } | null = null;
+
+  /** Click corner by corner; Enter, double-click or a click on the first corner closes the outline. */
+  drawOutline(): Promise<Pt[] | null> {
+    this.finishOutline(true);
+    if (!this.map) return Promise.resolve(null);
+    if (this.isDrawing) this.stopDraw();
+    const map = this.map;
+    map.doubleClickZoom.disable();
+    return new Promise((done) => {
+      this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done };
+      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
+      this.syncCursor();
+    });
+  }
+
+  private addCorner(ll: L.LatLng) {
+    const d = this.poly, map = this.map;
+    if (!d || !map) return;
+    const px = map.latLngToContainerPoint(ll);
+    const near = (q: Pt) => map.latLngToContainerPoint(this.toLL(q[0], q[1])).distanceTo(px);
+    if (d.pts.length >= 3 && near(d.pts[0]) < 12) { this.finishOutline(false); return; }
+    if (d.pts.length && near(d.pts[d.pts.length - 1]) < 4) return; // second click of a double-click
+    const [x, y] = this.toXY(ll);
+    d.pts.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
+    L.circleMarker(ll, { pane: 'areas', radius: d.pts.length === 1 ? 7 : 4, color: cssVar('--c-area'), fillColor: cssVar('--bg-2'), fillOpacity: 1, weight: 2, interactive: false }).addTo(d.dots);
+    d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
+  }
+
+  /** Take back the last corner. */
+  private dropCorner() {
+    const d = this.poly, last = d?.dots.getLayers().pop();
+    if (!d || !last) return;
+    d.pts.pop();
+    d.dots.removeLayer(last);
+    d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
+  }
+
+  /** Everything shown on the map that the box takes. */
+  private boxSelect(b: Box) {
+    const map = this.map, p = state.project;
+    if (!map || !p) return;
+    const at = (x: number, y: number): [number, number] => { const q = map.latLngToContainerPoint(this.toLL(x, y)); return [q.x, q.y]; };
+    const out: Target[] = [];
+    for (const c of state.shownCollars()) {
+      const t = state.paths.get(c.holeId), n = t ? t.md.length - 1 : 0;
+      // A hole is taken whole by its collar; a right-to-left box also takes holes whose trace it crosses.
+      if (boxTakes(b, b.touch && t ? [at(c.x, c.y), at(t.x[n >> 1], t.y[n >> 1]), at(t.x[n], t.y[n])] : [at(c.x, c.y)])) out.push({ kind: 'hole', id: c.holeId });
+    }
+    if (state.showPlanned) for (const q of state.planned) if (boxTakes(b, [at(q.x, q.y)])) out.push({ kind: 'planned', id: q.id });
+    for (const a of state.shownAreas) if (boxTakes(b, [...a.outline, a.outline[0]].map(([x, y]) => at(x, y)))) out.push({ kind: 'area', id: a.id });
+    if (state.section && boxTakes(b, this.sectionEnds(state.section).map(([x, y]) => at(x, y)))) out.push({ kind: 'section' });
+    state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out);
+  }
+
+  /** A click means something else while drawing or placing. */
+  busy(): boolean { return this.isDrawing || !!this.poly || (state.tool === 'plan' && !!this.onPlace); }
+
+  private finishOutline(cancel: boolean) {
+    const d = this.poly;
+    if (!d) return;
+    if (!cancel && d.pts.length < 3) { toast('An area needs at least three corners', 'error'); return; }
+    if (!cancel && selfIntersects(d.pts)) { toast('The outline crosses itself. Press Esc and draw it again.', 'error', 6000); return; }
+    d.line.remove(); d.dots.remove();
+    this.poly = null;
+    this.map?.doubleClickZoom.enable();
+    this.say(null);
+    this.syncCursor();
+    d.done(cancel ? null : d.pts);
+  }
+
   drawSection() {
-    this.syncSectionUi();
+    this.onDrawing();
     if (!this.map) return;
     this.sectionLayer.clearLayers();
     const s = state.section;
     if (!s) return;
-    const col = cssVar('--c-section');
+    const on = state.isTarget('section'), col = cssVar(on ? '--c-hl' : '--c-section');
+    const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'section' }, e.originalEvent.shiftKey); };
     const poly = L.polygon(this.sectionCorners(s), { renderer: this.renderer, color: col, weight: 1, dashArray: '4 4', fillOpacity: 0.07, interactive: false }).addTo(this.sectionLayer);
     const [p1, p2] = this.sectionEnds(s);
-    const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: 2, interactive: false }).addTo(this.sectionLayer);
+    const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: on ? 3.5 : 2, interactive: false }).addTo(this.sectionLayer);
+    const grab = L.polyline(line.getLatLngs() as L.LatLng[], { renderer: this.renderer, weight: 14, opacity: 0.001 }).on('click', pick).addTo(this.sectionLayer).bringToBack();
     const lab = (x: number, y: number, t: string) => L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'section-label', html: t, iconSize: [0, 0], iconAnchor: [-8, 18] }), interactive: false, keyboard: false }).addTo(this.sectionLayer);
     const labA = lab(p1[0], p1[1], 'A');
     const labB = lab(p2[0], p2[1], "A'");
-    const handle = (kind: 'end' | 'side' | 'move', title: string) => L.marker([0, 0], { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle ${kind === 'end' ? '' : kind}`, iconSize: kind === 'side' ? [12, 12] : [14, 14] }) }).addTo(this.sectionLayer);
+    const handle = (kind: 'end' | 'side' | 'move', title: string) => L.marker([0, 0], { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle ${kind === 'end' ? '' : kind}`, iconSize: kind === 'side' ? [12, 12] : [14, 14] }) }).on('click', pick).addTo(this.sectionLayer);
     const hA = handle('end', 'Drag to move this end (changes length and direction)');
     const hB = handle('end', 'Drag to move this end (changes length and direction)');
     const hW1 = handle('side', 'Drag to make the section corridor wider or narrower');
@@ -256,6 +529,7 @@ export class PlanView {
       const vx = Math.cos(ang), vy = -Math.sin(ang);
       poly.setLatLngs(this.sectionCorners(cur));
       line.setLatLngs([this.toLL(a[0], a[1]), this.toLL(b[0], b[1])]);
+      grab.setLatLngs([this.toLL(a[0], a[1]), this.toLL(b[0], b[1])]);
       labA.setLatLng(this.toLL(a[0], a[1]));
       labB.setLatLng(this.toLL(b[0], b[1]));
       const set = (m: L.Marker, x: number, y: number) => { if (m !== skip) m.setLatLng(this.toLL(x, y)); };
@@ -264,7 +538,7 @@ export class PlanView {
       set(hW1, cur.cx + vx * cur.halfWidth, cur.cy + vy * cur.halfWidth);
       set(hW2, cur.cx - vx * cur.halfWidth, cur.cy - vy * cur.halfWidth);
       set(hM, cur.cx, cur.cy);
-      this.syncSectionUi();
+      this.onDrawing();
     };
     place(s);
     const fromEnds = (a: [number, number], b: [number, number]) => {
@@ -278,7 +552,7 @@ export class PlanView {
         state.section = fn(x, y);
         place(state.section!, m);
       });
-      m.on('dragend', () => state.emit('section'));
+      m.on('dragend', () => { state.emit('section'); state.pick({ kind: 'section' }); });
     };
     onDrag(hA, (x, y) => fromEnds([x, y], this.sectionEnds(state.section!)[1]));
     onDrag(hB, (x, y) => fromEnds(this.sectionEnds(state.section!)[0], [x, y]));
@@ -311,24 +585,23 @@ export class PlanView {
     ].map(([x, y]) => this.toLL(x, y));
   }
 
-  private syncSectionUi() {
-    const s = state.section;
-    this.clearBtn.classList.toggle('hidden', !s);
-    this.sectionInfo.textContent = s ? `Section ${Math.round(s.halfLength * 2)} m long · ${Math.round(s.halfWidth * 2)} m wide · az ${Math.round(s.azimuth)}°` : '';
-    if (!this.isDrawing) this.drawBtn.textContent = s ? '✎ Redraw section' : '✎ Draw section';
-  }
-
   // ---------- Press-and-drag drawing ----------
   private isDrawing = false;
+  private keysBound = false;
   private dragStart: L.LatLng | null = null;
   private preview: L.Polyline | null = null;
 
-  private startDraw() {
+  get drawing(): boolean { return this.isDrawing; }
+
+  get outlining(): boolean { return !!this.poly; }
+
+  startDraw() {
     if (!this.map) return;
     if (this.isDrawing) { this.stopDraw(); return; }
+    this.finishOutline(true);
     this.isDrawing = true;
-    this.drawBtn.classList.add('active');
-    this.drawBtn.textContent = 'Click and drag across the map… (Esc to cancel)';
+    this.say('Press and drag across the map to draw the section line.', ['Cancel', () => this.stopDraw()]);
+    this.onDrawing();
     this.mapEl.style.cursor = 'crosshair';
     this.map.dragging.disable();
   }
@@ -338,15 +611,14 @@ export class PlanView {
     this.dragStart = null;
     this.preview?.remove();
     this.preview = null;
-    this.drawBtn.classList.remove('active');
+    this.say(null);
     this.mapEl.style.cursor = '';
-    this.map?.dragging.enable();
-    this.syncSectionUi();
+    this.onDrawing();
   }
 
   private bindDrawing(map: L.Map) {
     map.on('mousedown', (e: L.LeafletMouseEvent) => {
-      if (!this.isDrawing) return;
+      if (!this.isDrawing || e.originalEvent.button !== 0) return;
       this.dragStart = e.latlng;
       this.preview = L.polyline([e.latlng, e.latlng], { renderer: this.renderer, color: cssVar('--c-section'), weight: 2, dashArray: '6 4', interactive: false }).addTo(map);
     });
@@ -364,12 +636,29 @@ export class PlanView {
       if (!base) return;
       state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
       state.emit('section');
-      toast('Section drawn. Drag the square handles to change its width, the round ones to change its ends. View it in Section / Level.', 'ok', 6000);
+      state.pick({ kind: 'section' });
+      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab.', 'ok', 6000);
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.isDrawing) this.stopDraw(); });
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      if (this.isDrawing) return;
+      if (this.poly) { this.addCorner(e.latlng); return; }
+      if (state.tool === 'plan' && this.onPlace) { const [x, y] = this.toXY(e.latlng); this.onPlace(Math.round(x * 100) / 100, Math.round(y * 100) / 100); }
+      else if ((state.target || state.selectedHole) && !e.originalEvent.shiftKey) state.setTargets([]);
+    });
+    map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= 3) this.finishOutline(false); });
+    map.on('mousemove', (e: L.LeafletMouseEvent) => {
+      if (this.poly?.pts.length) this.poly.line.setLatLngs([...this.poly.pts.map((q) => this.toLL(q[0], q[1])), e.latlng]);
+    });
+    if (this.keysBound) return;
+    this.keysBound = true;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { if (this.isDrawing) this.stopDraw(); if (this.poly) this.finishOutline(true); }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && this.poly) this.dropCorner();
+      if (e.key === 'Enter' && this.poly) { e.preventDefault(); this.finishOutline(false); }
+    });
   }
 }
 
-function esc(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+function esc(s: string | number): string {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }

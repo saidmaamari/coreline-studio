@@ -1,5 +1,7 @@
 // Modelling engine: runs inside a Web Worker (falls back to main thread).
 // All maths is on typed arrays to keep memory low; no GPU needed.
+import { fromGrid, toGrid } from '../core/grid';
+import { buildImplicit } from './implicit';
 
 export interface GridDef {
   ox: number; // centre of first block
@@ -11,6 +13,8 @@ export interface GridDef {
   dx: number;
   dy: number;
   dz: number;
+  /** Degrees the grid is turned clockwise from north about the centre of its first block (azimuth of its Y axis). Positions come from core/grid. */
+  rot?: number;
 }
 
 export interface Aniso {
@@ -39,14 +43,25 @@ export interface ModelRequest {
   values: Float32Array; // grade value, or category index for geology
   categories: string[]; // geology only
   grid: GridDef;
-  aniso: Aniso;
+  /** Direction of continuity; null = found from the samples (grade only). */
+  aniso: Aniso | null;
   neighbours: number;
+  /** Most samples one hole may give a block, so neighbouring holes always have a say. */
+  perHole?: number;
   power: number;
-  maxDist: number; // max extrapolation distance (major-axis metres)
+  maxDist: number; // farthest a block may be from a sample, in true metres
   topCut: number | null;
   surface: Float32Array | null; // nx*ny topography heights (mask above)
   isoLevels: number[]; // grade shells
   smooth: number; // smoothing iterations for meshes
+  /** Geology only: 'implicit' = smooth signed-distance surfaces (default), 'indicator' = classic probability model. */
+  geoMethod?: 'implicit' | 'indicator';
+  /** Hole index per sample, ordered down each hole: finds contacts, and limits samples per hole. */
+  hole?: Int32Array;
+  /** Implicit only: how much the contact surfaces may relax (0.02 tight to 0.3 very smooth). */
+  contactSmoothing?: number;
+  /** Implicit only: kernel support as a multiple of the max reach (bigger = smoother between holes). */
+  implicitReach?: number;
 }
 
 export interface MeshData {
@@ -64,6 +79,8 @@ export interface ModelResult {
   elapsedMs: number;
   categories: string[];
   proportions: number[]; // geology: block fraction per category
+  /** Direction of continuity used. */
+  aniso?: Aniso;
 }
 
 type Progress = (pct: number, msg: string) => void;
@@ -140,7 +157,7 @@ class SpatialIndex {
   }
 
   /** Fill idx/d2 with up to k nearest within maxD. Returns count found (sorted by distance). */
-  knn(x: number, y: number, z: number, k: number, maxD: number, idx: Int32Array, d2: Float64Array): number {
+  knn(x: number, y: number, z: number, k: number, maxD: number, idx: Int32Array, d2: Float64Array, hole: Int32Array | null = null, perHole = 0, skip = -1): number {
     const cx = Math.floor((x - this.minX) / this.cs), cy = Math.floor((y - this.minY) / this.cs), cz = Math.floor((z - this.minZ) / this.cs);
     let found = 0;
     const maxD2 = maxD * maxD;
@@ -158,7 +175,6 @@ class SpatialIndex {
       const y0 = Math.max(0, cy - r), y1 = Math.min(this.by - 1, cy + r);
       const x0 = Math.max(0, cx - r), x1 = Math.min(this.bx - 1, cx + r);
       if (z0 > z1 || y0 > y1 || x0 > x1) {
-        if (cx - r > this.bx && cy - r > this.by && cz - r > this.bz) break;
         continue;
       }
       for (let iz = z0; iz <= z1; iz++) {
@@ -173,6 +189,19 @@ class SpatialIndex {
               const dx = pts[i * 3] - x, dy = pts[i * 3 + 1] - y, dz = pts[i * 3 + 2] - z;
               const dd = dx * dx + dy * dy + dz * dz;
               if (dd > maxD2) continue;
+              if (hole) {
+                const h = hole[i];
+                if (h === skip) continue;
+                if (found === k && dd >= d2[k - 1]) continue;
+                // A hole at its limit can only swap its own farthest sample for a nearer one.
+                let same = 0, far = -1;
+                for (let q = 0; q < found; q++) if (hole[idx[q]] === h) { same++; far = q; }
+                if (same >= perHole) {
+                  if (dd >= d2[far]) continue;
+                  for (let q = far; q < found - 1; q++) { d2[q] = d2[q + 1]; idx[q] = idx[q + 1]; }
+                  found--;
+                }
+              }
               if (found < k) {
                 let j = found++;
                 while (j > 0 && d2[j - 1] > dd) { d2[j] = d2[j - 1]; idx[j] = idx[j - 1]; j--; }
@@ -189,6 +218,72 @@ class SpatialIndex {
     }
     return found;
   }
+}
+
+/**
+ * Direction in which grade carries on from hole to hole, found by leaving each test sample's own hole out and
+ * predicting it from the others. A direction is kept only when it predicts better than having none.
+ */
+export function fitContinuity(xs: Float64Array, ys: Float64Array, zs: Float64Array, vals: Float32Array, hole: Int32Array, reach: number, progress: (f: number) => void = () => {}): Aniso {
+  const NONE: Aniso = { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 }, n = vals.length;
+  if (n < 60 || new Set(hole).size < 6) return NONE;
+  // Capped, so a few very rich samples do not decide the direction alone.
+  const sorted = Array.from(vals).sort((a, b) => a - b), cap = sorted[Math.floor(n * 0.98)], v = Float32Array.from(vals, (q) => Math.min(q, cap));
+  let mx = 0, my = 0, mz = 0;
+  for (let i = 0; i < n; i++) { mx += xs[i] / n; my += ys[i] / n; mz += zs[i] / n; }
+  // Half of the test samples come from the richer fifth: that is where direction shows.
+  const rich = sorted[Math.floor(n * 0.8)], pick = (list: number[], m: number) => (list.length <= m ? list : Array.from({ length: m }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / m)]));
+  const hi: number[] = [], lo: number[] = [];
+  for (let i = 0; i < n; i++) (v[i] >= rich ? hi : lo).push(i);
+  const test = [...pick(hi, 450), ...pick(lo, 450)], pts = new Float64Array(n * 3), K = 12, idx = new Int32Array(K), d2 = new Float64Array(K);
+  const score = (a: Aniso): number => {
+    const T = makeTransform(a);
+    for (let i = 0; i < n; i++) T(xs[i] - mx, ys[i] - my, zs[i] - mz, pts, i * 3);
+    const index = new SpatialIndex(pts), far = reach * 2.5;
+    let err = 0;
+    for (const t of test) {
+      const f = index.knn(pts[t * 3], pts[t * 3 + 1], pts[t * 3 + 2], K, far, idx, d2, hole, 3, hole[t]);
+      let ws = 0, est = 0;
+      for (let i = 0; i < f; i++) { const w = 1 / (d2[i] + 1); ws += w; est += w * v[idx[i]]; }
+      err += (v[t] - (ws ? est / ws : sorted[n >> 1])) ** 2;
+    }
+    return err / test.length;
+  };
+  const base = score(NONE);
+  // A plane by its dip direction and dip, then the long direction inside it.
+  const R = 0.3, tried = new Map<string, { e: number; a: Aniso; dd: number; dip: number; r: number }>();
+  const look = (dd: number, dip: number, r: number) => {
+    const key = `${((dd % 360) + 360) % 360},${dip},${r}`;
+    let t = tried.get(key);
+    if (!t) { const a = planeAniso(dd, dip, 0, 1, r); tried.set(key, (t = { e: score(a), a, dd, dip, r })); }
+    return t;
+  };
+  const plan: [number, number][] = [[0, 0]];
+  for (const dip of [30, 50, 70]) for (let dd = 0; dd < 360; dd += 30) plan.push([dd, dip]);
+  for (let dd = 0; dd < 180; dd += 30) plan.push([dd, 90]);
+  let best = look(0, 0, R);
+  plan.forEach(([dd, dip], i) => { const t = look(dd, dip, R); if (t.e < best.e) best = t; progress((i / plan.length) * 0.7); });
+  for (const step of [15, 8]) for (const [a, b] of [[step, 0], [-step, 0], [0, step], [0, -step], [step, step], [-step, -step], [step, -step], [-step, step]]) { const dip = Math.max(0, Math.min(90, best.dip + b)), t = look(best.dd + a, dip, R); if (t.e < best.e) best = t; }
+  progress(0.85);
+  for (const r of [0.15, 0.2, 0.45, 0.65]) { const t = look(best.dd, best.dip, r); if (t.e < best.e) best = t; }
+  let out = best.a, e = best.e;
+  for (const semi of [0.6, 0.4]) for (let rake = 0; rake < 180; rake += 30) { const a = planeAniso(best.dd, best.dip, rake, semi, Math.min(best.r, semi)), q = score(a); if (q < e * 0.99) { e = q; out = a; } }
+  progress(1);
+  return e < base * 0.98 ? out : NONE;
+}
+
+/** Orientation from a plane (dip direction, dip) and the rake of its long axis, measured from strike. */
+export function planeAniso(dipDir: number, dip: number, rake: number, ratioSemi: number, ratioMinor: number): Aniso {
+  const D = dipDir * D2R, d = dip * D2R, r = rake * D2R;
+  const strike = [-Math.cos(D), Math.sin(D), 0], down = [Math.sin(D) * Math.cos(d), Math.cos(D) * Math.cos(d), -Math.sin(d)], normal = [Math.sin(D) * Math.sin(d), Math.cos(D) * Math.sin(d), Math.cos(d)];
+  let m = strike.map((s, i) => s * Math.cos(r) + down[i] * Math.sin(r));
+  if (m[2] > 0) m = m.map((q) => -q);
+  const azimuth = ((Math.atan2(m[0], m[1]) / D2R) + 360) % 360, plunge = Math.asin(Math.max(-1, Math.min(1, -m[2]))) / D2R;
+  const A = azimuth * D2R, P = plunge * D2R, v1 = [Math.cos(A), -Math.sin(A), 0], w2 = [Math.sin(A) * Math.sin(P), Math.cos(A) * Math.sin(P), Math.cos(P)];
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let tilt = Math.atan2(dot(normal, v1), dot(normal, w2)) / D2R;
+  if (tilt > 90) tilt -= 180; if (tilt <= -90) tilt += 180;
+  return { azimuth: Math.round(azimuth) % 360, plunge: Math.round(plunge), tilt: Math.round(tilt), ratioSemi, ratioMinor };
 }
 
 function spherical(h: number, c0: number, c: number, a: number): number {
@@ -237,7 +332,7 @@ export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: numb
   for (let ai = 1; ai <= 40; ai++) {
     const a = (maxLag * ai) / 40;
     for (let ni = 0; ni <= 20; ni++) {
-      const c0 = (gmax * ni) / 40;
+      const c0 = (gmax * ni) / 20;
       for (let si = 1; si <= 25; si++) {
         const c = (gmax * 1.2 * si) / 25;
         let err = 0;
@@ -282,11 +377,40 @@ function surfaceAt(req: ModelRequest, ix: number, iy: number): number {
   return req.surface ? req.surface[iy * req.grid.nx + ix] : Infinity;
 }
 
+/** Blocks whose centre is within reach of a sample, in true metres whatever the direction of the grade. */
+function reachOf(req: ModelRequest, g: GridDef): Uint8Array {
+  const out = new Uint8Array(g.nx * g.ny * g.nz), R = req.maxDist;
+  for (let i = 0; i < req.values.length; i++) {
+    const a = (req.xs[i] - g.ox) / g.dx, b = (req.ys[i] - g.oy) / g.dy, c = (req.zs[i] - g.oz) / g.dz;
+    for (let k = Math.max(0, Math.ceil(c - R / g.dz)); k <= Math.min(g.nz - 1, Math.floor(c + R / g.dz)); k++) for (let j = Math.max(0, Math.ceil(b - R / g.dy)); j <= Math.min(g.ny - 1, Math.floor(b + R / g.dy)); j++) {
+      const rest = R * R - ((k - c) * g.dz) ** 2 - ((j - b) * g.dy) ** 2;
+      if (rest < 0) continue;
+      const w = Math.sqrt(rest) / g.dx, i0 = Math.max(0, Math.ceil(a - w)), i1 = Math.min(g.nx - 1, Math.floor(a + w)), row = (k * g.ny + j) * g.nx;
+      if (i1 >= i0) out.fill(1, row + i0, row + i1 + 1);
+    }
+  }
+  return out;
+}
+
 export function runModel(req: ModelRequest, progress: Progress): ModelResult {
+  const g = req.grid;
+  if (!g.rot) return estimate(req, progress);
+  // On a turned grid the samples and directions are turned back instead, and the answer is turned again.
+  const xs = new Float64Array(req.xs.length), ys = new Float64Array(req.xs.length), by = (a: Aniso, d: number): Aniso => ({ ...a, azimuth: (((a.azimuth + d) % 360) + 360) % 360 });
+  for (let i = 0; i < xs.length; i++) [xs[i], ys[i]] = toGrid(g, req.xs[i], req.ys[i]);
+  const r = estimate({ ...req, xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && by(req.aniso, -g.rot) }, progress);
+  for (const { positions: p } of r.meshes) for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = fromGrid(g, p[i], p[i + 1]);
+  return { ...r, grid: g, aniso: r.aniso && by(r.aniso, g.rot) };
+}
+
+function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const t0 = performance.now();
   const g = req.grid;
   const n = req.values.length;
-  const T = makeTransform(req.aniso);
+  const hole = req.hole && req.hole.length === n ? req.hole : null;
+  progress(1, 'Finding the direction of the grade');
+  const aniso = req.aniso ?? (req.kind === 'grade' && hole ? fitContinuity(req.xs, req.ys, req.zs, req.values, hole, req.maxDist, (f) => progress(1 + Math.round(f * 3), 'Finding the direction of the grade')) : { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 });
+  const T = makeTransform(aniso);
   // Centre coordinates to keep precision
   const cx = g.ox + (g.nx * g.dx) / 2, cy = g.oy + (g.ny * g.dy) / 2, cz = g.oz + (g.nz * g.dz) / 2;
   const pts = new Float64Array(n * 3);
@@ -298,6 +422,8 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
   }
   progress(2, 'Indexing samples');
   const index = new SpatialIndex(pts);
+  const within = reachOf(req, g), search = req.maxDist / Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor));
+  const limit = hole && req.perHole ? req.perHole : 0;
   const k = Math.max(1, Math.min(64, req.neighbours));
   const idx = new Int32Array(k), d2 = new Float64Array(k);
   const total = g.nx * g.ny * g.nz;
@@ -317,11 +443,47 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
   const cov = (h: number) => (vario ? covTot - spherical(h, vario.nugget, vario.sill, vario.range) : 0);
   const pw = req.power;
   let lastPct = -1;
+  // Short axes are stretched, so the fit must look farther to join holes along them. The square root does nearly all of it for a third of the time.
+  const stretch = 1 / Math.sqrt(Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor)));
+  const implicit = req.kind === 'geology' && req.geoMethod !== 'indicator' && hole
+    ? buildImplicit(pts, vals, hole, ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3) * stretch, req.contactSmoothing ?? 0.08, progress)
+    : null;
+  const sdv = new Float64Array(Math.max(1, ncat));
+  // The implicit fields are smooth, so evaluate them on a lattice of every 2nd block and blend in between.
+  const st = implicit && total > 40000 ? 2 : 1;
+  const cnx = Math.floor((g.nx - 1) / st) + 2, cny = Math.floor((g.ny - 1) / st) + 2, cnz = Math.floor((g.nz - 1) / st) + 2;
+  let lattice: Float32Array | null = null;
+  if (implicit) {
+    lattice = new Float32Array(cnx * cny * cnz * ncat);
+    for (let kz = 0; kz < cnz; kz++) {
+      progress(45 + Math.floor((kz / cnz) * 30), 'Evaluating contact surfaces');
+      for (let ky = 0; ky < cny; ky++) for (let kx = 0; kx < cnx; kx++) {
+        T(g.ox + kx * st * g.dx - cx, g.oy + ky * st * g.dy - cy, g.oz + kz * st * g.dz - cz, q, 0);
+        implicit.evalAt(q[0], q[1], q[2], sdv);
+        const o = ((kz * cny + ky) * cnx + kx) * ncat;
+        for (let c = 0; c < ncat; c++) lattice[o + c] = sdv[c];
+      }
+    }
+  }
+  const latticeAt = (ix: number, iy: number, iz: number, out: Float64Array) => {
+    const L = lattice!;
+    const fx = ix / st, fy = iy / st, fz = iz / st;
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz);
+    const tx = fx - x0, ty = fy - y0, tz = fz - z0;
+    for (let c = 0; c < ncat; c++) out[c] = 0;
+    for (let dz = 0; dz < 2; dz++) for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const w = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty) * (dz ? tz : 1 - tz);
+      if (w === 0) continue;
+      const o = (((z0 + dz) * cny + (y0 + dy)) * cnx + (x0 + dx)) * ncat;
+      for (let c = 0; c < ncat; c++) out[c] += w * L[o + c];
+    }
+  };
+  const loopFrom = implicit ? 75 : 5, loopSpan = implicit ? 10 : 80;
 
   for (let iz = 0; iz < g.nz; iz++) {
     const z = g.oz + iz * g.dz;
-    const pct = 5 + Math.floor((iz / g.nz) * 80);
-    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : 'Classifying geology'); lastPct = pct; }
+    const pct = loopFrom + Math.floor((iz / g.nz) * loopSpan);
+    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : implicit ? 'Evaluating contact surfaces' : 'Classifying geology'); lastPct = pct; }
     for (let iy = 0; iy < g.ny; iy++) {
       const y = g.oy + iy * g.dy;
       for (let ix = 0; ix < g.nx; ix++) {
@@ -329,7 +491,9 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
         const b = (iz * g.ny + iy) * g.nx + ix;
         if (z > surfaceAt(req, ix, iy)) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
         T(x - cx, y - cy, z - cz, q, 0);
-        const f = index.knn(q[0], q[1], q[2], k, req.maxDist, idx, d2);
+        const known = within[b] === 1;
+        let f = !known ? 0 : implicit ? 1 : index.knn(q[0], q[1], q[2], k, Math.min(search, req.maxDist * 1.5), idx, d2, limit ? hole : null, limit);
+        if (known && !implicit && f < 4 && search > req.maxDist * 1.5) f = index.knn(q[0], q[1], q[2], k, search, idx, d2, limit ? hole : null, limit); // few samples nearby: look farther
         if (f === 0) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
         if (req.kind === 'grade') {
           let est = NaN;
@@ -365,6 +529,12 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
             }
           }
           out[b] = est;
+        } else if (implicit) {
+          const pb = b * ncat;
+          latticeAt(ix, iy, iz, sdv);
+          let best = 0, bp = -Infinity;
+          for (let c = 0; c < ncat; c++) { probs![pb + c] = sdv[c]; if (sdv[c] > bp) { bp = sdv[c]; best = c; } }
+          out[b] = best;
         } else {
           const pb = b * ncat;
           let ws = 0;
@@ -387,7 +557,7 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
   if (req.kind === 'grade') {
     req.isoLevels.forEach((lvl, li) => {
       progress(86 + Math.floor((li / Math.max(1, req.isoLevels.length)) * 12), `Building ${lvl} shell`);
-      for (let i = 0; i < total; i++) { const v = out[i]; field[i] = Number.isNaN(v) ? -1e9 : v - lvl; }
+      for (let i = 0; i < total; i++) { const v = out[i]; field[i] = Number.isNaN(v) ? -Infinity : v - lvl; }
       const m = surfaceNets(field, g, req.smooth);
       meshes.push({ label: String(lvl), ...m });
     });
@@ -400,9 +570,9 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
       progress(86 + Math.floor((c / ncat) * 12), `Building ${req.categories[c]} solid`);
       if (counts[c] === 0) { meshes.push({ label: req.categories[c], positions: new Float32Array(0), indices: new Uint32Array(0) }); continue; }
       for (let i = 0; i < total; i++) {
-        if (out[i] < 0) { field[i] = -1; continue; }
+        if (out[i] < 0) { field[i] = -Infinity; continue; }
         const pb = i * ncat;
-        let other = 0;
+        let other = ncat > 1 ? -Infinity : probs![pb + c] - 1; // signed distances can all be below zero
         for (let o = 0; o < ncat; o++) if (o !== c && probs![pb + o] > other) other = probs![pb + o];
         field[i] = probs![pb + c] - other;
       }
@@ -411,16 +581,16 @@ export function runModel(req: ModelRequest, progress: Progress): ModelResult {
     }
   }
   progress(100, 'Done');
-  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions };
+  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions, aniso };
 }
 
 /**
  * Naive surface nets on block-centred field (inside where f > 0). The grid is
- * padded with "outside" so solids are closed at the model boundary.
+ * padded with "nothing" (-Infinity) so solids are closed at the model boundary.
  */
 export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): { positions: Float32Array; indices: Uint32Array } {
   const { nx, ny, nz } = g;
-  const val = (i: number, j: number, k: number) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -1 : f[(k * ny + j) * nx + i]);
+  const val = (i: number, j: number, k: number) => (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz ? -Infinity : f[(k * ny + j) * nx + i]);
   // Cells span nodes (i..i+1) for i in [-1, nx-1]
   const cx = nx + 1, cy = ny + 1, cz = nz + 1;
   const cellVert = new Int32Array(cx * cy * cz).fill(-1);
@@ -436,14 +606,14 @@ export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): {
     for (const [a, b] of EDGES) {
       const va = corner[a], vb = corner[b];
       if ((va > 0) === (vb > 0)) continue;
-      const t = va / (va - vb);
+      const t = va === -Infinity || vb === -Infinity ? 0.5 : va / (va - vb); // next to nothing, the surface is the side of the block
       sx += off[a][0] + (off[b][0] - off[a][0]) * t;
       sy += off[a][1] + (off[b][1] - off[a][1]) * t;
       sz += off[a][2] + (off[b][2] - off[a][2]) * t;
       ne++;
     }
     const vi = pos.length / 3;
-    pos.push(g.ox + (i + sx / ne) * g.dx, g.oy + (j + sy / ne) * g.dy, g.oz + (k + sz / ne) * g.dz);
+    pos.push(...fromGrid(g, g.ox + (i + sx / ne) * g.dx, g.oy + (j + sy / ne) * g.dy), g.oz + (k + sz / ne) * g.dz);
     cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)] = vi;
   }
   const cellAt = (i: number, j: number, k: number) => cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)];
@@ -465,11 +635,13 @@ export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): {
   return { positions, indices };
 }
 
+/** Smooths a surface without shrinking it: every step inwards is followed by a slightly larger one outwards (Taubin). */
 function laplacian(p: Float32Array, ind: Uint32Array, iters: number) {
   const nv = p.length / 3;
   const sum = new Float64Array(nv * 3);
   const cnt = new Uint16Array(nv);
-  for (let it = 0; it < iters; it++) {
+  for (let it = 0; it < iters * 2; it++) {
+    const k = it % 2 ? -0.53 : 0.5;
     sum.fill(0);
     cnt.fill(0);
     for (let t = 0; t < ind.length; t += 3) {
@@ -481,7 +653,7 @@ function laplacian(p: Float32Array, ind: Uint32Array, iters: number) {
     }
     for (let v = 0; v < nv; v++) {
       if (!cnt[v]) continue;
-      for (let c = 0; c < 3; c++) p[v * 3 + c] = p[v * 3 + c] * 0.5 + 0.5 * (sum[v * 3 + c] / cnt[v]);
+      for (let c = 0; c < 3; c++) p[v * 3 + c] += k * (sum[v * 3 + c] / cnt[v] - p[v * 3 + c]);
     }
   }
 }
@@ -529,7 +701,7 @@ export function autoAnisotropy(xs: Float64Array, ys: Float64Array, zs: Float64Ar
   // Decluster into cells
   const cells = new Map<string, [number, number, number, number]>();
   for (let i = 0; i < n; i++) {
-    if (w[i] < thr) continue;
+    if (w[i] < thr || !(w[i] > 0)) continue; // no weight, no say: else the drill pattern itself is measured
     const key = `${Math.floor(xs[i] / cell)},${Math.floor(ys[i] / cell)},${Math.floor(zs[i] / cell)}`;
     const c = cells.get(key) ?? [0, 0, 0, 0];
     c[0] += xs[i]; c[1] += ys[i]; c[2] += zs[i]; c[3]++;
