@@ -6,7 +6,7 @@ import { groupByHole, numericStats, toNumber } from './core/intervals';
 import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type Team, type ToolKey } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
-import { saveProject } from './store/db';
+import { saveProject, storageMode } from './store/db';
 import { adopt, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { scopeOf, type Scope } from './core/inside';
@@ -122,6 +122,8 @@ class AppState {
   private listeners = new Map<AppEvent, Set<() => void>>();
   private saveTimer = 0;
   saveStatus: 'saved' | 'saving' | 'error' = 'saved';
+  /** Why the last save failed, in words for the user. */
+  saveProblem: string | null = null;
   private catIndex = new Map<string, Map<string, number>>();
 
   on(evt: AppEvent, fn: () => void): () => void {
@@ -479,11 +481,22 @@ class AppState {
     if (this.saveStatus !== 'saving') { this.saveStatus = 'saving'; this.emit('save'); }
     this.saveTimer = window.setTimeout(() => {
       this.snapshotInto(p);
-      saveProject(p)
-        .then(() => { this.saveStatus = 'saved'; })
-        .catch((e: unknown) => { console.error(e); this.saveStatus = 'error'; })
-        .finally(() => this.emit('save'));
+      void this.save(p);
     }, 600);
+  }
+
+  /** Store a project now. Never throws: a failure shows in saveStatus, and the project can still be worked on. */
+  async save(p: Project): Promise<boolean> {
+    try {
+      await saveProject(p);
+      this.saveProblem = storageMode() === 'memory' ? 'This browser blocks storage.' : null;
+    } catch (e) {
+      console.error(e);
+      this.saveProblem = e instanceof DOMException && e.name === 'QuotaExceededError' ? 'Storage for this browser is full.' : 'This browser could not store your project. Its storage may be full.';
+    }
+    this.saveStatus = this.saveProblem ? 'error' : 'saved';
+    this.emit('save');
+    return !this.saveProblem;
   }
 
   /** Copy models + view settings onto the project object before saving/exporting. */

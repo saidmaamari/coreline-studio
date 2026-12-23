@@ -5,7 +5,7 @@ import { addIntervals } from '../core/merge';
 import type { ColumnKind, Project, Team } from '../core/types';
 import { autoMap, buildCollars, buildIntervalTable, buildSurveys, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
-import { emptyProject, newId, saveProject } from '../store/db';
+import { emptyProject, newId } from '../store/db';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
@@ -196,7 +196,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
         for (const c of proj.collars) if (!(c.depth > 0)) c.depth = maxTo.get(c.holeId) ?? 0;
         if (!proj.collars.length) { toast('No collars found. A collar table (hole ID + X/Y) is required', 'error', 6000); return false; }
         state.snapshotInto(proj);
-        await saveProject(proj);
+        await state.save(proj);
         state.setProject(proj);
         state.setHolesShown(true, team); // what was just brought in must be on screen
         const issues = validateProject(proj);
