@@ -148,10 +148,26 @@ export class ThreeView {
         this.cube.turn(this.camera.matrixWorldInverse.elements);
         this.renderer!.render(this.scene, this.camera);
         this.labels!.render(this.scene, this.camera);
+        this.thinNames();
       }
     };
     loop();
     this.rebuildAll(true);
+  }
+
+  /** Hole names never pile up: the selected one first, then the nearest; a name that would cover another waits. */
+  private thinNames() {
+    const W = this.host.clientWidth, H = this.host.clientHeight, v = new THREE.Vector3();
+    const all = this.labelGroup.children.filter((o): o is CSS2DObject => o.visible && o instanceof CSS2DObject).map((o) => {
+      v.setFromMatrixPosition(o.matrixWorld).project(this.camera);
+      return { el: o.element, x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, z: v.z, w: (o.element.textContent?.length ?? 0) * 3.5 + 4, first: o.element.classList.contains('sel') };
+    }).sort((a, b) => Number(b.first) - Number(a.first) || a.z - b.z);
+    const shown: typeof all = [];
+    for (const a of all) {
+      const free = !shown.some((b) => Math.abs(a.y - b.y) < 14 && Math.abs(a.x - b.x) < a.w + b.w);
+      if (free) shown.push(a);
+      a.el.style.visibility = free ? '' : 'hidden';
+    }
   }
 
   activate() {

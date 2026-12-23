@@ -5,7 +5,8 @@ initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
 import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
 import { state, type ModelEntry } from './state';
-import { clear, download, h, modal, pickFiles, toast } from './ui/dom';
+import { ask, clear, download, h, modal, pickFiles, toast } from './ui/dom';
+import { heroArt } from './ui/hero';
 import { bindDeleteKeys } from './ui/remove';
 import { openImport, pickTables } from './ui/importer';
 import { importLayerFiles, isLayerFile, pickLayerFiles, pickReserve } from './ui/layersPanel';
@@ -64,7 +65,7 @@ const projectBtn = h('button', { class: 'project-btn project-only', title: 'Swit
   { label: 'Open a project file', icon: 'importData', run: () => void openProjectFile() },
   { label: 'Save to a file', hint: 'Everything, to open on any computer', icon: 'save', run: () => exportProject() },
   { label: 'Project settings', icon: 'settings', run: () => settings() },
-]) }, projectTitle, h('span', { class: 'pt-caret', 'aria-hidden': 'true' }, '▾'));
+]) }, projectTitle, icon('down', 12));
 
 const GITHUB_URL = 'https://github.com/saidmaamari/coreline-studio';
 
@@ -104,10 +105,10 @@ function themeButton(): HTMLButtonElement {
     light: '<circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></g>',
     dark: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" fill="currentColor"/>',
   };
-  const b = h('button', { class: 'btn small theme-btn' });
+  const b = h('button', { class: 'icon-btn theme-btn' });
   const sync = () => {
     const p = themePref();
-    b.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">${paths[p]}</svg><span>${text[p]}</span>`;
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">${paths[p]}</svg>`;
     b.title = `Theme: ${text[p]}. Click to change`;
     b.setAttribute('aria-label', `Theme: ${text[p]}`);
   };
@@ -235,7 +236,7 @@ const header = h('header', { class: 'topbar' },
   h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
   supportButton(),
   themeButton(),
-  tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 24)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
+  tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 22)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
 );
 
 const tree = new LayerTree({
@@ -259,6 +260,17 @@ plan.onStopPlacing = () => host.setPlacing(false);
 plan.onDrawing = () => ribbon.sync();
 section.onDraw = () => { setView('map'); setTimeout(() => plan.startDraw(), 60); };
 looks.names = looks.names;
+
+// The layer panel can be put away for more room; on a small screen it starts that way.
+const layersBtn = tip(h('button', { class: 'icon-btn panel-toggle', onclick: () => showLayers(document.body.classList.contains('layers-off')) }, icon('panel', 20)), 'Layers', 'Show or hide the layer panel.');
+function showLayers(on: boolean, keep = true) {
+  document.body.classList.toggle('layers-off', !on);
+  layersBtn.setAttribute('aria-pressed', String(on));
+  if (keep) { try { localStorage.setItem('cs.layers', on ? '1' : '0'); } catch { /* storage may be blocked */ } }
+  if (state.project && !layout.shown) requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
+}
+tabBar.append(layersBtn);
+{ let kept: string | null = null; try { kept = localStorage.getItem('cs.layers'); } catch { /* storage may be blocked */ } showLayers(kept ? kept === '1' : innerWidth > 900, false); }
 
 for (const v of VIEWS) {
   viewHost.append(v.el);
@@ -414,35 +426,45 @@ async function renderWelcome() {
   welcome.append(
     h('div', { class: 'welcome-card' },
       h('div', { class: 'welcome-hero' },
-        h('h1', null, 'Your drillholes, in 3D, in seconds.'),
-        h('p', null, 'Drop in collars, surveys, assays and logging. See holes on the map, in 3D and on sections, calculate intercepts, and build an indicative geology or grade model, all inside your browser.'),
-        h('ul', { class: 'promise' },
-          h('li', null, h('b', null, 'No upload. '), 'Files are read on this computer and never leave it.'),
-          h('li', null, h('b', null, 'No login. '), 'Projects are kept in this browser; export a project file any time.'),
-          h('li', null, h('b', null, 'Works offline. '), 'Basemaps are optional and off by default.'),
-          h('li', null, h('b', null, 'Open source. '), 'The code is free to read and reuse on ', h('a', { href: GITHUB_URL, target: '_blank', rel: 'noopener' }, 'GitHub'), '.'),
+        h('div', null,
+          h('h1', null, 'Your drillholes, in\u00a03D, in\u00a0seconds.'),
+          h('p', { class: 'lead' }, 'Drop in collars, surveys, assays and logging. See them on a map, in 3D and on sections, calculate intercepts, and build an indicative geology or grade model.'),
+          h('div', { class: 'btn-row big' },
+            h('button', { class: 'btn primary', onclick: () => openImport() }, 'Import my data'),
+            h('button', { class: 'btn', onclick: () => void loadDemo() }, 'Explore the demo project'),
+            h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open a project file'),
+          ),
+          h('p', { class: 'drop-hint' }, 'Or drop your files anywhere on this page.'),
+          h('ul', { class: 'promise' },
+            h('li', null, h('b', null, 'No upload'), 'Files are read on this computer and never leave it.'),
+            h('li', null, h('b', null, 'No login'), 'Projects are kept in this browser. Save one to a file any time.'),
+            h('li', null, h('b', null, 'Works offline'), 'Online maps are optional and off by default.'),
+            h('li', null, h('b', null, 'Open source'), 'The code is free to read and reuse.'),
+          ),
         ),
-        h('div', { class: 'btn-row big' },
-          h('button', { class: 'btn primary', onclick: () => openImport() }, 'Import my data'),
-          h('button', { class: 'btn', onclick: () => void loadDemo() }, 'Explore the demo project'),
-          h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open a project file'),
-        ),
-        welcomeFooter(),
+        heroArt(),
       ),
-      list.length ? h('div', { class: 'recent' }, h('h3', null, 'Recent projects on this computer'), ...list.slice(0, 8).map((s) =>
-        h('div', { class: 'recent-row' },
-          h('button', { class: 'link', onclick: () => void openProject(s.id) }, s.name),
-          h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleDateString()}`),
-          h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); void renderWelcome(); } } }, '🗑'),
-        ))) : null,
+      list.length ? h('div', { class: 'recent' }, h('h3', null, 'Recent projects on this computer'), h('div', { class: 'recent-grid' }, ...list.slice(0, 8).map((s) => projectCard(s, () => void openProject(s.id), () => void renderWelcome())))) : null,
+      welcomeFooter(),
     ),
   );
+}
+
+/** One saved project: open it, or delete it after a question. */
+function projectCard(s: Awaited<ReturnType<typeof listProjects>>[number], open: () => void, gone: () => void): HTMLElement {
+  return h('div', { class: 'recent-card' },
+    h('button', { class: 'recent-open', onclick: open }, h('b', { title: s.name }, s.name), h('span', { class: 'hint' }, `${s.holes} holes, ${new Date(s.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`)),
+    h('button', { class: 'icon-btn', title: 'Delete', 'aria-label': `Delete ${s.name}`, onclick: async () => {
+      if (!(await ask('Delete this project?', `"${s.name}" will be removed from this browser. This cannot be undone.`, 'Delete project'))) return;
+      await deleteProject(s.id);
+      gone();
+    } }, icon('trash', 16)));
 }
 
 function welcomeFooter(): HTMLElement {
   const gh = h('a', { class: 'foot-link', href: GITHUB_URL, target: '_blank', rel: 'noopener' });
   gh.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Open source on GitHub</span>';
-  return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, '☕ Support the project'));
+  return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, 'Support the project'));
 }
 
 async function loadDemo() {
@@ -493,11 +515,7 @@ async function openProjectFile() {
 async function showProjects() {
   const list = await listProjects();
   const body = h('div', { class: 'proj-list' },
-    ...list.map((s) => h('div', { class: 'recent-row' },
-      h('button', { class: 'link', onclick: () => { void openProject(s.id); close(); } }, s.name),
-      h('span', { class: 'hint' }, `${s.holes} holes · ${new Date(s.updated).toLocaleString()}`),
-      h('button', { class: 'icon-btn', title: 'Delete', onclick: async () => { if (confirm(`Delete "${s.name}" from this browser?`)) { await deleteProject(s.id); close(); if (state.project?.id === s.id) state.setProject(null); void showProjects(); } } }, '🗑'),
-    )),
+    ...list.map((s) => projectCard(s, () => { void openProject(s.id); close(); }, () => { close(); if (state.project?.id === s.id) state.setProject(null); void showProjects(); })),
     list.length ? null : h('div', { class: 'hint' }, 'No saved projects yet.'),
   );
   const close = modal('Projects on this computer', body, [

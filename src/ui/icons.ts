@@ -101,6 +101,7 @@ const P = {
   lines: '<path class="f4 o" d="M2 13c0-5 6-8 14-8s14 3 14 8c0 7-7 14-14 14S2 20 2 13z"/><path class="f3 o" d="M5.5 14c0-3.5 4.5-6 10.5-6s10.5 2.5 10.5 6c0 5-5 10-10.5 10S5.5 19 5.5 14z"/><path class="f2 o" d="M9 15c0-2.3 3-4 7-4s7 1.7 7 4-3.5 6-7 6-7-3.7-7-6z"/><path class="f1 o" d="M12.5 15.8c0-1 1.5-1.8 3.5-1.8s3.5.8 3.5 1.8-1.7 2.7-3.5 2.7-3.5-1.7-3.5-2.7z"/>',
   // Small controls stay plain strokes
   up: '<path class="s ctl" d="M8 20l8-8 8 8"/>', down: '<path class="s ctl" d="M8 12l8 8 8-8"/>', right: '<path class="s ctl" d="M12 8l8 8-8 8"/>',
+  left: '<path class="s ctl" d="M20 8l-8 8 8 8"/>', download: '<path class="s ctl" d="M16 5v15M9.5 14l6.5 6.5 6.5-6.5M6 26.5h20"/>', upload: '<path class="s ctl" d="M16 21V6M9.5 12L16 5.5l6.5 6.5M6 26.5h20"/>', turn: '<path class="s ctl" d="M25.5 16a9.5 9.5 0 1 1-3-6.9M23.5 4v5.5H18"/>', undo: '<path class="s ctl" d="M6.5 16a9.5 9.5 0 1 0 3-6.9M8.5 4v5.5H14"/>', play: '<path class="s ctl" d="M10.5 7l14 9-14 9z"/>', check: '<path class="s ctl" d="M7 17l6 6L25.5 9.5"/>',
   plus: '<path class="s ctl" d="M16 7v18M7 16h18"/>', minus: '<path class="s ctl" d="M7 16h18"/>', close: '<path class="s ctl" d="M8 8l16 16M24 8L8 24"/>', pen: '<path class="s ctl" d="M7 25l1.3-5L21 7.3l3.7 3.7L12 23.7z"/>', trash: '<path class="s ctl" d="M7 9.5h18M12 9V6h8v3M9.5 9.5L11 26h10l1.5-16.5"/>', panel: '<path class="f1 o" d="M3 5h26v22H3z"/><path class="f4 o" d="M3 5h8v22H3z"/>',
 } as const;
 export type IconName = keyof typeof P;

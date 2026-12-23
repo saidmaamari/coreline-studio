@@ -53,8 +53,9 @@ export function openSettings(done: () => void, start: Page = 'project') {
   const nav = h('div', { class: 'set-nav', role: 'tablist' }), host = h('div', { class: 'set-page' });
   const go = (k: Page) => { nav.replaceChildren(...(Object.keys(pages) as Page[]).map((q) => h('button', { class: q === k ? 'active' : '', role: 'tab', 'aria-selected': String(q === k), onclick: () => go(q) }, pages[q].label))); host.replaceChildren(pages[k].el); };
   preview(); go(start);
+  const putBack = () => { setThemePref(theme0); looks.names = names0; };
   modal('Project settings', h('div', { class: 'set-body' }, nav, host), [
-    { label: 'Cancel', onClick: () => { setThemePref(theme0); looks.names = names0; } },
+    { label: 'Cancel', onClick: () => putBack() },
     { label: 'Save', primary: true, onClick: () => {
       if (!(b.height > 0) || !(b.flitches >= 1) || b.flitches > 20) { go('levels'); toast('Bench height must be above 0, with 1 to 20 flitches', 'error'); return false; }
       p.name = name.trim() || p.name;
@@ -69,5 +70,5 @@ export function openSettings(done: () => void, start: Page = 'project') {
       done();
       return true;
     } },
-  ]);
+  ], false, putBack);
 }

@@ -11,6 +11,7 @@ import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
 import { openBlockImport } from './blockImport';
 import { download, h, modal, pickFiles, select, toast } from './dom';
+import { icon } from './icons';
 
 interface Item { raw: RawTable; map: TableMapping; file: File }
 
@@ -110,7 +111,7 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
         h('span', { class: 'spacer' }),
         h('label', { class: 'inline' }, 'Use as', kindSel),
         ['assay', 'lithology', 'interval'].includes(map.kind) ? nameIn : null,
-        h('button', { class: 'icon-btn', title: 'Remove', onclick: () => { items.splice(idx, 1); render(); } }, '✕'),
+        h('button', { class: 'icon-btn', title: 'Remove', onclick: () => { items.splice(idx, 1); render(); } }, icon('close', 14)),
       ),
       map.kind === 'ignore' ? null : fields,
       dataCols,

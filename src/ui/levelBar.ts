@@ -65,7 +65,7 @@ export class LevelBar {
     this.value.append(h('span', { class: 'swatch', style: `background:${mat.colors[i]}` }), `${mat.names[i]}, ${fmt(v)} ${m.meta.unit}`);
   }
 
-  setLevels(on: boolean) { this.host.classList.toggle('hidden', !on); }
+  setLevels(on: boolean) { this.host.classList.toggle('hidden', !on); this.el.classList.toggle('hidden', !on); }
 
   move(dir: 1 | -1) {
     const b = state.benching, f = flitchHeight(b), full = state.fullRange(), p = state.picked;

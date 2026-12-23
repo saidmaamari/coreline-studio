@@ -78,7 +78,7 @@ export class SectionView {
     const s = state.section;
     const c = this.controls;
     c.replaceChildren();
-    const modeSel = h('select', null, h('option', { value: 'section', selected: this.mode === 'section' }, 'Cross-section'), h('option', { value: 'level', selected: this.mode === 'level' }, 'Level plan'));
+    const modeSel = h('select', { 'aria-label': 'Kind of section' }, h('option', { value: 'section', selected: this.mode === 'section' }, 'Cross-section'), h('option', { value: 'level', selected: this.mode === 'level' }, 'Level plan'));
     modeSel.addEventListener('change', () => { this.mode = modeSel.value as Mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     c.append(modeSel);
     if (this.mode === 'section' && s) {
@@ -88,12 +88,12 @@ export class SectionView {
       const step = (dir: number) => upd({ cx: s.cx + Math.cos(a) * spacing * dir, cy: s.cy - Math.sin(a) * spacing * dir });
       c.append(
         h('label', { class: 'inline' }, 'Azimuth', numInput(Math.round(s.azimuth), (v) => upd({ azimuth: ((v % 360) + 360) % 360 }), { style: 'width:64px' })),
-        h('button', { class: 'btn small', title: 'Rotate 90°', onclick: () => upd({ azimuth: (s.azimuth + 90) % 360 }) }, '⟳ 90°'),
+        h('button', { class: 'btn small', title: 'Rotate 90°', onclick: () => upd({ azimuth: (s.azimuth + 90) % 360 }) }, icon('turn', 13), '90°'),
         h('label', { class: 'inline', title: 'Total width of the corridor; holes inside it are shown' }, 'Width', numInput(Math.round(s.halfWidth * 2), (v) => upd({ halfWidth: Math.max(1, v / 2) }), { style: 'width:60px' }), 'm'),
-        h('button', { class: 'btn small', title: `Step section ${spacing} m back`, onclick: () => step(-1) }, '◀'),
-        h('button', { class: 'btn small', title: `Step section ${spacing} m forward`, onclick: () => step(1) }, '▶'),
+        h('button', { class: 'btn small square', title: `Step section ${spacing} m back`, 'aria-label': 'Step back', onclick: () => step(-1) }, icon('left', 13)),
+        h('button', { class: 'btn small square', title: `Step section ${spacing} m forward`, 'aria-label': 'Step forward', onclick: () => step(1) }, icon('right', 13)),
       );
-      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, '✕ Clear'));
+      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, icon('trash', 13), 'Remove'));
     } else if (this.mode === 'level' && state.project) {
       c.append(h('span', { class: 'hint' }, 'Pick the level in the bar below.'));
     } else return;

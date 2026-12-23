@@ -17,6 +17,7 @@ function read(): ThemePref {
 function apply() {
   const light = pref === 'light' || (pref === 'system' && !!media?.matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#ffffff' : '#161b21');
   listeners.forEach((fn) => fn());
 }
 

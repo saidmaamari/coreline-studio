@@ -1,3 +1,5 @@
+import { icon } from './icons';
+
 type Child = Node | string | number | null | undefined | false;
 type Attrs = Record<string, string | number | boolean | null | undefined | EventListener>;
 
@@ -50,7 +52,7 @@ export function toast(msg: string, kind: 'info' | 'error' | 'ok' = 'info', ms = 
     host = h('div', { id: 'toasts' });
     document.body.append(host);
   }
-  const t: HTMLElement = h('div', { class: `toast ${kind}` }, msg, action ? h('button', { class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label) : null);
+  const t: HTMLElement = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, h('span', null, msg), action ? h('button', { class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label) : null, h('button', { class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => t.remove() }, icon('close', 12)));
   host.append(t);
   setTimeout(() => t.classList.add('show'), 10);
   setTimeout(() => {
@@ -59,38 +61,47 @@ export function toast(msg: string, kind: 'info' | 'error' | 'ok' = 'info', ms = 
   }, ms);
 }
 
-export function modal(title: string, body: Node, actions: { label: string; primary?: boolean; onClick: () => boolean | void | Promise<boolean | void> }[], wide = false): () => void {
-  const close = () => wrap.remove();
-  const footer = h(
-    'div',
-    { class: 'modal-actions' },
-    ...actions.map((a) =>
-      h(
-        'button',
-        {
-          class: a.primary ? 'btn primary' : 'btn',
-          onclick: async () => {
-            const r = await a.onClick();
-            if (r !== false) close();
-          },
-        },
-        a.label,
-      ),
-    ),
-  );
-  const wrap = h(
-    'div',
-    { class: 'modal-wrap', onmousedown: (e: Event) => { if (e.target === wrap) close(); } },
-    h('div', { class: `modal ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-      h('div', { class: 'modal-head' }, h('h2', null, title), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕')),
-      h('div', { class: 'modal-body' }, body),
-      footer,
-    ),
-  );
-  const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); } };
-  document.addEventListener('keydown', esc);
+/** `dismissed` runs when the window is left by the cross, Esc or a click outside, and not by one of its buttons. */
+export function modal(title: string, body: Node, actions: { label: string; primary?: boolean; danger?: boolean; onClick: () => boolean | void | Promise<boolean | void> }[], wide = false, dismissed?: () => void): () => void {
+  const back = document.activeElement as HTMLElement | null;
+  const close = () => {
+    wrap.remove();
+    document.removeEventListener('keydown', key);
+    if (back?.isConnected && !document.querySelector('.modal-wrap')) back.focus({ preventScroll: true });
+  };
+  const leave = () => { close(); dismissed?.(); };
+  const footer = h('div', { class: 'modal-actions' }, ...actions.map((a) => h('button', {
+    class: `btn ${a.primary ? 'primary' : ''} ${a.danger ? 'danger' : ''}`,
+    onclick: async () => { if ((await a.onClick()) !== false) close(); },
+  }, a.label)));
+  const box = h('div', { class: `modal ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: -1 },
+    h('div', { class: 'modal-head' }, h('h2', null, title), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: leave }, icon('close', 16))),
+    h('div', { class: 'modal-body' }, body),
+    footer);
+  const wrap = h('div', { class: 'modal-wrap', onmousedown: (e: Event) => { if (e.target === wrap) leave(); } }, box);
+  const key = (e: KeyboardEvent) => {
+    if ([...document.querySelectorAll('.modal-wrap')].pop() !== wrap) return; // only the window on top answers
+    if (e.key === 'Escape') { leave(); return; }
+    if (e.key !== 'Tab' || document.querySelector('.menu')) return;
+    const all = [...box.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary')].filter((x) => !(x as HTMLButtonElement).disabled && x.getClientRects().length);
+    const first = all[0], last = all[all.length - 1], now = document.activeElement;
+    if (e.shiftKey ? now === first || now === box : now === last || !box.contains(now)) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
+  };
+  document.addEventListener('keydown', key);
   document.body.append(wrap);
+  box.focus({ preventScroll: true });
   return close;
+}
+
+/** A yes or no question in the app's own window. Resolves to true only when the action button is pressed. */
+export function ask(title: string, text: string, action: string): Promise<boolean> {
+  return new Promise((ok) => {
+    modal(title, h('div', null, h('p', null, text)), [
+      { label: 'Cancel', onClick: () => ok(false) },
+      { label: action, danger: true, onClick: () => ok(true) },
+    ], false, () => ok(false));
+    document.querySelector<HTMLElement>('.modal-wrap:last-of-type .btn.danger')?.focus({ preventScroll: true });
+  });
 }
 
 export function download(name: string, data: Blob | string, type = 'text/csv') {

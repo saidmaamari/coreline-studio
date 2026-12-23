@@ -4,6 +4,7 @@ import { calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
 import { bindPointer } from '../ui/move';
 import { state } from '../state';
 import { h, fmt } from '../ui/dom';
+import { icon } from '../ui/icons';
 import { areaFilter } from '../ui/areaFilter';
 import { niceStep } from './three3d';
 
@@ -17,6 +18,7 @@ export class LogView {
   private tip: HTMLElement;
   private hits: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
   private picker: HTMLSelectElement;
+  private empty: HTMLElement;
   /** Set by the shell. */
   onDrawArea: () => void = () => {};
 
@@ -32,9 +34,13 @@ export class LogView {
       const i = state.selectedHole ? ids.indexOf(state.selectedHole) : -1;
       state.select(ids[(i + d + ids.length) % ids.length]);
     };
+    this.empty = h('div', { class: 'empty-state' }, h('div', { class: 'box' }, icon('log', 48),
+      h('h3', null, 'Pick a hole to see its log'),
+      h('div', null, 'Every column of the hole, drawn down its length. Choose one from the list above, or click a hole on the map, in 3D or on a section.'),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => step(1) }, 'Open the first hole'))));
     this.el = h('div', { class: 'view log-view' },
-      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, '◀ Prev'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next ▶'), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
-      h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.tip), this.side));
+      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, icon('left', 12), 'Previous'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next', icon('right', 12)), h('span', { class: 'spacer' }), h('span', { class: 'hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
+      h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.tip), this.side));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     state.on('selection', () => { this.resetDepth(); this.draw(); });
     state.on('project', () => { this.resetDepth(); this.draw(); });
@@ -105,12 +111,8 @@ export class LogView {
     this.hits = [];
     this.renderSide();
     const id = state.selectedHole;
-    if (!id || !state.project) {
-      ctx.fillStyle = cssVar('--c-text-2');
-      ctx.font = '14px system-ui';
-      ctx.fillText('Select a hole (map, 3D, section or the hole list) to see its downhole log.', 20, 34);
-      return;
-    }
+    this.empty.classList.toggle('hidden', !!id && !!state.project);
+    if (!id || !state.project) return;
     const top = 46, bottom = H - 10;
     const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);
     // Only what was measured in this hole: the two teams do not send the lab the same list.

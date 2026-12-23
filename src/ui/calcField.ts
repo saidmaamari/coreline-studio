@@ -3,7 +3,8 @@ import { applyFormula, compileFormula, cuEqGoldFactor } from '../core/formula';
 import { toNumber } from '../core/intervals';
 import { fieldRef, type IntervalTable } from '../core/types';
 import { state } from '../state';
-import { field, h, modal, numInput, select, toast } from './dom';
+import { ask, field, h, modal, numInput, select, toast } from './dom';
+import { icon } from './icons';
 
 type Preset = 'cueq' | 'ratio' | 'custom';
 
@@ -96,13 +97,13 @@ export function openCalcField(initialTable?: string): void {
       h('div', { class: 'calc-grid' }, field('New field name', nameIn), field('Unit', unitIn)),
       existing.length ? h('div', { class: 'calc-existing' }, h('div', { class: 'sub-head' }, 'Your calculated fields'),
         ...existing.map(({ tt, c }) => h('div', { class: 'calc-row' }, h('b', null, c.name), h('code', null, c.formula ?? ''), h('span', { class: 'hint' }, tt.name),
-          h('button', { class: 'icon-btn', title: 'Remove this calculated field', onclick: () => {
-            if (!confirm(`Remove the calculated field "${c.name}"?`)) return;
+          h('button', { class: 'icon-btn', title: 'Remove this calculated field', onclick: async () => {
+            if (!(await ask('Remove this calculated field?', `"${c.name}" and its values go from ${tt.name}.`, 'Remove field'))) return;
             tt.columns = tt.columns.filter((x) => x !== c);
             for (const r of tt.rows) delete r.values[c.name];
             state.dataChanged();
             render();
-          } }, '✕')))) : null,
+          } }, icon('trash', 14))))) : null,
     ];
     body.replaceChildren(...kids.filter((k): k is Node => k !== null));
     check();

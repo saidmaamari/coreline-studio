@@ -81,7 +81,7 @@ export class LayerTree {
   }
 
   private renderProps() {
-    const n = this.sel ? this.nodes.get(this.sel) : null, top = this.props.scrollTop;
+    const lit = [...this.nodes.values()].find((q) => q.target && this.isSel(q)), n = lit ?? (this.sel ? this.nodes.get(this.sel) : null), top = this.props.scrollTop;
     this.props.classList.toggle('hidden', !n?.props);
     this.props.replaceChildren(...(n?.props ? [h('div', { class: 'props-head' }, n.icon ? icon(n.icon, 18) : null, h('b', null, n.name)), n.props()] : []));
     this.props.scrollTop = top;
