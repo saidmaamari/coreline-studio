@@ -1,4 +1,5 @@
 import { toNumber } from '../core/intervals';
+import { unitIn } from './blockModel';
 import { normaliseDips } from '../core/desurvey';
 import type { CellValue, Collar, ColumnKind, IntervalRow, IntervalTable, SurveyStation } from '../core/types';
 import type { RawTable } from './parse';
@@ -18,9 +19,9 @@ export interface TableMapping {
 const norm = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/g, '');
 
 const PATTERNS: Record<FieldKey, RegExp> = {
-  holeId: /^(holeid|bhid|hole|holeno|holename|holenumber|drillhole|dhid|dh|siteid|holecode|hid|id)$/,
-  x: /^(x|east|easting|eastings|e|utme|xcoord|xcollar|mgae|mga94e|eastutm|collarx|collareast|longitude|lon|long|xutm)$/,
-  y: /^(y|north|northing|northings|n|utmn|ycoord|ycollar|mgan|mga94n|northutm|collary|collarnorth|latitude|lat|yutm)$/,
+  holeId: /^(holeid|bhid|hole|holeno|holename|holenumber|drillhole|dhid|dh|siteid|holecode|hid)$/,
+  x: /^(x|east|easting|eastings|e|utme|xcoord|xcollar|mgae|mga94e|eastutm|collarx|collareast|xutm)$/,
+  y: /^(y|north|northing|northings|n|utmn|ycoord|ycollar|mgan|mga94n|northutm|collary|collarnorth|yutm)$/,
   z: /^(z|rl|elev|elevation|height|alt|altitude|collarrl|zcoord|zcollar|collarz|ahd|mrl|rlm)$/,
   depth: /^(depth|eoh|maxdepth|totaldepth|td|holedepth|finaldepth|depthm|length|eohdepth|surveydepth|md|at|distance|dist)$/,
   azimuth: /^(az|azi|azim|azimuth|azm|bearing|brg|azimuthtrue|azimuthgrid|azgrid|aztrue|azimuthmag)$/,
@@ -34,6 +35,8 @@ const LITH_HEADER = /(lith|rock|geol|unit|formation|strat|lcode|rocktype|weath|a
 export function guessField(headers: string[], key: FieldKey, exclude: Set<number>): number | undefined {
   const hs = headers.map(norm);
   for (let i = 0; i < hs.length; i++) if (!exclude.has(i) && PATTERNS[key].test(hs[i])) return i;
+  const at = (re: RegExp | undefined) => (re ? hs.findIndex((q, i) => !exclude.has(i) && re.test(q)) : -1);
+  if (key === 'holeId') { const i = at(/^id$/); if (i >= 0) return i; } // often just a row number, so only when nothing says hole
   // looser contains-match
   const loose: Partial<Record<FieldKey, RegExp>> = {
     holeId: /hole|bhid|dhid/,
@@ -43,12 +46,13 @@ export function guessField(headers: string[], key: FieldKey, exclude: Set<number
     azimuth: /azi/,
     dip: /dip|incl/,
     from: /from/,
-    to: /^to|to$/,
+    to: /^to(m|depth)?$|to$/,
     depth: /depth|eoh/,
   };
-  const re = loose[key];
-  if (re) for (let i = 0; i < hs.length; i++) if (!exclude.has(i) && re.test(hs[i])) return i;
-  return undefined;
+  let i = at(loose[key]);
+  // Longitude and latitude only when the file has no metres.
+  if (i < 0) i = at(key === 'x' ? /^(longitude|lon|long)$/ : key === 'y' ? /^(latitude|lat)$/ : undefined);
+  return i < 0 ? undefined : i;
 }
 
 export function columnKinds(t: RawTable): ColumnKind[] {
@@ -75,12 +79,14 @@ export function autoMap(t: RawTable): TableMapping {
   };
   const fields: Partial<Record<FieldKey, number>> = {};
   fields.holeId = take('holeId');
-  const from = take('from');
-  const to = take('to');
+  // From and To only count as a pair of numbers: "Total_Depth" or a start date is neither.
+  const from = guessField(t.headers, 'from', used), to = guessField(t.headers, 'to', new Set([...used, from ?? -1]));
+  const interval = from !== undefined && to !== undefined && kinds[from] === 'numeric' && kinds[to] === 'numeric';
   const baseName = t.source.replace(/\.(csv|txt|tsv|xlsx)$/i, '').split('›').pop()!.trim();
   const lname = baseName.toLowerCase();
 
-  if (from !== undefined && to !== undefined) {
+  if (interval) {
+    used.add(from).add(to);
     fields.from = from;
     fields.to = to;
     // Skip ID-like text columns (sample numbers etc.) by default
@@ -154,27 +160,31 @@ export function buildCollars(t: RawTable, m: TableMapping): { collars: Collar[];
   return { collars: rows, dipFlipped: flipped };
 }
 
-export function buildSurveys(t: RawTable, m: TableMapping): { surveys: SurveyStation[]; dipFlipped: boolean } {
+/** A station without an azimuth takes that of the nearest station in its hole, else the collar's. */
+export function buildSurveys(t: RawTable, m: TableMapping, collars: Collar[] = []): { surveys: SurveyStation[]; dipFlipped: boolean } {
   const f = m.fields;
-  const out: SurveyStation[] = [];
+  const out: SurveyStation[] = [], blank: SurveyStation[] = [], known = new Map<string, SurveyStation[]>();
   for (const r of t.rows) {
     const id = f.holeId !== undefined ? str(r[f.holeId]) : '';
     const d = f.depth !== undefined ? num(r[f.depth]) : null;
     const dip = f.dip !== undefined ? num(r[f.dip]) : null;
     if (!id || d === null || dip === null) continue;
-    out.push({ holeId: id, depth: d, azimuth: (f.azimuth !== undefined ? num(r[f.azimuth]) : null) ?? 0, dip });
+    const az = f.azimuth !== undefined ? num(r[f.azimuth]) : null, s: SurveyStation = { holeId: id, depth: d, azimuth: az ?? 0, dip };
+    out.push(s);
+    if (az === null) blank.push(s); else known.set(id, [...(known.get(id) ?? []), s]);
+  }
+  const collarAz = new Map(collars.map((c) => [c.holeId, c.azimuth]));
+  for (const s of blank) {
+    let near: SurveyStation | null = null;
+    for (const q of known.get(s.holeId) ?? []) if (!near || Math.abs(q.depth - s.depth) < Math.abs(near.depth - s.depth)) near = q;
+    s.azimuth = near?.azimuth ?? collarAz.get(s.holeId) ?? 0;
   }
   const { rows, flipped } = normaliseDips(out);
   return { surveys: rows as SurveyStation[], dipFlipped: flipped };
 }
 
 export function unitFromHeader(h: string): string | undefined {
-  const s = h.toLowerCase();
-  if (/(g\/?t|gpt)/.test(s)) return 'g/t';
-  if (/ppm/.test(s)) return 'ppm';
-  if (/ppb/.test(s)) return 'ppb';
-  if (/(pct|per|%)/.test(s)) return '%';
-  return undefined;
+  return unitIn(h) ?? (/(^|[^a-z])gt([^a-z]|$)/i.test(h) ? 'g/t' : undefined);
 }
 
 export function buildIntervalTable(t: RawTable, m: TableMapping, id: string): IntervalTable {

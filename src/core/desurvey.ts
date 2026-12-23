@@ -9,22 +9,23 @@ export function dirVector(azimuth: number, dip: number): Vec3 {
   return { x: Math.cos(d) * Math.sin(a), y: Math.cos(d) * Math.cos(a), z: Math.sin(d) };
 }
 
-function lerpAngleDeg(a: number, b: number, t: number): number {
-  let delta = ((b - a + 540) % 360) - 180;
-  if (!Number.isFinite(delta)) delta = 0;
-  return (a + delta * t + 360) % 360;
+/** Direction part-way along the circular arc that turns a into b. */
+function alongArc(a: Vec3, b: Vec3, t: number): Vec3 {
+  const beta = Math.acos(Math.min(1, Math.max(-1, a.x * b.x + a.y * b.y + a.z * b.z))), s = Math.sin(beta);
+  const [p, q] = s < 1e-6 ? [1 - t, t] : [Math.sin((1 - t) * beta) / s, Math.sin(t * beta) / s];
+  const v = { x: a.x * p + b.x * q, y: a.y * p + b.y * q, z: a.z * p + b.z * q }, l = Math.hypot(v.x, v.y, v.z);
+  return l > 1e-9 ? { x: v.x / l, y: v.y / l, z: v.z / l } : a;
 }
 
 /**
- * Minimum-curvature desurvey. Surveys are densified to <= `step` metres by
- * interpolating azimuth/dip so that positions between stations follow the arc.
+ * Minimum-curvature desurvey. Surveys are densified to <= `step` metres along the arc between
+ * stations, so the stations land exactly where the minimum-curvature formula puts them.
  */
 export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5): HolePath {
-  const depth = Math.max(collar.depth || 0, surveys.length ? surveys[surveys.length - 1].depth : 0);
   let st = surveys
-    .filter((s) => Number.isFinite(s.depth) && Number.isFinite(s.azimuth) && Number.isFinite(s.dip))
-    .slice()
+    .filter((s) => s.depth >= 0 && Number.isFinite(s.depth) && Number.isFinite(s.azimuth) && Number.isFinite(s.dip))
     .sort((a, b) => a.depth - b.depth);
+  const depth = Math.max(collar.depth || 0, st.length ? st[st.length - 1].depth : 0);
 
   if (st.length === 0) {
     const az = collar.azimuth ?? 0;
@@ -33,29 +34,27 @@ export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5)
   }
   // Ensure a station at depth 0 (copy first) and at EOH (copy last).
   if (st[0].depth > 0) st.unshift({ ...st[0], depth: 0 });
-  if (st[st.length - 1].depth < depth) st.push({ ...st[st.length - 1], depth });
+  // A hole of unknown depth still gets a second point, so anything logged in it follows its direction.
+  if (st[st.length - 1].depth < depth || st.length === 1) st.push({ ...st[st.length - 1], depth: Math.max(depth, 1) });
 
   // Densify.
   const md: number[] = [];
-  const az: number[] = [];
-  const dp: number[] = [];
+  const dir: Vec3[] = [];
   for (let i = 0; i < st.length; i++) {
     const s = st[i];
     if (i === 0) {
       md.push(s.depth);
-      az.push(s.azimuth);
-      dp.push(s.dip);
+      dir.push(dirVector(s.azimuth, s.dip));
       continue;
     }
     const p = st[i - 1];
     const len = s.depth - p.depth;
     if (len <= 0) continue;
-    const n = Math.max(1, Math.ceil(len / step));
+    const n = Math.max(1, Math.ceil(len / step)), v0 = dirVector(p.azimuth, p.dip), v1 = dirVector(s.azimuth, s.dip);
     for (let k = 1; k <= n; k++) {
       const t = k / n;
       md.push(p.depth + len * t);
-      az.push(lerpAngleDeg(p.azimuth, s.azimuth, t));
-      dp.push(p.dip + (s.dip - p.dip) * t);
+      dir.push(alongArc(v0, v1, t));
     }
   }
 
@@ -67,8 +66,7 @@ export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5)
   Y[0] = collar.y;
   Z[0] = collar.z;
   for (let i = 1; i < n; i++) {
-    const v1 = dirVector(az[i - 1], dp[i - 1]);
-    const v2 = dirVector(az[i], dp[i]);
+    const v1 = dir[i - 1], v2 = dir[i];
     const dmd = md[i] - md[i - 1];
     const cosB = Math.min(1, Math.max(-1, v1.x * v2.x + v1.y * v2.y + v1.z * v2.z));
     const beta = Math.acos(cosB);

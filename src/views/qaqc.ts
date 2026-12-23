@@ -75,7 +75,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
   const crms = [...new Set(qc.samples.filter((s) => s.type === 'crm' && s.crm).map((s) => s.crm!))];
   // Summary
   let cp = 0, cn = 0;
-  for (const c of crms) { const r = crmCheck(qc, c, element); cp += r.pass + r.warn; cn += r.points.length; }
+  for (const c of crms) { const r = crmCheck(qc, c, element); if (r.checked) { cp += r.pass + r.warn; cn += r.checked; } }
   const bl = blankCheck(qc, element);
   const dupTypes = (['field-dup', 'coarse-dup', 'pulp-dup'] as const).filter((t) => qc.samples.some((s) => s.type === t));
   const dups = dupTypes.map((t) => ({ t, r: dupCheck(qc, element, t) }));
@@ -119,7 +119,7 @@ export function renderQaqc(rerender: () => void): HTMLElement {
     wrap.append(h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('b', null, `Blanks · ${element}`), h('span', { class: 'spacer' }),
         h('label', { class: 'inline' }, 'Fail above', numInput(bl.limit, (v) => { qc.blankLimit[element] = v; state.touch(); rerender(); }, { style: 'width:80px' }))),
-      h('div', { class: 'hint' }, `${bl.fails} of ${bl.points.length} blanks above the limit. Default limit = 5 × the smallest reported value (≈ detection limit).`),
+      h('div', { class: 'hint' }, `${bl.fails} of ${bl.points.length} blanks above the limit. Default limit = 5 × the detection limit in your file (the smallest reported value when none is given).`),
       controlChart(bl.points.map((pt) => ({ y: pt.value, status: (pt.fail ? 'fail' : 'pass') as Status, label: `${pt.sampleId}${pt.batch ? ' · ' + pt.batch : ''}: ${pt.value}` })), null, null, bl.limit),
     ));
   } else if (sub === 'dup') {

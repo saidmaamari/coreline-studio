@@ -6,6 +6,7 @@ import { state } from '../state';
 import { h, fmt } from '../ui/dom';
 import { areaFilter } from '../ui/areaFilter';
 import { niceStep } from './three3d';
+import { stepDecimals } from '../core/steps';
 
 /** Downhole strip log for the selected hole. */
 export class LogView {
@@ -127,7 +128,7 @@ export class LogView {
     for (let d = Math.ceil(this.d0 / st) * st; d <= this.d1; d += st) {
       const y = Math.round(dy(d)) + 0.5;
       ctx.moveTo(44, y); ctx.lineTo(W, y);
-      ctx.fillText(`${d.toFixed(0)} m`, 4, y + 3);
+      ctx.fillText(`${d.toFixed(stepDecimals(st))} m`, 4, y + 3);
     }
     ctx.stroke();
     ctx.save();

@@ -95,6 +95,20 @@ describe('GeoTIFF DEM import', () => {
     expect(demSample(L, 432005, 2621295)).toBeCloseTo(400, 3);
     expect(demSample(L, 432005, 2621005)).toBeCloseTo(400 - (H - 1), 3);
   });
+  it('never blends ground without data into the heights, and keeps slopes in place when a big file is made smaller', async () => {
+    const N = 1536, v = new Float32Array(N * N), tags = { width: N, height: N, ModelPixelScale: [1, 1, 0], ModelTiepoint: [0, 0, 0, 432000, 2622536, 0], ProjectedCSTypeGeoKey: 32640, GTModelTypeGeoKey: 1, SampleFormat: [3], BitsPerSample: [32] };
+    for (let i = 0; i < v.length; i++) v[i] = (i % N) % 97 === 5 ? -9999 : 400 + ((i % N) + 0.5) * 0.5;
+    const L = await readLayerFile(new File([writeArrayBuffer(v, tags)], 'big.tif'), { crs: 'EPSG:32640', extent: null });
+    if (L.kind !== 'dem') throw new Error('not a DEM');
+    expect(L.zmin).toBeGreaterThan(399.9);
+    expect(Math.abs(demSample(L, 432800, 2621700) - 800)).toBeLessThan(0.3);
+  });
+  it('starts half a pixel further out when coordinates name the middle of a pixel', async () => {
+    const buf = writeArrayBuffer(values, { width: W, height: H, ModelPixelScale: [10, 10, 0], ModelTiepoint: [0, 0, 0, 432000, 2621300, 0], ProjectedCSTypeGeoKey: 32640, GTModelTypeGeoKey: 1, GTRasterTypeGeoKey: 2, SampleFormat: [3], BitsPerSample: [32] });
+    const L = await readLayerFile(new File([buf], 'point.tif'), { crs: 'EPSG:32640', extent: null });
+    if (L.kind !== 'dem') throw new Error('not a DEM');
+    expect([L.ox, L.oy + (L.ny - 1) * L.dy]).toEqual([432000, 2621300]);
+  });
   it('reprojects a lat/lon DEM into the project UTM zone', async () => {
     const buf = writeArrayBuffer(values, { width: W, height: H, ModelPixelScale: [0.0001, 0.0001, 0], ModelTiepoint: [0, 0, 0, 57.68, 23.70, 0], GeographicTypeGeoKey: 4326, GTModelTypeGeoKey: 2, SampleFormat: [3], BitsPerSample: [32] });
     const L = await readLayerFile(new File([buf], 'dem_ll.tif'), { crs: 'EPSG:32640', extent: null });

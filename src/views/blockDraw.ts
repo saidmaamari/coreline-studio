@@ -72,13 +72,13 @@ export function levelImage(m: ModelEntry, rl: number | null, lines: boolean): { 
   return { url: cv.toDataURL('image/png'), bounds: b };
 }
 
-/** Value of the block at a point; z null = the top block there. */
-export function gradeAt(m: ModelEntry, x: number, y: number, z: number | null): number | null {
+/** Value of the block at a point; z null = the top block there. `shown` leaves out blocks that are not drawn. */
+export function gradeAt(m: ModelEntry, x: number, y: number, z: number | null, shown: (v: number) => boolean = () => true): number | null {
   const g = m.result!.grid;
   [x, y] = toGrid(g, x, y);
   const ix = Math.floor((x - g.ox) / g.dx + 0.5), iy = Math.floor((y - g.oy) / g.dy + 0.5);
   if (ix < 0 || iy < 0 || ix >= g.nx || iy >= g.ny) return null;
-  const V = m.result!.values, empty = (v: number) => (m.kind === 'grade' ? Number.isNaN(v) : !(v >= 0));
+  const V = m.result!.values, empty = (v: number) => (m.kind === 'grade' ? Number.isNaN(v) : !(v >= 0)) || !shown(v);
   const at = (iz: number) => V[(iz * g.ny + iy) * g.nx + ix];
   if (z !== null) { const iz = levelIndex(g, z); if (iz < 0) return null; const v = at(iz); return empty(v) ? null : v; }
   for (let k = g.nz - 1; k >= 0; k--) { const v = at(k); if (!empty(v)) return v; }

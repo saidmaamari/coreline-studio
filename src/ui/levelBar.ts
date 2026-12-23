@@ -3,7 +3,7 @@ import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
 import { crsOptions } from '../core/crs';
 import { r2 } from '../compare';
 import { state } from '../state';
-import { gradeAt } from '../views/blockDraw';
+import { blockColour, gradeAt } from '../views/blockDraw';
 import { describe } from './remove';
 import { cursor } from './cursor';
 import { fmt, h, numInput, toast } from './dom';
@@ -53,12 +53,12 @@ export class LevelBar {
   }
 
   /** Name and value of the block under the pointer. */
-  private under(p: { x: number; y: number; z: number | null } | null) {
+  private under(p: { x: number; y: number; z: number | null; at?: number } | null) {
     const m = state.activeModel();
     this.value.replaceChildren();
     if (!p || !m?.visible || !m.result || !m.meta || (state.activeView !== 'map' && state.activeView !== '3d' && state.activeView !== 'section')) return;
-    const z = state.activeView === 'section' ? p.z : state.mapRl;
-    const v = gradeAt(m, p.x, p.y, z);
+    const z = state.activeView === 'section' ? p.at ?? p.z : state.mapRl;
+    const colour = blockColour(m), v = gradeAt(m, p.x, p.y, z, (q) => colour(q) !== null); // the block that is seen, not one that is switched off
     if (v === null) return;
     if (m.kind === 'geology') { const c = m.result.categories[v]; this.value.append(h('span', { class: 'swatch', style: `background:${state.project!.style.categoryColors[m.meta.field]?.[c] ?? '#999'}` }), c); return; }
     const mat = state.materials(m.meta.field), i = classOf(mat.breaks, v);

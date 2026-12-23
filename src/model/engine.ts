@@ -175,7 +175,6 @@ class SpatialIndex {
       const y0 = Math.max(0, cy - r), y1 = Math.min(this.by - 1, cy + r);
       const x0 = Math.max(0, cx - r), x1 = Math.min(this.bx - 1, cx + r);
       if (z0 > z1 || y0 > y1 || x0 > x1) {
-        if (cx - r > this.bx && cy - r > this.by && cz - r > this.bz) break;
         continue;
       }
       for (let iz = z0; iz <= z1; iz++) {
@@ -333,7 +332,7 @@ export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: numb
   for (let ai = 1; ai <= 40; ai++) {
     const a = (maxLag * ai) / 40;
     for (let ni = 0; ni <= 20; ni++) {
-      const c0 = (gmax * ni) / 40;
+      const c0 = (gmax * ni) / 20;
       for (let si = 1; si <= 25; si++) {
         const c = (gmax * 1.2 * si) / 25;
         let err = 0;
@@ -423,7 +422,7 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   }
   progress(2, 'Indexing samples');
   const index = new SpatialIndex(pts);
-  const within = reachOf(req, g), search = req.maxDist / Math.max(0.2, Math.min(aniso.ratioSemi, aniso.ratioMinor));
+  const within = reachOf(req, g), search = req.maxDist / Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor));
   const limit = hole && req.perHole ? req.perHole : 0;
   const k = Math.max(1, Math.min(64, req.neighbours));
   const idx = new Int32Array(k), d2 = new Float64Array(k);
@@ -444,8 +443,10 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const cov = (h: number) => (vario ? covTot - spherical(h, vario.nugget, vario.sill, vario.range) : 0);
   const pw = req.power;
   let lastPct = -1;
+  // Short axes are stretched, so the fit must look farther to join holes along them. The square root does nearly all of it for a third of the time.
+  const stretch = 1 / Math.sqrt(Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor)));
   const implicit = req.kind === 'geology' && req.geoMethod !== 'indicator' && hole
-    ? buildImplicit(pts, vals, hole, ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3), req.contactSmoothing ?? 0.08, progress)
+    ? buildImplicit(pts, vals, hole, ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3) * stretch, req.contactSmoothing ?? 0.08, progress)
     : null;
   const sdv = new Float64Array(Math.max(1, ncat));
   // The implicit fields are smooth, so evaluate them on a lattice of every 2nd block and blend in between.
@@ -571,7 +572,7 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
       for (let i = 0; i < total; i++) {
         if (out[i] < 0) { field[i] = -Infinity; continue; }
         const pb = i * ncat;
-        let other = 0;
+        let other = ncat > 1 ? -Infinity : probs![pb + c] - 1; // signed distances can all be below zero
         for (let o = 0; o < ncat; o++) if (o !== c && probs![pb + o] > other) other = probs![pb + o];
         field[i] = probs![pb + c] - other;
       }
@@ -634,11 +635,13 @@ export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): {
   return { positions, indices };
 }
 
+/** Smooths a surface without shrinking it: every step inwards is followed by a slightly larger one outwards (Taubin). */
 function laplacian(p: Float32Array, ind: Uint32Array, iters: number) {
   const nv = p.length / 3;
   const sum = new Float64Array(nv * 3);
   const cnt = new Uint16Array(nv);
-  for (let it = 0; it < iters; it++) {
+  for (let it = 0; it < iters * 2; it++) {
+    const k = it % 2 ? -0.53 : 0.5;
     sum.fill(0);
     cnt.fill(0);
     for (let t = 0; t < ind.length; t += 3) {
@@ -650,7 +653,7 @@ function laplacian(p: Float32Array, ind: Uint32Array, iters: number) {
     }
     for (let v = 0; v < nv; v++) {
       if (!cnt[v]) continue;
-      for (let c = 0; c < 3; c++) p[v * 3 + c] = p[v * 3 + c] * 0.5 + 0.5 * (sum[v * 3 + c] / cnt[v]);
+      for (let c = 0; c < 3; c++) p[v * 3 + c] += k * (sum[v * 3 + c] / cnt[v] - p[v * 3 + c]);
     }
   }
 }
@@ -698,7 +701,7 @@ export function autoAnisotropy(xs: Float64Array, ys: Float64Array, zs: Float64Ar
   // Decluster into cells
   const cells = new Map<string, [number, number, number, number]>();
   for (let i = 0; i < n; i++) {
-    if (w[i] < thr) continue;
+    if (w[i] < thr || !(w[i] > 0)) continue; // no weight, no say: else the drill pattern itself is measured
     const key = `${Math.floor(xs[i] / cell)},${Math.floor(ys[i] / cell)},${Math.floor(zs[i] / cell)}`;
     const c = cells.get(key) ?? [0, 0, 0, 0];
     c[0] += xs[i]; c[1] += ys[i]; c[2] += zs[i]; c[3]++;
