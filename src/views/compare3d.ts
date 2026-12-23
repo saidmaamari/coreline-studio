@@ -1,6 +1,7 @@
 // Two models in 3D, side by side or one at a time, always seen from the same place.
 import * as THREE from 'three';
 import type { Comparison } from '../compare';
+import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
 import type { LinesLayer, Team } from '../core/types';
 import { state, type ModelEntry } from '../state';
@@ -58,7 +59,7 @@ export class Compare3D {
   /** Put the two models of a comparison on stage. The point of view stays, unless the models are new. */
   show(c: Comparison) {
     if (!this.start()) return;
-    const g = [c.a, c.b].map((m) => m.result!.grid), lo = [0, 1, 2].map((d) => Math.min(...g.map((q) => [q.ox - q.dx / 2, q.oy - q.dy / 2, q.oz - q.dz / 2][d]))), hi = [0, 1, 2].map((d) => Math.max(...g.map((q) => [q.ox + (q.nx - 0.5) * q.dx, q.oy + (q.ny - 0.5) * q.dy, q.oz + (q.nz - 0.5) * q.dz][d])));
+    const g = [c.a, c.b].map((m) => m.result!.grid), lo = [0, 1, 2].map((d) => Math.min(...g.map((q) => [...gridBox(q).slice(0, 2), q.oz - q.dz / 2][d]))), hi = [0, 1, 2].map((d) => Math.max(...g.map((q) => [...gridBox(q).slice(2), q.oz + (q.nz - 0.5) * q.dz][d])));
     const key = `${c.a.id}|${c.b.id}`;
     if (key !== this.framed) this.origin.set(Math.round((lo[0] + hi[0]) / 2), Math.round((lo[1] + hi[1]) / 2), Math.round((lo[2] + hi[2]) / 2));
     const band = state.cut.on && state.picked ? { lo: state.picked.lo - state.cut.below, hi: state.picked.hi + state.cut.above } : null;

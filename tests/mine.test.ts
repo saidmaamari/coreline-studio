@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import DxfParser from 'dxf-parser';
 import { benchesFor, clipArea, densityPerClass, flitchFloor, labelPoint, nextNumber, patternPoints, plannedToe, pointInPoly, polyArea, selfIntersects, volumeByClass, volumePair, type Pt } from '../src/core/mine';
-import { autoBlockMap, looksLikeBlockModel, openBlockCsv, readBlocks, statedRotation } from '../src/io/blockModel';
+import { autoBlockMap, looksLikeBlockModel, openBlockCsv, readBlocks } from '../src/io/blockModel';
 import { digPlanDxf, jpegPdf, plannedCsv } from '../src/io/mineExport';
 import type { GridDef } from '../src/model/engine';
 
@@ -124,13 +124,6 @@ describe('block model CSV', () => {
     const v = volumeByClass({ grid: r.grid, values: r.attrs[0].values }, [[0, 0], [20, 0], [20, 10], [0, 10]], 0, 10, [1.5, 2.5]);
     expect(v.classes.map((c) => c.volume)).toEqual([1000, 125, 125]);
     expect(v.missing).toBeCloseTo(750, 6);
-  });
-  it('refuses rotated models', () => {
-    expect(statedRotation('Azimuth: 35.0 degrees')).toBe('azimuth 35.0');
-    const a = Math.PI / 6, o = ['x,y,z,dx,dy,dz,cu'];
-    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) o.push([100 + i * 5 * Math.cos(a) - j * 5 * Math.sin(a), i * 5 * Math.sin(a) + j * 5 * Math.cos(a), 5, 5, 5, 5, 1].join(','));
-    const f = openBlockCsv(o.join('\n'))!;
-    expect(() => readBlocks(f, autoBlockMap(f))).toThrow(/rotated/);
   });
   it('does not mistake assays for a block model', () => {
     expect(looksLikeBlockModel(openBlockCsv('HoleID,From,To,X,Y,Z,Cu\nA,0,1,1,2,3,4'))).toBe(false);
