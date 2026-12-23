@@ -130,7 +130,7 @@ export interface LayoutText extends OnPage { type: 'text'; text: string; /** Let
 export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
 export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
 export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'compass' | 'simple' }
-export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
+export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; /** Counts this model, whichever two are being compared. */ model?: string; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
 export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
 export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
 export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;

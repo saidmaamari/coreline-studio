@@ -50,7 +50,7 @@ export function makeLayout(start: Start, view: Layout['view'] = null): Layout {
   if (leg.type === 'legend' && !legendRows(l, leg).length) l.items.pop();
   add('scale', { x: M, y: H - M - 15, w: 54, h: 14 } as Partial<LayoutItem>);
   add('north', { x: M + 58, y: H - M - 20, w: 12, h: 19 } as Partial<LayoutItem>);
-  if (a) add('table', { x: M + 78, y, w: W - 2 * M - 78 - 100, h: fh, models: two ? 'both' : a.id === ids[0] ? 'a' : b?.id === ids[0] ? 'b' : 'a' } as Partial<LayoutItem>);
+  if (a) add('table', { x: M + 78, y, w: W - 2 * M - 78 - 100, h: fh, models: two ? 'both' : 'a', model: two ? undefined : ids[0] || undefined } as Partial<LayoutItem>);
   add('frame', { x: W - M - 92, y, w: 92, h: fh } as Partial<LayoutItem>);
   add('text', { x: W - M - 88, y: y + 4, w: 84, h: 7, size: 5, bold: true, text: two ? 'Model comparison, {level}' : 'Level plan, {level}' } as Partial<LayoutItem>);
   add('text', { x: W - M - 88, y: y + 14, w: 84, h: fh - 16, size: 3.3, text: '{company}\n{project}\nArea: {area}\nBlocks: {blocks}\nScale {scale} on {paper}, grid {grid}\nPrepared by {by}\n{date}' } as Partial<LayoutItem>);
