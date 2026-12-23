@@ -1,5 +1,6 @@
 // Closed wireframes (ore zones, rock units) turned into blocks, so a reserve model that arrives as a DXF or OBJ can be measured and compared.
 import type { LinesLayer } from '../core/types';
+import { toGrid } from '../core/grid';
 import type { GridDef } from '../model/engine';
 
 export interface Solid { name: string; color: string; /** Three corners per triangle, x y z each. */ tris: Float64Array; /** Every edge joins exactly two triangles, so inside and outside are certain. */ closed: boolean; volume: number; box: [number, number, number, number, number, number] }
@@ -79,7 +80,9 @@ export function blocksFrom(s: Solid[], code: number[], g: GridDef): Float32Array
   const out = new Float32Array(g.nx * g.ny * g.nz).fill(-1), n = g.nx * g.ny;
   for (const i of s.map((_, k) => k).sort((a, b) => s[b].volume - s[a].volume)) {
     if (!s[i].closed || code[i] < 0) continue;
-    columns(s[i].tris, g, (c, z) => {
+    const t = g.rot ? s[i].tris.slice() : s[i].tris;
+    if (g.rot) for (let q = 0; q < t.length; q += 3) [t[q], t[q + 1]] = toGrid(g, t[q], t[q + 1]);
+    columns(t, g, (c, z) => {
       for (let q = 0; q + 1 < z.length; q += 2) for (let k = Math.max(0, Math.ceil((z[q] - g.oz) / g.dz)); k <= Math.min(g.nz - 1, Math.floor((z[q + 1] - g.oz) / g.dz)); k++) out[k * n + c] = code[i];
     });
   }

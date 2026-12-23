@@ -1,6 +1,8 @@
 // Local persistence in IndexedDB. Nothing is ever sent over the network.
 import type { Project } from '../core/types';
 import { sanitiseProject } from './sanitise';
+import { slim } from '../models';
+import type { ModelEntry } from '../state';
 
 // Kept from the app's first name so projects saved earlier still open.
 const DB_NAME = 'drillhole-studio';
@@ -130,7 +132,7 @@ function fromB64(b64: string): ArrayBuffer {
 
 /** Project file (.coreline.json) for backup / moving between computers — data, styles and models. Stays a local file. */
 export function serialiseProject(p: Project): Blob {
-  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: p }, (_k, v: unknown) => {
+  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: { ...p, models: (p.models as ModelEntry[] | undefined)?.map(slim) } }, (_k, v: unknown) => {
     if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
       const ta = v as TA;
       return { __ta: ta.constructor.name, b64: toB64(new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength)) };

@@ -1,11 +1,13 @@
 // Read a block model CSV (Leapfrog and plain centroid files) into a regular grid.
+import { fromGrid } from '../core/grid';
 import type { GridDef } from '../model/engine';
+import { findTurn, halfTurn, tryTurn, type Turned } from './turn';
 
 export interface BlockCsv { headers: string[]; delimiter: string; /** Character offset where data rows start. */ start: number; preamble: string; text: string; sample: string[][]; /** Rows from all over the file, to see what each column holds. */ spread: string[][] }
 export interface BlockMap { x: number; y: number; z: number; dx: number; dy: number; dz: number; density: number; /** Columns of data to read. */ attrs: AttrColumn[] } // column index, -1 = not in the file
 export interface AttrColumn { col: number; kind: 'numeric' | 'categorical'; /** Numbers are multiplied by this, to change units. */ factor?: number }
 export interface ReadAttr extends AttrColumn { values: Float32Array; /** Rock codes; a block holds the index, or -1. */ categories: string[] }
-export interface ReadBlocks { grid: GridDef; attrs: ReadAttr[]; density: Float32Array | null; rows: number; negatives: number; overlaps: number; subBlocked: boolean }
+export interface ReadBlocks { grid: GridDef; attrs: ReadAttr[]; density: Float32Array | null; rows: number; negatives: number; overlaps: number; subBlocked: boolean; /** Azimuth written in the file when the blocks themselves lie at another one. */ otherAzimuth: number | null }
 
 const MAX_CELLS = 12_000_000, MAX_VALUES = 60_000_000, MAX_CODES = 250;
 const EMPTY = /^(|-+|n\/?a|nan|null|none|-99(\.0+)?|-999(\.0+)?|-9999(\.0+)?)$/i;
@@ -98,10 +100,33 @@ export function looksLikeBlockModel(f: BlockCsv | null): boolean {
 }
 
 const ROT = /(azimuth|bearing|dip|plunge|pitch|rotation)[^\d\n-]{0,40}(-?\d+(?:\.\d+)?)/gi;
-/** Non-zero rotation written in a description header or its .txt companion. */
+/** Quarter turns leave the blocks square to north. */
+const offSquare = (a: number) => Math.abs(a - Math.round(a / 90) * 90), square = (a: number) => offSquare(a) < 1e-6;
+/** Rotation written in a description header or its .txt companion, other than quarter turns. */
 export function statedRotation(header: string): string | null {
-  for (const m of header.matchAll(ROT)) if (Math.abs(parseFloat(m[2])) > 1e-6) return `${m[1].toLowerCase()} ${m[2]}`;
+  for (const m of header.matchAll(ROT)) if (!square(parseFloat(m[2]))) return `${m[1].toLowerCase()} ${m[2]}`;
   return null;
+}
+/** The azimuth (bearing in Surpac and Vulcan) written there, in degrees. */
+export function statedAzimuth(header: string): number | null {
+  for (const m of header.matchAll(ROT)) if (/azimuth|bearing|rotation/i.test(m[1])) return parseFloat(m[2]);
+  return null;
+}
+
+/**
+ * How the blocks are turned about the vertical; null when they are square to north.
+ * The positions decide, because programs do not agree on angles: a stated azimuth is tried first, either way round, and used only when all blocks fit it.
+ */
+function turnOf(c: Parameters<typeof tryTurn>[0], header: string): Turned | null {
+  const said = statedRotation(header), az = statedAzimuth(header);
+  // Turned by an odd quarter from what is stated, the same rows are found with X and Y swapped; block sizes tell which is right.
+  if (az !== null && !square(az)) for (const a of [az, -az, az - 90, -az - 90]) { const t = tryTurn(c, halfTurn(a)); if (t) return t; }
+  const found = tryTurn(c, 0) ?? findTurn(c, az);
+  if (found?.rot === 0) {
+    if (said) throw new Error(`The file says this model is rotated (${said}), but its blocks are listed in unrotated positions, so they cannot be put in the right place. Export it with real-world block centres.`);
+    return null;
+  }
+  return found;
 }
 
 function spacing(v: Float64Array): number {
@@ -111,9 +136,8 @@ function spacing(v: Float64Array): number {
   return d;
 }
 
-export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
-  const rot = statedRotation(f.preamble);
-  if (rot) throw new Error(`This block model is rotated (${rot}). Only unrotated models can be read for now.`);
+/** `side`: text of the description file that came with the CSV. */
+export function readBlocks(f: BlockCsv, m: BlockMap, side = ''): ReadBlocks {
   if (m.x < 0 || m.y < 0 || m.z < 0) throw new Error('Choose the X, Y and Z columns.');
   if (!m.attrs.length) throw new Error('Choose at least one column of data.');
   let n = 0;
@@ -147,7 +171,8 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
     k++;
   }
   if (k < 2) throw new Error('No blocks found in this file.');
-  const [X, Y, Z] = cols.slice(0, 3).map((a) => a!.subarray(0, k));
+  const [x, y, Z] = cols.slice(0, 3).map((a) => a!.subarray(0, k)), header = `${f.preamble}\n${side}`;
+  const turned = turnOf({ x, y, z: Z, dx: cols[3]?.subarray(0, k) ?? null, dy: cols[4]?.subarray(0, k) ?? null }, header), X = turned?.u ?? x, Y = turned?.v ?? y;
   const axis = (pos: Float64Array, size: Float64Array | null) => {
     let cell = Infinity, big = 0;
     if (size) for (let i = 0; i < k; i++) { if (size[i] > 0) { cell = Math.min(cell, size[i]); big = Math.max(big, size[i]); } }
@@ -162,6 +187,7 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
   if (total > MAX_CELLS) throw new Error(`This model covers ${Math.round(total / 1e6)} million cells of ${ax.cell} × ${ay.cell} × ${az.cell} m, more than a browser can hold. Export only the blocks around your pit and try again.`);
   if (total * m.attrs.length > MAX_VALUES) throw new Error(`${m.attrs.length} columns on ${Math.round(total / 1e6)} million cells is more than a browser can hold. Untick some columns and try again.`);
   const grid: GridDef = { ox: ax.lo + ax.cell / 2, oy: ay.lo + ay.cell / 2, oz: az.lo + az.cell / 2, nx: ax.n, ny: ay.n, nz: az.n, dx: ax.cell, dy: ay.cell, dz: az.cell };
+  if (turned) { const [px, py] = turned.pivot; [grid.ox, grid.oy] = fromGrid({ ox: px, oy: py, rot: turned.rot }, px + grid.ox, py + grid.oy); grid.rot = turned.rot; }
   const values = m.attrs.map((a) => new Float32Array(total).fill(a.kind === 'numeric' ? NaN : -1)), density = den ? new Float32Array(total).fill(NaN) : null;
   const seen = new Uint8Array(total);
   let bad = 0, overlaps = 0;
@@ -180,7 +206,8 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
       if (density && den) density[at] = den[i];
     }
   }
-  if (bad) throw new Error('These blocks do not sit on one straight grid. The model is probably rotated, or its sub-blocks have free heights. Export it unrotated, with regular or octree blocks.');
+  if (bad) throw new Error('These blocks do not sit on one straight grid. The model is probably tilted (rotated by dip, plunge or pitch), or its sub-blocks have free heights. Export it without tilt, with regular or octree blocks.');
   const known = density?.some((d) => d > 0) ?? false;
-  return { grid, attrs: m.attrs.map((a, i) => ({ ...a, values: values[i], categories: [...codes[i].keys()] })), density: known ? density : null, rows: k, negatives, overlaps, subBlocked: ax.big > ax.cell * 1.01 || ay.big > ay.cell * 1.01 || az.big > az.cell * 1.01 };
+  const said = statedAzimuth(header), differs = turned && said !== null && offSquare(said - turned.rot) > 0.05 && offSquare(said + turned.rot) > 0.05;
+  return { otherAzimuth: differs ? said : null, grid, attrs: m.attrs.map((a, i) => ({ ...a, values: values[i], categories: [...codes[i].keys()] })), density: known ? density : null, rows: k, negatives, overlaps, subBlocked: ax.big > ax.cell * 1.01 || ay.big > ay.cell * 1.01 || az.big > az.cell * 1.01 };
 }

@@ -1,5 +1,6 @@
 // The comparison itself: which models, which column of data, which outlines, which level. Used by the Compare screen, the layouts and the dig plan.
-import { areaRange, bbox, classOf, densityPerClass, hasDepth, mergeTotals, sumReports, volumeByClass, volumePair, type BlockSource, type ClassTotal, type Pt, type Range, type VolumeReport } from './core/mine';
+import { gridCorners } from './core/grid';
+import { areaRange, bbox, classOf, clipConvex, densityPerClass, hasDepth, mergeTotals, polyArea, sumReports, volumeByClass, volumePair, type BlockSource, type ClassTotal, type Pt, type Range, type VolumeReport } from './core/mine';
 import type { Area } from './core/types';
 import { sharedAttrs, through, type Shared } from './models';
 import { state, type ModelEntry } from './state';
@@ -66,12 +67,10 @@ export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.ar
   if (sel === 'all' && list.length) return { areas: list, whole: false, label: `All ${list.length} areas` };
   const one = list.find((x) => x.id === sel);
   if (one) return { areas: [one], whole: false, label: one.name };
-  const box = (m: ModelEntry) => { const g = m.result!.grid; return [g.ox - g.dx / 2, g.oy - g.dy / 2, g.ox + (g.nx - 0.5) * g.dx, g.oy + (g.ny - 0.5) * g.dy]; };
-  const p = box(a), q = box(b);
-  const x0 = Math.max(p[0], q[0]), y0 = Math.max(p[1], q[1]), x1 = Math.min(p[2], q[2]), y1 = Math.min(p[3], q[3]);
+  const outline = clipConvex(gridCorners(a.result!.grid), gridCorners(b.result!.grid));
   const tall = (m: ModelEntry) => { const g = m.result!.grid; return [g.oz - g.dz / 2, g.oz + (g.nz - 0.5) * g.dz]; }, [za, zb] = [tall(a), tall(b)], lo = Math.max(za[0], zb[0]), hi = Math.min(za[1], zb[1]);
-  if (x1 <= x0 || y1 <= y0 || hi <= lo) return null;
-  return { areas: [{ id: '*', name: 'Where both models overlap', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], lo, hi }], whole: true, label: 'Where both models overlap' };
+  if (outline.length < 3 || polyArea(outline) < 1e-6 || hi <= lo) return null;
+  return { areas: [{ id: '*', name: 'Where both models overlap', outline, lo, hi }], whole: true, label: 'Where both models overlap' };
 }
 
 export const source = (m: ModelEntry): BlockSource => ({ grid: m.result!.grid, values: m.result!.values, density: m.density });

@@ -483,7 +483,8 @@ async function savedProjects(): Promise<ProjectSummary[]> {
 }
 
 async function removeProject(id: string) {
-  try { await deleteProject(id); } catch (e) { console.error(e); toast('Could not delete this project', 'error'); return; }
+  if (state.project?.id === id) state.cancelSave();
+  try { await deleteProject(id); } catch (e) { console.error(e); if (state.project?.id === id) state.touch(); toast('Could not delete this project', 'error'); return; }
   if (state.project?.id === id) state.setProject(null);
   else if (state.saveStatus === 'error') state.touch(); // there may be room now
 }

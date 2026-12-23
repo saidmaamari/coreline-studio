@@ -55,6 +55,7 @@ function modelResult(r: unknown): boolean {
   const g = r.grid;
   if (![g.ox, g.oy, g.oz].every(isNum) || ![g.dx, g.dy, g.dz].every((v) => isNum(v) && v > 0)) return false;
   if (![g.nx, g.ny, g.nz].every((v) => Number.isInteger(v) && (v as number) > 0)) return false;
+  if (g.rot !== undefined && !isNum(g.rot)) delete g.rot;
   const n = (g.nx as number) * (g.ny as number) * (g.nz as number);
   if (n > MAX_CELLS || n !== r.values.length) return false;
   r.categories = texts(r.categories);
@@ -74,7 +75,11 @@ function model(m: Obj): boolean {
   m.name = text(m.name, 'Model');
   m.summary = text(m.summary);
   if (m.note !== undefined) m.note = text(m.note);
-  if (Array.isArray(m.attrs) && m.attrs.length) { m.attrs = objs(m.attrs).filter(modelColumn); return (m.attrs as Obj[]).length > 0; }
+  if (Array.isArray(m.attrs) && m.attrs.length) {
+    if ((m.result || m.meta) && !modelColumn(m)) { m.result = null; m.meta = null; }
+    m.attrs = objs(m.attrs).filter(modelColumn);
+    return (m.attrs as Obj[]).length > 0;
+  }
   return modelColumn(m); // saved before models held several columns
 }
 
