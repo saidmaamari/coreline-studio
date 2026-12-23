@@ -6,8 +6,8 @@ import { groupByHole, numericStats, toNumber } from './core/intervals';
 import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type Team, type ToolKey } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
-import { saveProject } from './store/db';
-import { adopt, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
+import { saveProject, storageMode } from './store/db';
+import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { scopeOf, type Scope } from './core/inside';
 
@@ -122,6 +122,8 @@ class AppState {
   private listeners = new Map<AppEvent, Set<() => void>>();
   private saveTimer = 0;
   saveStatus: 'saved' | 'saving' | 'error' = 'saved';
+  /** Why the last save failed, in words for the user. */
+  saveProblem: string | null = null;
   private catIndex = new Map<string, Map<string, number>>();
 
   on(evt: AppEvent, fn: () => void): () => void {
@@ -419,7 +421,7 @@ class AppState {
       // Restore saved models and view settings
       const fieldOk = (r: string | null | undefined) => (r && this.field(r) ? r : null);
       const known = new Set(this.fields().map((f) => f.ref));
-      this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { adopt(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
+      this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { reopen(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
       for (const m of this.models) this.colourAttrs(m);
       if (!this.models.some((m) => m.role)) { // projects from before models had a role
         const r = this.models.find((m) => m.imported), g = this.models.find((m) => !m.imported && /grade control/i.test(m.name));
@@ -479,11 +481,25 @@ class AppState {
     if (this.saveStatus !== 'saving') { this.saveStatus = 'saving'; this.emit('save'); }
     this.saveTimer = window.setTimeout(() => {
       this.snapshotInto(p);
-      saveProject(p)
-        .then(() => { this.saveStatus = 'saved'; })
-        .catch((e: unknown) => { console.error(e); this.saveStatus = 'error'; })
-        .finally(() => this.emit('save'));
+      void this.save(p);
     }, 600);
+  }
+
+  /** Forget a save that is still waiting, so a project being deleted is not written back. */
+  cancelSave() { clearTimeout(this.saveTimer); }
+
+  /** Store a project now. Never throws: a failure shows in saveStatus, and the project can still be worked on. */
+  async save(p: Project): Promise<boolean> {
+    try {
+      await saveProject(p);
+      this.saveProblem = storageMode() === 'memory' ? 'This browser blocks storage.' : null;
+    } catch (e) {
+      console.error(e);
+      this.saveProblem = e instanceof DOMException && e.name === 'QuotaExceededError' ? 'Storage for this browser is full.' : 'This browser could not store your project. Its storage may be full.';
+    }
+    this.saveStatus = this.saveProblem ? 'error' : 'saved';
+    this.emit('save');
+    return !this.saveProblem;
   }
 
   /** Copy models + view settings onto the project object before saving/exporting. */
@@ -554,7 +570,7 @@ class AppState {
       if (f.kind === 'categorical') {
         const map = (p.style.categoryColors[f.ref] ??= {});
         this.categories(f.ref).forEach((c, i) => {
-          map[c] ??= defaultCategoryColor(c, i);
+          if (!Object.hasOwn(map, c)) map[c] = defaultCategoryColor(c, i); // a code such as "constructor" is not a colour
         });
       } else if (!p.style.numericRanges[f.ref]) {
         const s = numericStats(this.numericValues(f.ref));
@@ -585,7 +601,7 @@ class AppState {
     if (!f || !this.project) return null;
     if (f.kind === 'categorical') {
       const hex = this.project.style.categoryColors[ref]?.[String(value)];
-      return hex ? hexToRgb(hex) : [150, 150, 150];
+      return typeof hex === 'string' ? hexToRgb(hex) : [150, 150, 150];
     }
     const v = toNumber(value);
     if (v === null) return null;

@@ -1,7 +1,6 @@
 // Project settings: everything general lives here, away from the working screens.
 import { crsOptions } from '../core/crs';
 import { state } from '../state';
-import { storageMode } from '../store/db';
 import { r2 } from '../compare';
 import { field, h, modal, numInput, select, toast } from './dom';
 import { setThemePref, themePref, type ThemePref } from './theme';
@@ -35,7 +34,7 @@ export function openSettings(done: () => void, start: Page = 'project') {
       field('Company or mine', text(s.company, (v) => { s.company = v; }, 'Shown on map sheets')),
       field('Coordinate system (UTM zone)', select(crsOptions(), crs, (v) => { crs = v; }), 'Used for online backgrounds and to line up drone files. Your coordinates are never changed.'),
       h('div', { class: 'stats-line' }, `${p.collars.length} holes, ${metres >= 1000 ? `${(metres / 1000).toFixed(1)} km` : `${Math.round(metres)} m`} drilled, ${p.tables.length} data tables, ${state.models.length} models`),
-      storageMode() === 'memory' ? h('div', { class: 'warn' }, 'This browser blocks storage. Use Save to file to keep your work.') : null) },
+      state.saveProblem ? h('div', { class: 'warn' }, `${state.saveProblem} Use Save to file to keep your work.`) : null) },
     levels: { label: 'Benches and flitches', el: h('div', null,
       h('div', { class: 'row2' }, field('Bench height, m', numInput(b.height, (v) => { b.height = v; preview(); })), field('Flitches in each bench', numInput(b.flitches, (v) => { b.flitches = Math.round(v); preview(); }, { min: '1', step: '1' }))),
       field('Floor of any one bench, m', numInput(b.base, (v) => { b.base = v; preview(); }), 'From your mine design, e.g. 480. All other benches follow from it.'),

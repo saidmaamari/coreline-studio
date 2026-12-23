@@ -532,8 +532,10 @@ export class LayoutView {
     } else if (i.type === 'north') {
       out.push(field('Style', select([{ value: 'arrow', label: 'Arrow' }, { value: 'compass', label: 'Compass' }, { value: 'simple', label: 'Simple line' }], i.style, (v) => this.set(i, { style: v as 'arrow' }, 'style'))), h('div', { class: 'hint' }, 'Grid north. Maps on the page always have north at the top.'));
     } else if (i.type === 'table') {
-      const { a, b } = pickPair(), data = [...new Map([a, b].flatMap((m) => m?.attrs ?? []).map((q) => [q.meta.field, q.meta.label] as const))];
-      out.push(field('Numbers from', select([{ value: 'both', label: 'Both models, compared' }, { value: 'a', label: a?.name ?? 'First model' }, ...(b ? [{ value: 'b', label: b.name }] : [])], i.models, (v) => this.set(i, { models: v as 'a' }, 'models')), 'The two models are the ones chosen in Compare.'),
+      const { a, b } = pickPair(), own = i.model ? state.models.find((m) => m.id === i.model) : null, others = state.builtModels().filter((m) => m.id !== a?.id && m.id !== b?.id);
+      const now = !i.model ? i.models : i.model === a?.id ? 'a' : i.model === b?.id ? 'b' : i.model, gone = i.model && !own ? [{ value: i.model, label: 'Removed model' }] : [];
+      const data = [...new Map((own ? [own] : [a, b]).flatMap((m) => m?.attrs ?? []).map((q) => [q.meta.field, q.meta.label] as const))];
+      out.push(field('Numbers from', select([{ value: 'both', label: 'Both models, compared' }, { value: 'a', label: a?.name ?? 'First model' }, ...(b ? [{ value: 'b', label: b.name }] : []), ...others.map((m) => ({ value: m.id, label: m.name })), ...gone], now, (v) => { const pick = v === 'both' ? undefined : v === 'a' ? a?.id : v === 'b' ? b?.id : v; this.set(i, { models: v === 'both' || v === 'b' ? v : 'a', model: pick }, 'models'); this.renderSide(); }), 'Both models are the two chosen in Compare.'),
         field('Data', select([{ value: '', label: 'Same as the first map' }, ...data.map(([value, label]) => ({ value, label }))], i.attr ?? '', (v) => this.set(i, { attr: v || undefined }, 'attr'))),
         h('div', { class: 'checks' }, this.check('Show tonnes, if a model has density', i.tonnes, (v) => this.set(i, { tonnes: v }, 'tonnes')), this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame'))));
     } else if (i.type === 'picture') out.push(this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame')), h('div', { class: 'hint' }, 'A 3D or section picture stays as it was when you added it.'));

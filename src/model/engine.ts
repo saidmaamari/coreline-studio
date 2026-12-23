@@ -1,5 +1,6 @@
 // Modelling engine: runs inside a Web Worker (falls back to main thread).
 // All maths is on typed arrays to keep memory low; no GPU needed.
+import { fromGrid, toGrid } from '../core/grid';
 import { buildImplicit } from './implicit';
 
 export interface GridDef {
@@ -12,6 +13,8 @@ export interface GridDef {
   dx: number;
   dy: number;
   dz: number;
+  /** Degrees the grid is turned clockwise from north about the centre of its first block (azimuth of its Y axis). Positions come from core/grid. */
+  rot?: number;
 }
 
 export interface Aniso {
@@ -391,6 +394,17 @@ function reachOf(req: ModelRequest, g: GridDef): Uint8Array {
 }
 
 export function runModel(req: ModelRequest, progress: Progress): ModelResult {
+  const g = req.grid;
+  if (!g.rot) return estimate(req, progress);
+  // On a turned grid the samples and directions are turned back instead, and the answer is turned again.
+  const xs = new Float64Array(req.xs.length), ys = new Float64Array(req.xs.length), by = (a: Aniso, d: number): Aniso => ({ ...a, azimuth: (((a.azimuth + d) % 360) + 360) % 360 });
+  for (let i = 0; i < xs.length; i++) [xs[i], ys[i]] = toGrid(g, req.xs[i], req.ys[i]);
+  const r = estimate({ ...req, xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && by(req.aniso, -g.rot) }, progress);
+  for (const { positions: p } of r.meshes) for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = fromGrid(g, p[i], p[i + 1]);
+  return { ...r, grid: g, aniso: r.aniso && by(r.aniso, g.rot) };
+}
+
+function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const t0 = performance.now();
   const g = req.grid;
   const n = req.values.length;
@@ -598,7 +612,7 @@ export function surfaceNets(f: Float32Array, g: GridDef, smoothIters: number): {
       ne++;
     }
     const vi = pos.length / 3;
-    pos.push(g.ox + (i + sx / ne) * g.dx, g.oy + (j + sy / ne) * g.dy, g.oz + (k + sz / ne) * g.dz);
+    pos.push(...fromGrid(g, g.ox + (i + sx / ne) * g.dx, g.oy + (j + sy / ne) * g.dy), g.oz + (k + sz / ne) * g.dz);
     cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)] = vi;
   }
   const cellAt = (i: number, j: number, k: number) => cellVert[((k + 1) * cy + (j + 1)) * cx + (i + 1)];

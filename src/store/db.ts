@@ -1,5 +1,8 @@
 // Local persistence in IndexedDB. Nothing is ever sent over the network.
 import type { Project } from '../core/types';
+import { sanitiseProject } from './sanitise';
+import { slim } from '../models';
+import type { ModelEntry } from '../state';
 
 // Kept from the app's first name so projects saved earlier still open.
 const DB_NAME = 'drillhole-studio';
@@ -14,7 +17,11 @@ function open(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => { dbp = null; }; // the browser dropped the connection: open a new one next time
+      resolve(db);
+    };
     req.onerror = () => reject(req.error ?? new Error('IndexedDB unavailable'));
   });
   return dbp;
@@ -26,7 +33,9 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
       new Promise<T>((resolve, reject) => {
         const t = db.transaction(STORE, mode);
         const r = fn(t.objectStore(STORE));
-        r.onsuccess = () => resolve(r.result);
+        // A full disk can fail the transaction after the request itself succeeded, so wait for the commit.
+        t.oncomplete = () => resolve(r.result);
+        t.onabort = () => reject(t.error ?? r.error ?? new Error('IndexedDB error'));
         r.onerror = () => reject(r.error ?? new Error('IndexedDB error'));
       }),
   );
@@ -37,63 +46,62 @@ export interface ProjectSummary {
   name: string;
   holes: number;
   updated: number;
+  /** The latest version is only in this tab, because it could not be stored. */
+  unsaved: boolean;
 }
 
-// In-memory fallback when IndexedDB is blocked (e.g. some privacy modes)
+// Projects that are not in IndexedDB: all of them when it is blocked (e.g. some privacy modes),
+// otherwise the latest version of those that could not be stored. Gone when the tab closes.
 const memory = new Map<string, Project>();
 let useMemory = false;
 
-async function guard<T>(fn: () => Promise<T>, fallback: () => T): Promise<T> {
-  if (useMemory) return fallback();
+/** False when this browser gives us no database at all. One failed read or write does not count. */
+async function hasDatabase(): Promise<boolean> {
+  if (useMemory) return false;
   try {
-    return await fn();
+    await open();
   } catch {
     useMemory = true;
-    return fallback();
   }
+  return !useMemory;
 }
 
 export function storageMode(): 'indexeddb' | 'memory' {
   return useMemory ? 'memory' : 'indexeddb';
 }
 
-export function saveProject(p: Project): Promise<void> {
+/** Rejects when the project could not be stored; it then stays available in this tab. */
+export async function saveProject(p: Project): Promise<void> {
   p.updated = Date.now();
-  return guard(
-    async () => {
-      await tx('readwrite', (s) => s.put(p));
-    },
-    () => {
-      memory.set(p.id, structuredClone(p));
-    },
-  );
+  if (!(await hasDatabase())) {
+    memory.set(p.id, structuredClone(p));
+    return;
+  }
+  try {
+    await tx('readwrite', (s) => s.put(p));
+  } catch (e) {
+    memory.set(p.id, structuredClone(p));
+    throw e;
+  }
+  memory.delete(p.id);
 }
 
-export function loadProject(id: string): Promise<Project | null> {
-  return guard(
-    async () => (await tx<Project | undefined>('readonly', (s) => s.get(id))) ?? null,
-    () => memory.get(id) ?? null,
-  );
+export async function loadProject(id: string): Promise<Project | null> {
+  const unsaved = memory.get(id);
+  if (unsaved || !(await hasDatabase())) return unsaved ?? null;
+  return (await tx<Project | undefined>('readonly', (s) => s.get(id))) ?? null;
 }
 
-export function deleteProject(id: string): Promise<void> {
-  return guard(
-    async () => {
-      await tx('readwrite', (s) => s.delete(id));
-    },
-    () => {
-      memory.delete(id);
-    },
-  );
+export async function deleteProject(id: string): Promise<void> {
+  if (await hasDatabase()) await tx('readwrite', (s) => s.delete(id));
+  memory.delete(id);
 }
 
-export function listProjects(): Promise<ProjectSummary[]> {
-  const summarise = (all: Project[]) =>
-    all.map((p) => ({ id: p.id, name: p.name, holes: p.collars.length, updated: p.updated })).sort((a, b) => b.updated - a.updated);
-  return guard(
-    async () => summarise(await tx<Project[]>('readonly', (s) => s.getAll() as IDBRequest<Project[]>)),
-    () => summarise([...memory.values()]),
-  );
+export async function listProjects(): Promise<ProjectSummary[]> {
+  const stored = (await hasDatabase()) ? await tx<Project[]>('readonly', (s) => s.getAll() as IDBRequest<Project[]>) : [];
+  return [...stored.filter((p) => !memory.has(p.id)), ...memory.values()]
+    .map((p) => ({ id: p.id, name: typeof p.name === 'string' ? p.name : 'Untitled project', holes: p.collars?.length ?? 0, updated: p.updated, unsaved: memory.has(p.id) }))
+    .sort((a, b) => b.updated - a.updated);
 }
 
 export function newId(): string {
@@ -124,7 +132,7 @@ function fromB64(b64: string): ArrayBuffer {
 
 /** Project file (.coreline.json) for backup / moving between computers — data, styles and models. Stays a local file. */
 export function serialiseProject(p: Project): Blob {
-  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: p }, (_k, v: unknown) => {
+  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: { ...p, models: (p.models as ModelEntry[] | undefined)?.map(slim) } }, (_k, v: unknown) => {
     if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
       const ta = v as TA;
       return { __ta: ta.constructor.name, b64: toB64(new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength)) };
@@ -145,9 +153,7 @@ export async function deserialiseProject(file: File): Promise<Project> {
     return v;
   });
   if (!raw || typeof raw !== 'object' || !['coreline-studio', 'drillhole-studio'].includes(String((raw as { format?: unknown }).format))) throw new Error('Not a Coreline Studio project file');
-  const p = (raw as { project: Project }).project;
-  if (!p || !Array.isArray(p.collars) || !Array.isArray(p.tables)) throw new Error('Project file is incomplete');
+  const p = sanitiseProject((raw as { project?: unknown }).project);
   p.id = newId();
-  p.style ??= { categoryColors: {}, numericRanges: {} };
   return p;
 }

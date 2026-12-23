@@ -1,7 +1,7 @@
 // Data & analysis > Structures: load oriented-core measurements, stereonet, set statistics.
 import { buildStructures, meanPlane, poleXY, type OrientedStructure } from '../core/structures';
 import { demoStructures } from '../demo/synth';
-import { parseFile } from '../io/parse';
+import { parseFile, toCsv } from '../io/parse';
 import { state } from '../state';
 import { ask, download, h, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
@@ -94,9 +94,8 @@ export function renderStructures(rerender: () => void): HTMLElement {
     h('label', { class: 'inline' }, show, 'Show on holes (3D and sections)'),
     h('span', { class: 'spacer' }),
     h('button', { class: 'btn small', onclick: () => {
-      const lines = ['HoleID,Depth,Type,Alpha,Beta,Dip,DipDirection,X,Y,Z'];
-      for (const it of items) lines.push([it.row.holeId, it.row.depth, it.row.type, it.row.alpha ?? '', it.row.beta ?? '', it.dip.toFixed(1), it.dipDir.toFixed(1), it.pos.x.toFixed(2), it.pos.y.toFixed(2), it.pos.z.toFixed(2)].join(','));
-      download('structures_oriented.csv', lines.join('\n'), 'text/csv');
+      const rows = items.map((it) => [it.row.holeId, it.row.depth, it.row.type, it.row.alpha ?? '', it.row.beta ?? '', it.dip.toFixed(1), it.dipDir.toFixed(1), it.pos.x.toFixed(2), it.pos.y.toFixed(2), it.pos.z.toFixed(2)]);
+      download('structures_oriented.csv', toCsv(['HoleID', 'Depth', 'Type', 'Alpha', 'Beta', 'Dip', 'DipDirection', 'X', 'Y', 'Z'], rows), 'text/csv');
     } }, icon('download', 13), 'CSV with dip and dip direction'),
     h('button', { class: 'btn small', onclick: () => void importStructures(rerender) }, 'Replace file…'),
     h('button', { class: 'btn small danger', onclick: async () => { if (await ask('Remove the structures?', 'All structural measurements go from this project.', 'Remove')) { state.setStructures(undefined); rerender(); } } }, 'Remove'),

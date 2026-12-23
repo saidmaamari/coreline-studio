@@ -2,6 +2,7 @@ import { structureColor } from './structures';
 import { traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
+import { gridBox, toGrid } from '../core/grid';
 import { positionAt } from '../core/desurvey';
 import { hexToRgb, rgbToHex } from '../core/color';
 import { blockColour } from './blockDraw';
@@ -177,7 +178,7 @@ export class SectionView {
     if (!r || !meta || (this.mode === 'section' && !s)) return;
     const g = r.grid;
     const blockAt = (x: number, y: number, z: number): number => {
-      const ix = Math.round((x - g.ox) / g.dx), iy = Math.round((y - g.oy) / g.dy), iz = Math.round((z - g.oz) / g.dz);
+      const [gx, gy] = toGrid(g, x, y), ix = Math.round((gx - g.ox) / g.dx), iy = Math.round((gy - g.oy) / g.dy), iz = Math.round((z - g.oz) / g.dz);
       if (ix < 0 || iy < 0 || iz < 0 || ix >= g.nx || iy >= g.ny || iz >= g.nz) return -1;
       return (iz * g.ny + iy) * g.nx + ix;
     };
@@ -190,8 +191,9 @@ export class SectionView {
       nu = Math.min(1500, Math.ceil((u1 - u0) / st)); nv = Math.min(1000, Math.ceil((v1 - v0) / (g.dz / 2)));
       world = (i, j) => { const u = u0 + ((i + 0.5) / nu) * (u1 - u0); return [s.cx + u * Math.sin(a), s.cy + u * Math.cos(a), v1 - ((j + 0.5) / nv) * (v1 - v0)]; };
     } else {
-      u0 = g.ox - g.dx / 2; u1 = g.ox + (g.nx - 0.5) * g.dx; v0 = g.oy - g.dy / 2; v1 = g.oy + (g.ny - 0.5) * g.dy;
+      [u0, v0, u1, v1] = gridBox(g);
       nu = g.nx; nv = g.ny;
+      if (g.rot) { const st = Math.max(Math.min(g.dx, g.dy) / 4, Math.max(u1 - u0, v1 - v0) / 2000); nu = Math.ceil((u1 - u0) / st); nv = Math.ceil((v1 - v0) / st); }
       world = (i, j) => [u0 + ((i + 0.5) / nu) * (u1 - u0), v1 - ((j + 0.5) / nv) * (v1 - v0), state.level.rl];
     }
     const cv = document.createElement('canvas');

@@ -1,5 +1,6 @@
 // Import a block model from CSV, with every column of data it holds.
-import { autoBlockMap, dataColumns, openBlockCsv, plainName, readBlocks, statedRotation, unitFactor, unitIn, type AttrColumn, type BlockCsv, type BlockMap, type ReadBlocks } from '../io/blockModel';
+import { autoBlockMap, dataColumns, openBlockCsv, plainName, readBlocks, unitFactor, unitIn, type AttrColumn, type BlockCsv, type BlockMap, type ReadBlocks } from '../io/blockModel';
+import { gridBox, turnText } from '../core/grid';
 import { modelOnlyRef, useAttr, type ModelAttr } from '../models';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { newId } from '../store/db';
@@ -26,7 +27,7 @@ export function entryFromBlocks(r: ReadBlocks, name: string, cols: ColumnChoice[
     return { kind, meta: { field: f?.ref ?? modelOnlyRef(c.name), label: bare, unit, sg: 0, method: 'Imported' }, result: { kind, grid: g, values: a.values, meshes: [], variogram: null, elapsedMs: 0, categories: once, proportions: [] } };
   });
   const m: ModelEntry = { id: newId(), kind: 'grade', name, visible: false, imported: true, density: r.density, settings: null, summary: '', attrs, result: null, meta: null,
-    note: `${file}, blocks of ${[g.dx, g.dy, g.dz].map((v) => Math.round(v * 100) / 100).join(' × ')} m${r.density ? ', has density' : ', no density'}` };
+    note: `${file}, blocks of ${[g.dx, g.dy, g.dz].map((v) => Math.round(v * 100) / 100).join(' × ')} m${g.rot ? `, ${turnText(g)}` : ''}${r.density ? ', has density' : ', no density'}` };
   useAttr(m, attrs.find((a) => a.kind === 'grade')?.meta.field);
   return m;
 }
@@ -43,15 +44,13 @@ export async function openBlockImport(files?: File[], asTable?: (f: File) => voi
     if (c && c.sample.length && !csv) { csv = c; file = f.name; } else if (text.length < 200_000) side += `${text}\n`;
   }
   if (!csv) { toast('No X, Y and Z columns found. Export the block model as CSV with block centres.', 'error', 7000); return; }
-  const rot = statedRotation(`${csv.preamble}\n${side}`);
-  if (rot) { toast(`This block model is rotated (${rot}). Only unrotated models can be read for now.`, 'error', 8000); return; }
-  dialog(csv, file, asTable ? () => asTable(picked[0]) : undefined, role ?? (state.reserveModel() ? undefined : 'reserve'));
+  dialog(csv, side, file, asTable ? () => asTable(picked[0]) : undefined, role ?? (state.reserveModel() ? undefined : 'reserve'));
 }
 
 /** What a model that comes from a file is to the project. */
 export const rolePick = (role: ModelEntry['role'], set: (r: ModelEntry['role']) => void) => field('This is', select([{ value: 'reserve', label: `The reserve model, from exploration${state.reserveModel() ? ` (replaces ${state.reserveModel()!.name} in that place)` : ''}` }, { value: 'gc', label: 'The grade control model' }, { value: '', label: 'Another block model' }], role ?? '', (v) => set((v || undefined) as ModelEntry['role'])));
 
-function dialog(csv: BlockCsv, file: string, asTable: (() => void) | undefined, role: ModelEntry['role']) {
+function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void) | undefined, role: ModelEntry['role']) {
   const map = autoBlockMap(csv), fields = state.fields();
   const name = h('input', { type: 'text', value: role === 'reserve' ? 'Reserve model' : file.replace(/\.[^.]+$/, '') });
   const all = csv.headers.map((x, i) => ({ value: String(i), label: x })), none = { value: '-1', label: 'Not in this file' };
@@ -95,15 +94,16 @@ function dialog(csv: BlockCsv, file: string, asTable: (() => void) | undefined, 
       try {
         const on = cols.filter((c) => c.on), twice = on.find((c, i) => c.ref && on.findIndex((q) => q.ref === c.ref) !== i);
         if (twice) throw new Error(`Two columns are matched to ${state.field(twice.ref)?.label}. Give each one its own, or untick one.`);
-        const r = readBlocks(csv, { ...map, attrs: on.map((c) => ({ col: c.col, kind: c.kind, factor: factorOf(c)?.by })) }), m = entryFromBlocks(r, name.value.trim() || file, on, file), e = state.extent(), g = r.grid;
+        const r = readBlocks(csv, { ...map, attrs: on.map((c) => ({ col: c.col, kind: c.kind, factor: factorOf(c)?.by })) }, side), m = entryFromBlocks(r, name.value.trim() || file, on, file), e = state.extent(), g = r.grid, box = gridBox(g);
         state.models.push(m);
         state.colourAttrs(m);
         if (role) state.setRole(m.id, role);
-        const far = e && (g.ox > e.maxX || g.ox + g.nx * g.dx < e.minX || g.oy > e.maxY || g.oy + g.ny * g.dy < e.minY);
+        const far = e && (box[0] > e.maxX || box[2] < e.minX || box[1] > e.maxY || box[3] < e.minY);
         const mid = g.oz + (g.nz * g.dz) / 2;
         state.showModel(m.id);
         if (state.slice.hi < g.oz || state.slice.lo > g.oz + g.nz * g.dz) { const f = state.benching.height / state.benching.flitches, lo = state.benching.base + Math.floor((mid - state.benching.base) / f) * f; state.setSlice(lo, lo + f); }
-        toast(`${r.rows.toLocaleString('en-US')} blocks read with ${on.length} ${on.length === 1 ? 'column' : 'columns'} of data${r.subBlocked ? ', sub-blocks split to the smallest size' : ''}${r.negatives ? `, ${r.negatives.toLocaleString('en-US')} negative values treated as empty` : ''}`, 'ok', 7000);
+        toast(`${r.rows.toLocaleString('en-US')} blocks read with ${on.length} ${on.length === 1 ? 'column' : 'columns'} of data${g.rot ? `, ${turnText(g)}` : ''}${r.subBlocked ? ', sub-blocks split to the smallest size' : ''}${r.negatives ? `, ${r.negatives.toLocaleString('en-US')} negative values treated as empty` : ''}`, 'ok', 7000);
+        if (r.otherAzimuth !== null) toast(`The file says azimuth ${r.otherAzimuth}°, but its blocks are ${turnText(g)}. The block positions were used. Check the file.`, 'error', 9000);
         if (r.overlaps) toast(`${r.overlaps.toLocaleString('en-US')} blocks overlap others; the last one in the file was used. Check the file.`, 'error', 9000);
         if (far) toast('This model is not near your drill holes. Check that both use the same coordinate system.', 'error', 9000);
         return true;

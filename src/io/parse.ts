@@ -66,6 +66,11 @@ export function parseText(source: string, text: string): RawTable[] {
   return t ? [t] : [];
 }
 
+/** Text that a spreadsheet would run as a formula when the CSV is opened. Plain negative numbers are left alone. */
+const RUNS = /^(?:[=@\t\r]|[+-](?![\d.]*(?:e[+-]?\d+)?$))/i;
+/** One text cell of a CSV, quoted when needed. */
+export const csvText = (s: string): string => Papa.unparse([[s]], { escapeFormulae: RUNS });
+
 export function toCsv(headers: string[], rows: CellValue[][]): string {
-  return Papa.unparse({ fields: headers, data: rows.map((r) => r.map((c) => (c === null ? '' : c))) });
+  return Papa.unparse({ fields: headers, data: rows.map((r) => r.map((c) => (c === null ? '' : c))) }, { escapeFormulae: RUNS });
 }

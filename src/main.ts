@@ -3,7 +3,7 @@ import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } fro
 
 initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
-import { deleteProject, deserialiseProject, listProjects, loadProject, newId, saveProject, serialiseProject } from './store/db';
+import { deleteProject, deserialiseProject, listProjects, loadProject, newId, serialiseProject, type ProjectSummary } from './store/db';
 import { state, type ModelEntry } from './state';
 import { ask, clear, download, dropQuestions, h, modal, pickFiles, toast } from './ui/dom';
 import { heroArt } from './ui/hero';
@@ -78,13 +78,20 @@ function supportButton(): HTMLElement {
 
 function saveBadge(): HTMLElement {
   const el = h('span', { class: 'save-badge project-only', role: 'status', 'aria-live': 'polite' });
+  let warned = false; // once per run of failures, not on every edit
   const sync = () => {
     const st = state.saveStatus;
     el.className = `save-badge project-only ${st}`;
     el.textContent = st === 'saving' ? 'Saving…' : st === 'error' ? '⚠ Not saved' : '✓ Saved';
-    el.title = st === 'error' ? 'Could not save to this browser. Use Save to file to keep a copy' : 'Your data, colours and models are saved automatically in this browser';
+    el.title = st === 'error' ? `${state.saveProblem ?? 'Could not save to this browser.'} Use Save to file to keep a copy` : 'Your data, colours and models are saved automatically in this browser';
   };
-  state.on('save', sync);
+  state.on('save', () => {
+    sync();
+    if (state.saveStatus === 'saved') warned = false;
+    if (state.saveStatus !== 'error' || warned) return;
+    warned = true;
+    toast(`Not saved. ${state.saveProblem} Your latest work will be lost when you close this tab, so save it to a file.`, 'error', 20000, { label: 'Save to file', run: exportProject });
+  });
   sync();
   return el;
 }
@@ -218,7 +225,7 @@ const ribbon = new Ribbon([
       { id: 'names', label: 'Hole names', what: 'Show or hide the name at each collar.', icon: 'label', run: () => { state.showLabels = !state.showLabels; state.emit('style'); }, on: () => state.showLabels },
     ] },
     { label: 'Background', tools: [
-      { id: 'basemap', label: 'Map', more: true, what: 'Satellite or street map behind your data. This loads pictures from the internet; your data stays here.', icon: 'basemap', on: () => plan.basemap !== 'none',
+      { id: 'basemap', label: 'Map', more: true, what: 'Satellite or street map behind your data. Off until you switch it on. The pictures come from Esri or OpenStreetMap, who can see which area you are looking at, but not your holes or grades.', icon: 'basemap', on: () => plan.basemap !== 'none',
         run: (b) => { if (!plan.canBasemap) { toast('Set the coordinate system first', 'info'); settings('project'); return; } menu(b, ([['none', 'None'], ['imagery', 'Satellite'], ['osm', 'Street map']] as const).map(([k, label]) => ({ label, on: plan.basemap === k, run: () => { setView('map'); plan.setBasemap(k); ribbon.sync(); } }))); } },
       { id: 'exag', label: 'Stretch', more: true, what: 'Stretch 3D heights so flat ground is easier to read.', icon: 'stretch', on: () => three.getExag() !== 1,
         run: (b) => menu(b, [1, 1.5, 2, 3, 5].map((v) => ({ label: v === 1 ? 'True scale' : `${v} times`, on: three.getExag() === v, run: () => { setView('3d'); three.setExag(v); ribbon.sync(); } }))) },
@@ -233,7 +240,7 @@ const header = h('header', { class: 'topbar' },
   saveBadge(),
   ribbon.tabs,
   h('span', { class: 'spacer' }),
-  h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
+  h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. If you switch on a map background, its provider can see the area you look at. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
   supportButton(),
   themeButton(),
   tip(h('button', { class: 'icon-btn gear project-only', onclick: () => settings() }, icon('settings', 22)), 'Settings', 'Coordinate system, benches and flitches, names and defaults, theme.'),
@@ -425,7 +432,7 @@ function renderLegendAll() {
 // ---------- Welcome / projects ----------
 async function renderWelcome() {
   clear(welcome);
-  const list = await listProjects();
+  const list = await savedProjects();
   welcome.append(
     h('div', { class: 'welcome-card' },
       h('div', { class: 'welcome-hero' },
@@ -441,7 +448,7 @@ async function renderWelcome() {
           h('ul', { class: 'promise' },
             h('li', null, h('b', null, 'No upload'), 'Files are read on this computer and never leave it.'),
             h('li', null, h('b', null, 'No login'), 'Projects are kept in this browser. Save one to a file any time.'),
-            h('li', null, h('b', null, 'Works offline'), 'Online maps are optional and off by default.'),
+            h('li', null, h('b', null, 'Works offline'), 'Once the page is open it needs no internet. Map backgrounds are optional and off by default.'),
             h('li', null, h('b', null, 'Open source'), 'The code is free to read and reuse.'),
           ),
         ),
@@ -454,12 +461,12 @@ async function renderWelcome() {
 }
 
 /** One saved project: open it, or delete it after a question. */
-function projectCard(s: Awaited<ReturnType<typeof listProjects>>[number], open: () => void, gone: () => void): HTMLElement {
+function projectCard(s: ProjectSummary, open: () => void, gone: () => void): HTMLElement {
   return h('div', { class: 'recent-card' },
-    h('button', { class: 'recent-open', onclick: open }, h('b', { title: s.name }, s.name), h('span', { class: 'hint' }, `${s.holes} holes, ${new Date(s.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`)),
+    h('button', { class: 'recent-open', onclick: open }, h('b', { title: s.name }, s.name), h('span', { class: 'hint' }, `${s.holes} holes, ${new Date(s.updated).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}${s.unsaved ? ', not saved' : ''}`)),
     h('button', { class: 'icon-btn', title: 'Delete', 'aria-label': `Delete ${s.name}`, onclick: async () => {
       if (!(await ask('Delete this project?', `"${s.name}" will be removed from this browser. This cannot be undone.`, 'Delete project'))) return;
-      await deleteProject(s.id);
+      await removeProject(s.id);
       gone();
     } }, icon('trash', 16)));
 }
@@ -472,7 +479,7 @@ function welcomeFooter(): HTMLElement {
 
 async function loadDemo() {
   const p = await buildDemo();
-  await saveProject(p);
+  await state.save(p);
   state.setProject(p);
   toast('Demo loaded: a reserve model from exploration, and a grade control model from the mine. Open Compare to see them together', 'ok');
 }
@@ -492,33 +499,50 @@ async function renewDemo(old: Project): Promise<Project> {
   const others = ((old.models ?? []) as ModelEntry[]).filter((m) => m.id !== 'demo-reserve' && m.id !== 'demo-gc');
   for (const m of others) { m.visible = false; m.role = undefined; if (m.name === 'Grade control model') m.name = 'My earlier model'; }
   p.models = [...(p.models ?? []), ...others];
-  await saveProject(p);
+  await state.save(p);
   return p;
 }
 
+async function savedProjects(): Promise<ProjectSummary[]> {
+  try { return await listProjects(); } catch (e) { console.error(e); toast('Could not read the projects saved in this browser. Reload the page to try again.', 'error', 8000); return []; }
+}
+
+async function removeProject(id: string) {
+  if (state.project?.id === id) state.cancelSave();
+  try { await deleteProject(id); } catch (e) { console.error(e); if (state.project?.id === id) state.touch(); toast('Could not delete this project', 'error'); return; }
+  if (state.project?.id === id) state.setProject(null);
+  else if (state.saveStatus === 'error') state.touch(); // there may be room now
+}
+
 async function openProject(id: string) {
-  const p = await loadProject(id);
+  let p: Project | null;
+  try { p = await loadProject(id); } catch (e) { console.error(e); toast('Could not read this project. Reload the page to try again.', 'error', 8000); return; }
   if (!p) { toast('Project not found', 'error'); return; }
   if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo now has both teams: exploration with the reserve model, and grade control with its own holes and model', 'ok', 8000); return; }
   state.setProject(p);
+}
+
+/** Shown first and stored after, so a file that cannot be shown is never kept and opened again at the next start. */
+async function showFromFile(f: File) {
+  const p = await deserialiseProject(f);
+  try { state.setProject(p); } catch (e) { console.error(e); state.setProject(null); throw new Error('This project file is damaged and could not be opened'); }
+  await state.save(p);
 }
 
 async function openProjectFile() {
   const [f] = await pickFiles('.json,.coreline.json,.dhs.json', false);
   if (!f) return;
   try {
-    const p = await deserialiseProject(f);
-    await saveProject(p);
-    state.setProject(p);
+    await showFromFile(f);
   } catch (e) {
     toast(e instanceof Error ? e.message : 'Could not open file', 'error');
   }
 }
 
 async function showProjects() {
-  const list = await listProjects();
+  const list = await savedProjects();
   const body = h('div', { class: 'proj-list' },
-    ...list.map((s) => projectCard(s, () => { void openProject(s.id); close(); }, () => { close(); if (state.project?.id === s.id) state.setProject(null); void showProjects(); })),
+    ...list.map((s) => projectCard(s, () => { void openProject(s.id); close(); }, () => { close(); void showProjects(); })),
     list.length ? null : h('div', { class: 'hint' }, 'No saved projects yet.'),
   );
   const close = modal('Projects on this computer', body, [
@@ -552,6 +576,7 @@ state.on('project', () => {
   planDefaults();
   renderLegendAll();
   setTool(state.tool === 'plan' ? null : state.tool);
+  ribbon.sync();
 });
 /** Re-render a panel unless the user is typing or picking a colour in it. */
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
@@ -590,7 +615,7 @@ document.addEventListener('drop', (e) => {
   if (layerFiles.length) { void importLayerFiles(layerFiles); if (layerFiles.length === files.length) return; }
   const rest = files.filter((f) => !isLayerFile(f.name));
   if (rest.length === 1 && rest[0].name.endsWith('.json')) {
-    void deserialiseProject(rest[0]).then(async (p) => { await saveProject(p); state.setProject(p); }).catch((err: unknown) => toast(String(err), 'error'));
+    void showFromFile(rest[0]).catch((err: unknown) => toast(err instanceof Error ? err.message : 'Could not open file', 'error'));
   } else openImport(rest);
 });
 
@@ -598,4 +623,4 @@ try { const v = localStorage.getItem('dhs.view'); if (v && VIEWS.some((x) => x.k
 document.body.classList.remove('has-project');
 void renderWelcome();
 // Reopen the most recent project
-void listProjects().then((l) => { if (l.length && !state.project) void openProject(l[0].id); });
+void savedProjects().then((l) => { if (l.length && !state.project) void openProject(l[0].id); });
