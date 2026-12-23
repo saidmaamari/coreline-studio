@@ -13,7 +13,8 @@ import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { DemLayer, LinesLayer } from '../core/types';
-import { labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
+import { r2 } from '../compare';
+import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
 import type { GridDef } from '../model/engine';
@@ -228,6 +229,13 @@ export class PlanView {
     this.fitted = true;
   }
 
+  /** Ground on screen: min x, min y, max x, max y. Null before the map was ever shown. */
+  window(): [number, number, number, number] | null {
+    if (!this.map || !this.fitted) return null;
+    const s = this.map.getSize(), a = this.toXY(this.map.containerPointToLatLng([0, s.y])), b = this.toXY(this.map.containerPointToLatLng([s.x, 0]));
+    return s.x && s.y ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] : null;
+  }
+
   invalidate() {
     if (!this.map) { this.build(); return; }
     this.map.invalidateSize();
@@ -343,15 +351,17 @@ export class PlanView {
 
   private drawAreas() {
     this.areaLayer.clearLayers();
-    if (!this.map || !state.showAreas) return;
+    if (!this.map) return;
     state.areas.forEach((a, i) => {
+      if (a.hidden) return;
+      const here = !state.picked || !!areaRange(a, state.picked); // an area above or below the picked level is only a faint dashed line
       const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
       const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'area', id: a.id }, e.originalEvent.shiftKey); };
-      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: on ? 3.5 : 2, fill: true, fillOpacity: on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (on ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
       // A wide unseen edge makes the outline easy to click without covering the holes inside it.
       L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
       const [x, y] = labelPoint(a.outline);
-      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'area-label', html: `<span>${esc(a.name)}<small>${esc(state.digName(i))}</small></span>`, iconSize: [0, 0] }), keyboard: false, bubblingMouseEvents: true }).on('click', pick).addTo(this.areaLayer);
+      L.marker(this.toLL(x, y), { icon: L.divIcon({ className: `area-label${here ? '' : ' away'}`, html: `<span>${esc(a.name)}<small>${esc(here ? state.digName(i) : `RL ${r2(a.lo!)} to ${r2(a.hi!)}`)}</small></span>`, iconSize: [0, 0] }), keyboard: false, bubblingMouseEvents: true }).on('click', pick).addTo(this.areaLayer);
     });
   }
 
@@ -450,7 +460,7 @@ export class PlanView {
       if (boxTakes(b, b.touch && t ? [at(c.x, c.y), at(t.x[n >> 1], t.y[n >> 1]), at(t.x[n], t.y[n])] : [at(c.x, c.y)])) out.push({ kind: 'hole', id: c.holeId });
     }
     if (state.showPlanned) for (const q of state.planned) if (boxTakes(b, [at(q.x, q.y)])) out.push({ kind: 'planned', id: q.id });
-    if (state.showAreas) for (const a of state.areas) if (boxTakes(b, [...a.outline, a.outline[0]].map(([x, y]) => at(x, y)))) out.push({ kind: 'area', id: a.id });
+    for (const a of state.shownAreas) if (boxTakes(b, [...a.outline, a.outline[0]].map(([x, y]) => at(x, y)))) out.push({ kind: 'area', id: a.id });
     if (state.section && boxTakes(b, this.sectionEnds(state.section).map(([x, y]) => at(x, y)))) out.push({ kind: 'section' });
     state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out);
   }

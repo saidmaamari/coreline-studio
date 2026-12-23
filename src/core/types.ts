@@ -73,6 +73,11 @@ export interface Area {
   id: string;
   name: string;
   outline: [number, number][];
+  /** Bottom and top elevation. Missing = not limited, so it follows the picked level or the whole model. */
+  lo?: number;
+  hi?: number;
+  /** Switched off in the layer list. */
+  hidden?: boolean;
 }
 
 /** A hole planned on the map; not drilled yet, so it is kept apart from the drill data. */
@@ -107,6 +112,8 @@ export interface LayoutMap extends OnPage {
   type: 'map';
   /** Block model drawn, or '' for none. */
   model: string;
+  /** Which of the model's columns is drawn; missing = the one on screen. */
+  attr?: string;
   /** Follow the page's area at the best standard scale; otherwise cx, cy and scale are the user's. */
   fit: boolean;
   cx: number; cy: number;
@@ -118,22 +125,24 @@ export interface LayoutText extends OnPage { type: 'text'; text: string; /** Let
 export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
 export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
 export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'compass' | 'simple' }
-export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; tonnes: boolean; frame: boolean }
+export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
 export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
 export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
 export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
 export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1';
 export interface Layout {
   id: string; name: string; paper: PaperSize; portrait: boolean;
-  /** Ground the maps and the table cover: an area id, 'all', or '*' for the whole model. */
+  /** Ground the maps and the table cover: an area id, 'all', or '*' for the default: what the model window showed. */
   area: string;
+  /** Model window when the page was made: min x, min y, max x, max y. */
+  view?: [number, number, number, number] | null;
   /** Level kept for this page; null follows the level bar. */
   level: { lo: number; hi: number } | null;
   items: LayoutItem[];
 }
 
 export type ToolKey = 'plan' | 'model' | 'compare';
-export interface CompareSetup { a: string | null; b: string | null; area: string; tonnes: boolean }
+export interface CompareSetup { a: string | null; b: string | null; /** Column compared. */ field?: string | null; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
@@ -236,7 +245,7 @@ export interface Project {
   planned?: PlannedHole[];
   layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; inArea?: string | null; showHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;

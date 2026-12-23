@@ -1,6 +1,7 @@
 // Draws the things on a layout page. Always black on white, in both themes. Each item draws inside its own box, in millimetres.
-import { change, chosenAreas, compareNow, int, levelText, meanGrade, pickPair, r2, shortName, source, windowOf, type Comparison } from '../compare';
-import { bbox, labelPoint, mergeTotals, sumReports, volumeByClass, type Pt } from '../core/mine';
+import { change, chosenAreas, classesOf, compareNow, countAreas, int, levelText, mainClass, meanGrade, pickPair, r2, shortName, spanText, windowOf, type Comparison, type Pick } from '../compare';
+import { areaRange, bbox, labelPoint, mergeTotals, type Pt } from '../core/mine';
+import { through } from '../models';
 import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
 import { state, type ModelEntry } from '../state';
 import { fmt } from '../ui/dom';
@@ -12,7 +13,9 @@ const PAPER: Record<PaperSize, [number, number]> = { A4: [297, 210], A3: [420, 2
 export const paperOf = (l: Layout): [number, number] => (l.portrait ? [PAPER[l.paper][1], PAPER[l.paper][0]] : PAPER[l.paper]);
 
 export const levelOf = (l: Layout) => l.level ?? state.picked;
-export const modelOf = (id: string): ModelEntry | null => state.models.find((m) => m.id === id && m.result && m.meta) ?? null;
+/** A model seen through the column a map shows; without one, the column on screen. */
+export const modelOf = (id: string, attr?: string): ModelEntry | null => { const m = state.models.find((q) => q.id === id && q.result && q.meta) ?? null; return m && attr ? through(m, attr) ?? m : m; };
+const shownBy = (m: LayoutMap) => modelOf(m.model, m.attr);
 const maps = (l: Layout) => l.items.filter((i): i is LayoutMap => i.type === 'map');
 export const mapFor = (l: Layout, id: string): LayoutMap | null => maps(l).find((m) => m.id === id) ?? maps(l)[0] ?? null;
 
@@ -21,10 +24,22 @@ export function pageWindow(l: Layout): [number, number, number, number] {
   const one = state.areas.find((a) => a.id === l.area);
   if (one) return windowOf([one]);
   if (l.area === 'all' && state.areas.length) return windowOf(state.areas);
-  const boxes = maps(l).map((m) => modelOf(m.model)).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return [[g.ox, g.oy], [g.ox + g.nx * g.dx, g.oy + g.ny * g.dy]] as Pt[]; });
+  if (l.view) return l.view;
+  const boxes = maps(l).map(shownBy).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return [[g.ox, g.oy], [g.ox + g.nx * g.dx, g.oy + g.ny * g.dy]] as Pt[]; });
   if (boxes.length) { const b = bbox(boxes.flat()), pad = Math.max(b[2] - b[0], b[3] - b[1]) * 0.03; return [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]; }
   const e = state.extent();
   return e ? [e.minX - 20, e.minY - 20, e.maxX + 20, e.maxY + 20] : [0, 0, 100, 100];
+}
+
+/** Areas a page is about: the chosen ones, or by default everything on the ground its first map shows. */
+export function pagePick(l: Layout, ...models: ModelEntry[]): Pick | null {
+  if (l.area !== '*') { const p = chosenAreas(models[0], models[1] ?? models[0], l.area); if (p && !p.whole) return p; }
+  const all = chosenAreas(models[0], models[1] ?? models[0], '*'), m = mapFor(l, '');
+  if (!all || !m) return all;
+  const v = viewOf(l, m), w = (m.w * v.scale) / 2000, q = (m.h * v.scale) / 2000, b = bbox(all.areas[0].outline as Pt[]);
+  const x0 = Math.max(b[0], v.cx - w), x1 = Math.min(b[2], v.cx + w), y0 = Math.max(b[1], v.cy - q), y1 = Math.min(b[3], v.cy + q);
+  if (x1 <= x0 || y1 <= y0) return null;
+  return { areas: [{ id: '*', name: 'Ground on the map', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }], whole: true, label: 'Ground on the map' };
 }
 
 /** Centre and scale a map is drawn with. */
@@ -34,14 +49,18 @@ export function viewOf(l: Layout, m: LayoutMap): { cx: number; cy: number; scale
   return { cx: (w[0] + w[2]) / 2, cy: (w[1] + w[3]) / 2, scale: SCALES.find((s) => s >= need) ?? Math.ceil(need / 50000) * 50000 };
 }
 
+const mapName = (l: Layout, n: number) => { const m = maps(l)[n], q = m ? shownBy(m) : null; return q ? `${q.name}, ${q.meta!.label}` : m ? 'Drill holes' : ''; };
 /** Words in curly brackets fill themselves, so a page stays right when the level or project changes. */
 export const FIELDS: { key: string; label: string; get: (l: Layout) => string }[] = [
-  { key: 'level', label: 'Level', get: (l) => { const v = levelOf(l); return v ? levelText(v.lo, v.hi, true) : 'all levels'; } },
+  { key: 'level', label: 'Level', get: (l) => { const v = levelOf(l), a = l.area === '*' ? [] : l.area === 'all' ? state.areas : state.areas.filter((q) => q.id === l.area); return a.length ? spanText(a, v, state.fullRange()) : v ? levelText(v.lo, v.hi, true) : 'all levels'; } },
+  { key: 'map1', label: 'First map: model and data', get: (l) => mapName(l, 0) },
+  { key: 'data1', label: 'First map: data', get: (l) => { const m = maps(l)[0]; return (m && shownBy(m)?.meta?.label) || ''; } },
+  { key: 'map2', label: 'Second map: model and data', get: (l) => mapName(l, 1) },
   { key: 'bench', label: 'Bench or flitch name', get: (l) => { const v = levelOf(l); return v ? state.levelName(v.lo, v.hi) : 'all'; } },
-  { key: 'area', label: 'Area name', get: (l) => state.areas.find((a) => a.id === l.area)?.name ?? (l.area === 'all' ? 'All areas' : 'Whole model') },
+  { key: 'area', label: 'Area name', get: (l) => state.areas.find((a) => a.id === l.area)?.name ?? (l.area === 'all' ? 'All areas' : '') },
   { key: 'scale', label: 'Scale of the first map', get: (l) => { const m = mapFor(l, ''); return m ? `1:${int(viewOf(l, m).scale)}` : ''; } },
-  { key: 'models', label: 'Models on the page', get: (l) => [...new Set(maps(l).map((m) => modelOf(m.model)?.name).filter(Boolean))].join(', ') },
-  { key: 'blocks', label: 'Block sizes', get: (l) => [...new Set(maps(l).map((m) => modelOf(m.model)).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return `${shortName(m.name, 14)} ${[g.dx, g.dy, g.dz].map((v) => r2(v)).join(' × ')} m`; }))].join(', ') },
+  { key: 'models', label: 'Models on the page', get: (l) => [...new Set(maps(l).map((m) => shownBy(m)?.name).filter(Boolean))].join(', ') },
+  { key: 'blocks', label: 'Block sizes', get: (l) => [...new Set(maps(l).map(shownBy).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return `${shortName(m.name, 14)} ${[g.dx, g.dy, g.dz].map((v) => r2(v)).join(' × ')} m`; }))].join(', ') },
   { key: 'project', label: 'Project name', get: () => state.project?.name ?? '' },
   { key: 'company', label: 'Company', get: () => state.project?.settings?.company ?? '' },
   { key: 'by', label: 'Prepared by', get: () => state.project?.settings?.preparedBy ?? '' },
@@ -110,7 +129,7 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
   const { c, k } = p, v = viewOf(l, it), per = v.scale / 1000, W = it.w * per, H = it.h * per, x0 = v.cx - W / 2, y1 = v.cy + H / 2;
   const win: [number, number, number, number] = [x0, y1 - H, x0 + W, y1];
   const sx = (x: number) => ((x - x0) / per) * k, sy = (y: number) => ((y1 - y) / per) * k;
-  const lv = levelOf(l), m = modelOf(it.model), rl = state.rlOf(lv), z = lv ?? state.fullRange();
+  const lv = levelOf(l), m = shownBy(it), rl = state.rlOf(lv), z = lv ?? state.fullRange();
   const raw = W / 5, p10 = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map((q) => q * p10).find((q) => q >= raw)!;
   const each = (a: number, b: number, f: (v: number) => void) => { for (let x = Math.ceil(a / step) * step; x < b; x += step) f(x); };
   c.save();
@@ -120,7 +139,7 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
   if (it.show.grid) { c.globalAlpha = 0.4; each(win[0], win[2], (x) => p.line(sx(x) / k, 0, sx(x) / k, it.h, 0.15)); each(win[1], win[3], (y) => p.line(0, sy(y) / k, it.w, sy(y) / k, 0.15)); c.globalAlpha = 1; }
   if (it.show.design) for (const L of state.mapLayers) if (L.kind === 'lines' && L.visible) design(c, L, lv, sx, sy, Math.max(0.7, 0.35 * k));
   const path = (o: Pt[]) => { c.beginPath(); o.forEach(([x, y], i) => (i ? c.lineTo(sx(x), sy(y)) : c.moveTo(sx(x), sy(y)))); c.closePath(); };
-  const shown = state.areas.filter((a) => l.area === '*' || l.area === 'all' || a.id === l.area);
+  const shown = state.areas.filter((a) => (l.area === 'all' || a.id === l.area || (l.area === '*' && !a.hidden)) && areaRange(a, z));
   if (it.show.areas) for (const a of shown) { path(a.outline as Pt[]); c.strokeStyle = '#fff'; c.lineWidth = 1.4 * k; c.stroke(); path(a.outline as Pt[]); c.strokeStyle = INK; c.lineWidth = 0.65 * k; c.stroke(); }
   const dot = (x: number, y: number, fill: string, name: string) => {
     if (x < win[0] || x > win[2] || y < win[1] || y > win[3]) return;
@@ -131,7 +150,10 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
   if (it.show.planned) for (const q of state.planned) dot(q.x, q.y, q.color, q.name);
   if (it.show.areas && it.show.labels) for (const a of shown) {
     const L = [state.digName(state.areas.indexOf(a), lv)], s = 2.7;
-    if (m?.kind === 'grade') { const t = mergeTotals(volumeByClass(source(m), a.outline as Pt[], z.lo, z.hi, state.materials(m.meta!.field).breaks).classes), g = meanGrade(t); L.push(`${fmt(g)} ${g === null ? '' : m.meta!.unit}`, `${int(t.volume)} m³`); }
+    if (m && it.show.blocks) {
+      const c2 = classesOf(m), r = countAreas(m, [a], z, c2), t = r && mergeTotals(r.classes);
+      if (r && t?.volume) L.push(m.kind === 'grade' ? `${fmt(meanGrade(t))} ${m.meta!.unit}` : c2.names[mainClass(r)], `${int(t.volume)} m³`);
+    }
     const w = Math.max(...L.map((q, i) => p.width(q, s, !i))) + 2, h = s * 1.25 * L.length + 1.3, [X, Y] = labelPoint(a.outline as Pt[]), x = sx(X) / k - w / 2, y = sy(Y) / k - h / 2;
     p.rect(x, y, w, h, { fill: 'rgba(255,255,255,0.93)', line: 0.2 });
     L.forEach((q, i) => p.text(q, x + 1, y + s * 1.25 * (i + 1) - 0.1, s, { bold: !i }));
@@ -186,11 +208,11 @@ function drawText(p: Pen, l: Layout, it: LayoutText) {
 // ---------- Legend ----------
 export interface LegendRow { key: string; color: string; name: string; range: string }
 export function legendRows(l: Layout, it: LayoutLegend): LegendRow[] {
-  const m = modelOf(mapFor(l, it.map)?.model ?? ''), pair = pickPair().a, src = m ?? pair;
-  if (!src) return [];
-  const ref = src.meta!.field, named = (k: string, d: string) => it.names[k] ?? d;
+  const map = mapFor(l, it.map), src = map ? shownBy(map) : pickPair().a;
+  if (!src?.meta) return [];
+  const ref = src.meta.field, named = (k: string, d: string) => it.names[k] ?? d;
   if (src.kind === 'geology') return src.result!.categories.map((c) => ({ key: c, color: state.project!.style.categoryColors[ref]?.[c] ?? '#999999', name: named(c, c), range: '' }));
-  const mat = state.materials(ref), u = src.meta!.unit;
+  const mat = state.materials(ref), u = src.meta.unit;
   return mat.colors.map((color, i) => ({ key: String(i), color, name: named(String(i), mat.names[i]), range: i ? (i < mat.breaks.length ? `${mat.breaks[i - 1]} to ${mat.breaks[i]} ${u}` : `${mat.breaks[i - 1]} ${u} and above`) : `below ${mat.breaks[0]} ${u}` })).reverse();
 }
 function drawLegend(p: Pen, l: Layout, it: LayoutLegend) {
@@ -240,31 +262,40 @@ function drawNorth(p: Pen, it: LayoutNorth) {
 
 // ---------- Table ----------
 interface Grid { head: string[]; rows: { c: string[]; color?: string | null; bold?: boolean }[]; note: string; /** Relative column widths. */ w: number[] }
+/** Column a table counts: its own choice, else what the first map shows. */
+const tableField = (l: Layout, it: LayoutTable) => it.attr ?? (() => { const m = mapFor(l, ''); return m ? shownBy(m)?.meta?.field : undefined; })();
 export function tableOf(l: Layout, it: LayoutTable): Grid | string {
-  const lv = levelOf(l), { a, b } = pickPair();
+  const lv = levelOf(l), want = tableField(l, it), { a, b } = pickPair(want);
   if (it.models === 'both') {
-    const c = compareNow({ area: l.area, level: lv, tonnes: it.tonnes });
-    if (typeof c === 'string') return a ? 'This table needs a second grade model' : 'This table needs grade models';
+    if (!a) return 'This table needs block models';
+    if (!b) return 'This table needs a second model';
+    const pick = pagePick(l, a, b);
+    if (!pick) return 'Both models have no ground here';
+    const c = compareNow({ pick, level: lv, tonnes: it.tonnes, field: want });
+    if (c === 'nothing-shared') return `Only one of the two models has ${(want && state.field(want)?.label) || 'this data'}`;
+    if (typeof c === 'string') return 'No ground at this level';
     return both(c);
   }
-  const m = it.models === 'a' ? a : b;
-  if (!m) return 'This table needs a grade model';
-  const pick = chosenAreas(m, m, l.area)!, z = lv ?? state.fullRange(), mat = state.materials(m.meta!.field);
-  const r = sumReports(pick.areas.map((x) => volumeByClass(source(m), x.outline as Pt[], z.lo, z.hi, mat.breaks))), t = it.tonnes && mergeTotals(r.classes).massVolume > 0;
+  const base = it.models === 'a' ? a : b, m = base && want ? through(base, want) : base;
+  if (!base) return 'This table needs a block model';
+  if (!m) return `${base.name} does not have ${(want && state.field(want)?.label) || 'this data'}`;
+  const pick = pagePick(l, m), full = state.fullRange(), k = classesOf(m), r = pick && countAreas(m, pick.areas, lv ?? full, k);
+  if (!pick || !r) return pick ? 'No ground at this level' : 'No ground here';
+  const graded = m.kind === 'grade', t = it.tonnes && mergeTotals(r.classes).massVolume > 0;
   const total = r.classes.reduce((s, q) => s + q.volume, 0), dens = (q: (typeof r.classes)[number]) => (q.massVolume > 0 ? q.mass / q.massVolume : 0);
-  const cells = (name: string, q: (typeof r.classes)[number]) => [name, int(q.volume), ...(t ? [int(q.volume * dens(q))] : []), fmt(meanGrade(q)), total ? `${((q.volume / total) * 100).toFixed(1)}%` : ''];
-  const rows: Grid['rows'] = r.classes.map((q, i) => ({ c: cells(mat.names[i], q), color: mat.colors[i] })).reverse();
-  rows.push({ c: cells(`All above ${mat.breaks[0]}`, mergeTotals(r.classes.slice(1))), bold: true });
-  return { head: [m.name, 'Volume, m³', ...(t ? ['Tonnes'] : []), m.meta!.unit || 'Grade', 'Share'], rows, w: [1.7, 1.2, ...(t ? [1.2] : []), 0.7, 0.8], note: `${pick.whole ? 'Whole model' : pick.label}. Grades weighted by volume.${t ? ' Density from the model.' : ''}` };
+  const cells = (name: string, q: (typeof r.classes)[number]) => [name, int(q.volume), ...(t ? [int(q.volume * dens(q))] : []), ...(graded ? [fmt(meanGrade(q))] : []), total ? `${((q.volume / total) * 100).toFixed(1)}%` : ''];
+  const rows: Grid['rows'] = k.order.map((i) => ({ c: cells(k.names[i], r.classes[i]), color: k.colors[i] }));
+  rows.push({ c: cells(k.total, mergeTotals(r.classes.slice(k.from))), bold: true });
+  return { head: [m.name, 'Volume, m³', ...(t ? ['Tonnes'] : []), ...(graded ? [m.meta!.unit || 'Grade'] : []), 'Share'], rows, w: [1.7, 1.2, ...(t ? [1.2] : []), ...(graded ? [0.7] : []), 0.8], note: `${m.meta!.label}. ${pick.label}, ${spanText(pick.areas, lv, full)}.${graded ? ' Grades weighted by volume.' : ''}${t ? ' Density from the model.' : ''}` };
 }
 function both(c: Comparison): Grid {
-  const t = c.byTonnes, un = t ? 't' : 'm³', g = c.unit || 'Grade';
-  const v = (r: Comparison['ore']) => (t ? [r.tonnes[0] ?? 0, r.tonnes[1] ?? 0] : r.volume), cells = (r: Comparison['ore']) => { const q = v(r); return [r.name, int(q[0]), fmt(r.grade[0]), int(q[1]), fmt(r.grade[1]), change(q[0], q[1])]; };
+  const t = c.byTonnes, un = t ? 't' : 'm³', g = c.unit || 'Grade', graded = c.kind === 'grade', only = <T,>(v: T): T[] => (graded ? [v] : []);
+  const v = (r: Comparison['ore']) => (t ? [r.tonnes[0] ?? 0, r.tonnes[1] ?? 0] : r.volume), cells = (r: Comparison['ore']) => { const q = v(r); return [r.name, int(q[0]), ...only(fmt(r.grade[0])), int(q[1]), ...only(fmt(r.grade[1])), change(q[0], q[1])]; };
   const rows: Grid['rows'] = c.rows.map((r) => ({ c: cells(r), color: r.color }));
   rows.push({ c: cells(c.ore), bold: true });
   const [ma, mb] = c.reports.map((r) => Math.round(r.missing));
-  if (ma || mb) rows.push({ c: ['No blocks, m³', int(ma), '', int(mb), '', ''] });
-  return { head: [c.label, `${shortName(c.a.name, 14)}, ${un}`, g, `${shortName(c.b.name, 14)}, ${un}`, g, 'Change'], rows, w: [1.7, 1.5, 0.6, 1.5, 0.6, 0.8], note: `Grades weighted by ${t ? 'tonnes' : 'volume'}. ${t ? 'Density from the models.' : 'Volumes in place.'}` };
+  if (ma || mb) rows.push({ c: ['No blocks, m³', int(ma), ...only(''), int(mb), ...only(''), ''] });
+  return { head: [c.field, `${shortName(c.a.name, 14)}, ${un}`, ...only(g), `${shortName(c.b.name, 14)}, ${un}`, ...only(g), 'Change'], rows, w: [1.7, 1.5, ...only(0.6), 1.5, ...only(0.6), 0.8], note: `${c.label}, ${c.span}. ${graded ? `Grades weighted by ${t ? 'tonnes' : 'volume'}. ` : ''}${t ? 'Density from the models.' : 'Volumes in place.'}` };
 }
 function drawTable(p: Pen, l: Layout, it: LayoutTable) {
   const t = tableOf(l, it), pad = it.frame ? 2.5 : 0, W = it.w - 2 * pad;

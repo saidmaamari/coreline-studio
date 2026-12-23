@@ -1,31 +1,67 @@
-// The comparison itself: which models, which outlines, which level. Used by the Compare screen, the sheet and the dig plan.
-import { bbox, densityPerClass, mergeTotals, sumReports, volumeByClass, type ClassTotal, type Pt, type VolumeReport } from './core/mine';
+// The comparison itself: which models, which column of data, which outlines, which level. Used by the Compare screen, the layouts and the dig plan.
+import { areaRange, bbox, classOf, densityPerClass, hasDepth, mergeTotals, sumReports, volumeByClass, type BlockSource, type ClassTotal, type Pt, type Range, type VolumeReport } from './core/mine';
 import type { Area } from './core/types';
+import { sharedAttrs, through, type Shared } from './models';
 import { state, type ModelEntry } from './state';
 
 export interface Row { name: string; color: string | null; volume: [number, number]; grade: [number | null, number | null]; tonnes: [number | null, number | null] }
 export interface Comparison {
-  a: ModelEntry; b: ModelEntry; areas: Area[]; whole: boolean; label: string; lo: number; hi: number; unit: string; field: string;
+  /** Both models seen through the compared column. */
+  a: ModelEntry; b: ModelEntry; kind: 'grade' | 'geology'; areas: Area[]; whole: boolean; label: string; lo: number; hi: number; /** Words for the elevations covered. */ span: string; unit: string; field: string;
   reports: [VolumeReport, VolumeReport]; rows: Row[]; ore: Row; tonnesKnown: boolean; /** Tonnes shown, so grades are weighted by tonnes instead of volume. */ byTonnes: boolean;
 }
-export type Problem = 'no-model' | 'one-model' | 'other-field' | 'no-overlap';
+export type Problem = 'no-model' | 'one-model' | 'nothing-shared' | 'no-overlap' | 'off-level';
+export interface Pick { areas: Area[]; whole: boolean; label: string }
 
 /** A model's own name, cut to fit a table heading. */
 export const shortName = (n: string, max = 16) => (n.length > max ? `${n.slice(0, max - 1).trimEnd()}…` : n);
 
-/** Models to compare: the user's choice, else the imported model against the newest one built from the same grade. */
 /** Fixed choices of one layout page; anything left out follows the Compare screen and the level bar. */
-export interface Setup { area?: string; level?: { lo: number; hi: number } | null; tonnes?: boolean }
+export interface Setup { area?: string; pick?: Pick; level?: Range | null; tonnes?: boolean; field?: string }
 
-export function pickPair(): { a: ModelEntry | null; b: ModelEntry | null; others: ModelEntry[] } {
-  const all = state.gradeModels();
+export interface Pair { a: ModelEntry | null; b: ModelEntry | null; others: ModelEntry[]; attrs: Shared[]; /** Column both models have; null when there is none. */ field: string | null }
+
+/**
+ * Models and data to compare: the user's choice, else the imported model against the newest other one.
+ * Only a column that both models hold is ever returned, so copper can never be set against rock types.
+ */
+export function pickPair(want: string | null | undefined = state.compare.field): Pair {
+  const all = state.builtModels();
   const a = all.find((m) => m.id === state.compare.a) ?? all.find((m) => m.imported) ?? all[0] ?? null;
-  const others = a ? all.filter((m) => m !== a && m.meta?.field === a.meta?.field) : [];
-  const b = others.find((m) => m.id === state.compare.b) ?? others[others.length - 1] ?? null;
-  return { a, b, others };
+  const others = a ? all.filter((m) => m !== a) : [];
+  const b = others.find((m) => m.id === state.compare.b) ?? [...others].reverse().find((m) => sharedAttrs(a!, m).some((s) => s.ok)) ?? others[others.length - 1] ?? null;
+  if (!a || !b) return { a: a && want ? through(a, want) ?? a : a, b: null, others, attrs: [], field: null };
+  const attrs = sharedAttrs(a, b), ok = (f: string | null | undefined) => (f && attrs.some((s) => s.ok && s.field === f) ? f : null);
+  const field = ok(want) ?? ok(state.modelMeta?.field) ?? attrs.find((s) => s.ok)?.field ?? null;
+  return { a: field ? through(a, field) : a, b: field ? through(b, field) : b, others, attrs, field };
 }
 
-export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.area): { areas: Area[]; whole: boolean; label: string } | null {
+/** Classes that blocks are counted in: material classes for numbers, rock codes for logging. The same list serves every model given. */
+export interface Classes { breaks: number[]; names: string[]; colors: string[]; keys: string[]; /** Index of the first class that counts in the total. */ from: number; total: string; order: number[]; source: (m: ModelEntry) => BlockSource }
+const remapped = new WeakMap<Float32Array, { key: string; values: Float32Array }>();
+export function classesOf(...models: ModelEntry[]): Classes {
+  const ref = models[0].meta!.field;
+  if (models[0].kind === 'grade') {
+    const m = state.materials(ref), n = m.names.length;
+    return { ...m, keys: m.names.map((_, i) => String(i)), from: 1, total: `All above ${m.breaks[0]}`, order: Array.from({ length: n }, (_, i) => n - 1 - i), source };
+  }
+  const codes = [...new Set(models.flatMap((m) => m.result!.categories))], map = state.project!.style.categoryColors[ref] ?? {}, key = codes.join('|');
+  return {
+    breaks: codes.slice(1).map((_, i) => i + 0.5), names: codes, keys: codes, colors: codes.map((c) => map[c] ?? '#999999'), from: 0, total: 'All rock', order: codes.map((_, i) => i),
+    source: (m) => {
+      const v = m.result!.values;
+      let r = remapped.get(v);
+      if (r?.key !== key) { const to = m.result!.categories.map((c) => codes.indexOf(c)); r = { key, values: Float32Array.from(v, (q) => (q >= 0 ? to[q] : NaN)) }; remapped.set(v, r); }
+      return { grid: m.result!.grid, values: r.values, density: m.density };
+    },
+  };
+}
+/** The class most of the volume is in. */
+export const mainClass = (r: VolumeReport): number => r.classes.reduce((best, c, i) => (c.volume > r.classes[best].volume ? i : best), 0);
+/** Name of a block value: its material, or its rock code. */
+export const nameOf = (m: ModelEntry, v: number): string => (m.kind === 'geology' ? m.result!.categories[v] ?? '' : ((q) => q.names[classOf(q.breaks, v)])(state.materials(m.meta!.field)));
+
+export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.area): Pick | null {
   const list = state.areas;
   if (sel === 'all' && list.length) return { areas: list, whole: false, label: `All ${list.length} areas` };
   const one = list.find((x) => x.id === sel);
@@ -37,37 +73,52 @@ export function chosenAreas(a: ModelEntry, b: ModelEntry, sel = state.compare.ar
   return { areas: [{ id: '*', name: 'Where both models overlap', outline: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }], whole: true, label: 'Where both models overlap' };
 }
 
-export const source = (m: ModelEntry) => ({ grid: m.result!.grid, values: m.result!.values, density: m.density });
+export const source = (m: ModelEntry): BlockSource => ({ grid: m.result!.grid, values: m.result!.values, density: m.density });
 export const meanGrade = (c: ClassTotal): number | null => (c.volume > 0 ? c.metal / c.volume : null);
 
+/** Volumes of one model inside areas, each between its own top and bottom and never outside the level. Null when none of them has ground there. */
+export function countAreas(m: ModelEntry, areas: Area[], level: Range, k: Classes): VolumeReport | null {
+  const src = k.source(m), parts = areas.flatMap((x) => { const z = areaRange(x, level); return z ? [volumeByClass(src, x.outline as Pt[], z.lo, z.hi, k.breaks)] : []; });
+  return parts.length ? sumReports(parts) : null;
+}
+/** Elevations that areas cover at a level, from the lowest to the highest. */
+export function coverOf(areas: Area[], level: Range): Range | null {
+  const z = areas.map((x) => areaRange(x, level)).filter((q): q is Range => !!q);
+  return z.length ? { lo: Math.min(...z.map((q) => q.lo)), hi: Math.max(...z.map((q) => q.hi)) } : null;
+}
+export const spanText = (areas: Area[], level: Range | null, full: Range): string => {
+  const c = coverOf(areas, level ?? full);
+  return !c ? 'no ground at this level' : level || areas.some(hasDepth) ? levelText(c.lo, c.hi, true) : 'all levels';
+};
+
 export function compareNow(set: Setup = {}): Comparison | Problem {
-  const { a, b } = pickPair();
+  const { a, b, field } = pickPair(set.field);
   if (!a) return 'no-model';
-  if (!b) return state.gradeModels().length > 1 ? 'other-field' : 'one-model';
-  const pick = chosenAreas(a, b, set.area);
+  if (!b) return 'one-model';
+  if (!field || (set.field && field !== set.field)) return 'nothing-shared';
+  const pick = set.pick ?? chosenAreas(a, b, set.area);
   if (!pick) return 'no-overlap';
-  const { lo, hi } = set.level === undefined ? state.slice : set.level ?? state.fullRange(), ref = a.meta!.field;
-  const mat = state.materials(ref);
-  const run = (m: ModelEntry) => sumReports(pick.areas.map((x) => volumeByClass(source(m), x.outline as Pt[], lo, hi, mat.breaks)));
-  const ra = run(a), rb = run(b);
+  const lv = set.level === undefined ? state.picked : set.level, level = lv ?? state.fullRange(), k = classesOf(a, b);
+  const ra = countAreas(a, pick.areas, level, k), rb = countAreas(b, pick.areas, level, k), cover = coverOf(pick.areas, level);
+  if (!ra || !rb || !cover) return 'off-level';
   // Tonnes need real density: the model's own, or for a model without any, the other model's average for the same class.
   const own = (r: VolumeReport) => mergeTotals(r.classes).massVolume > 0;
   const da = own(ra) ? densityPerClass(ra) : own(rb) ? densityPerClass(rb) : null, db = own(rb) ? densityPerClass(rb) : own(ra) ? densityPerClass(ra) : null;
   const t = (r: VolumeReport, d: (number | null)[] | null, i: number) => (d && d[i] !== null ? r.classes[i].volume * d[i]! : null);
-  const byTonnes = (set.tonnes ?? state.compare.tonnes) && !!da;
-  const grade = (c: ClassTotal) => (byTonnes && c.mass > 0 ? c.massMetal / c.mass : meanGrade(c));
-  const rows: Row[] = [];
-  for (let i = mat.breaks.length; i >= 0; i--) rows.push({ name: mat.names[i], color: mat.colors[i], volume: [ra.classes[i].volume, rb.classes[i].volume], grade: [grade(ra.classes[i]), grade(rb.classes[i])], tonnes: [t(ra, da, i), t(rb, db, i)] });
-  const above = (r: VolumeReport) => mergeTotals(r.classes.slice(1)), oa = above(ra), ob = above(rb);
-  const ts = (k: 0 | 1) => (da ? rows.slice(0, -1).reduce((s, r) => s + (r.tonnes[k] ?? 0), 0) : null);
-  const og = (k: 0 | 1, c: ClassTotal) => {
-    const sum = ts(k);
-    return byTonnes && sum ? rows.slice(0, -1).reduce((s, r) => s + (r.tonnes[k] ?? 0) * (r.grade[k] ?? 0), 0) / sum : meanGrade(c);
+  const byTonnes = (set.tonnes ?? state.compare.tonnes) && !!da, graded = a.kind === 'grade';
+  const grade = (c: ClassTotal) => (!graded ? null : byTonnes && c.mass > 0 ? c.massMetal / c.mass : meanGrade(c));
+  const rows: Row[] = k.order.map((i) => ({ name: k.names[i], color: k.colors[i], volume: [ra.classes[i].volume, rb.classes[i].volume], grade: [grade(ra.classes[i]), grade(rb.classes[i])], tonnes: [t(ra, da, i), t(rb, db, i)] }));
+  const above = (r: VolumeReport) => mergeTotals(r.classes.slice(k.from)), oa = above(ra), ob = above(rb), counted = rows.filter((_, n) => k.order[n] >= k.from);
+  const ts = (q: 0 | 1) => (da ? counted.reduce((s, r) => s + (r.tonnes[q] ?? 0), 0) : null);
+  const og = (q: 0 | 1, c: ClassTotal) => {
+    if (!graded) return null;
+    const sum = ts(q);
+    return byTonnes && sum ? counted.reduce((s, r) => s + (r.tonnes[q] ?? 0) * (r.grade[q] ?? 0), 0) / sum : meanGrade(c);
   };
-  const f = state.field(ref);
+  const f = state.field(field);
   return {
-    a, b, ...pick, lo, hi, unit: f?.unit ?? '', field: f?.column ?? '', reports: [ra, rb], rows, tonnesKnown: !!da, byTonnes,
-    ore: { name: `All above ${mat.breaks[0]}`, color: null, volume: [oa.volume, ob.volume], grade: [og(0, oa), og(1, ob)], tonnes: [ts(0), ts(1)] },
+    a, b, kind: a.kind, ...pick, ...cover, span: spanText(pick.areas, lv, level), unit: f?.unit ?? a.meta!.unit, field: f?.column ?? '', reports: [ra, rb], rows, tonnesKnown: !!da, byTonnes,
+    ore: { name: k.total, color: null, volume: [oa.volume, ob.volume], grade: [og(0, oa), og(1, ob)], tonnes: [ts(0), ts(1)] },
   };
 }
 

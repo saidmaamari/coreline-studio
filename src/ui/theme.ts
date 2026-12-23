@@ -51,6 +51,6 @@ export function cssVar(name: string, fallback = '#888888'): string {
 
 /** CSS hex colour → number for Three.js. */
 export function cssHex(name: string, fallback = 0x888888): number {
-  const m = /^#([0-9a-f]{6})$/i.exec(cssVar(name, ''));
-  return m ? parseInt(m[1], 16) : fallback;
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(cssVar(name, '')); // the build shortens #ffffff to #fff
+  return m ? parseInt(m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1], 16) : fallback;
 }

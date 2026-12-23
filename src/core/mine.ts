@@ -79,6 +79,22 @@ export function pointInPoly(x: number, y: number, p: Pt[]): boolean {
   return inside;
 }
 
+/** Stretches of a line inside an outline, as distances from its centre. `azimuth` in degrees from north. */
+export function lineInside(p: Pt[], c: Pt, azimuth: number, half: number): [number, number][] {
+  const a = (azimuth * Math.PI) / 180, ux = Math.sin(a), uy = Math.cos(a), cuts = [-half, half];
+  for (let i = 0; i < p.length; i++) {
+    const [x0, y0] = p[i], [x1, y1] = p[(i + 1) % p.length];
+    const d0 = (x0 - c[0]) * uy - (y0 - c[1]) * ux, d1 = (x1 - c[0]) * uy - (y1 - c[1]) * ux;
+    if (d0 > 0 === d1 > 0) continue;
+    const t = d0 / (d0 - d1), u = (x0 + (x1 - x0) * t - c[0]) * ux + (y0 + (y1 - y0) * t - c[1]) * uy;
+    if (Math.abs(u) < half) cuts.push(u);
+  }
+  cuts.sort((m, n) => m - n);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) { const m = (cuts[i] + cuts[i + 1]) / 2; if (cuts[i + 1] - cuts[i] > 1e-6 && pointInPoly(c[0] + m * ux, c[1] + m * uy, p)) out.push([cuts[i], cuts[i + 1]]); }
+  return out;
+}
+
 /** True when two non-neighbouring edges cross; such an outline has no single correct area. */
 export function selfIntersects(p: Pt[]): boolean {
   const o = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
@@ -165,6 +181,14 @@ export function volumeByClass(m: BlockSource, poly: Pt[], lo: number, hi: number
   }
   return { classes, total, missing: Math.max(0, total - covered) };
 }
+
+export interface Range { lo: number; hi: number }
+/** Part of a level that an area covers: null when the area has no ground there. */
+export function areaRange(a: { lo?: number; hi?: number }, level: Range): Range | null {
+  const lo = Math.max(level.lo, a.lo ?? -Infinity), hi = Math.min(level.hi, a.hi ?? Infinity);
+  return hi - lo > 1e-6 ? { lo, hi } : null;
+}
+export const hasDepth = (a: { lo?: number; hi?: number }): a is { lo: number; hi: number } => a.lo !== undefined && a.hi !== undefined;
 
 export function sumReports(rs: VolumeReport[]): VolumeReport {
   const out: VolumeReport = { classes: rs[0].classes.map(() => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 })), total: 0, missing: 0 };

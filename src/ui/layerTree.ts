@@ -1,10 +1,10 @@
 // The layer list: everything in the project as a tree of tick boxes, with the settings of the selected layer below it.
 import type { LinesLayer, MapLayer } from '../core/types';
 import { projectDem } from '../core/layers';
-import { polyArea } from '../core/mine';
 import { removeTarget } from './remove';
 import { state, type ModelEntry, type Target } from '../state';
 import { structureColor } from '../views/structures';
+import { areaProps } from './areaDepth';
 import { classEditor } from './classEditor';
 import { field, h, modal, select } from './dom';
 import { icon, type IconName } from './icons';
@@ -19,12 +19,14 @@ interface Node_ {
   fixed?: boolean;
   count?: string; kids?: Node_[]; dim?: boolean;
   rename?: (n: string) => void; remove?: () => void; what?: string;
+  /** A list to choose from, in place of a name. */
+  pick?: { options: { value: string; label: string }[]; value: string; set: (v: string) => void };
   props?: () => HTMLElement;
   /** What Delete removes while this row is selected. */
   target?: Target;
 }
 export interface TreeHost {
-  importTable(): void; importDxf(): void; importTif(): void; drawArea(): void; buildModel(): void;
+  importTable(): void; importDxf(): void; importTif(): void; drawArea(): void; buildModel(id: string): void;
   modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
 }
@@ -37,6 +39,8 @@ export class LayerTree {
   private sel: string | null = 'drill';
   private due = 0;
   private shown: string | null = null;
+  /** Models opened once by themselves; after that the user decides. */
+  private seen = new Set<string>();
   private nodes = new Map<string, Node_>();
 
   constructor(private host: TreeHost) {
@@ -48,6 +52,7 @@ export class LayerTree {
     ]) }, icon('plus', 18)), 'Add a layer', 'Open a file, or draw one. You name it.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
     for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target'] as const) state.on(e, () => this.later());
+    state.on('target', () => { const t = state.target; if (t && (t.kind === 'area' || t.kind === 'layer')) { this.sel = t.kind === 'area' ? `area:${t.id}` : t.id; this.open.add(t.kind === 'area' ? 'areas' : 'surfaces'); } });
     this.tree.addEventListener('keydown', (e) => this.keys(e));
   }
 
@@ -98,8 +103,8 @@ export class LayerTree {
     return h('div', { class: `tree-item d${depth} ${n.dim ? 'dim' : ''}`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(this.isSel(n)), ...(kids.length ? { 'aria-expanded': String(open) } : {}) },
       h('div', { class: `tree-row ${this.isSel(n) ? 'sel' : ''}` },
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
-        n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
-        h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
+        n.pick ? null : n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
+        n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,
         n.count ? h('span', { class: 'tree-count' }, n.count) : null),
@@ -140,16 +145,16 @@ export class LayerTree {
     const models = state.models.filter((m) => m.result && m.meta).map((m) => this.modelNode(m));
     const surf: Node_[] = p.mapLayers?.map((l) => this.layerNode(l)) ?? [];
     if (!projectDem(p.mapLayers)) surf.unshift({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
-    const areas: Node_[] = state.areas.map((a, i) => ({ id: `area:${a.id}`, name: a.name, icon: 'area', on: state.showAreas, set: (v) => { state.showAreas = v; state.emit('mine'); }, count: state.digName(i),
+    const areas: Node_[] = state.areas.map((a, i) => ({ id: `area:${a.id}`, name: a.name, icon: 'area', on: !a.hidden, set: (v) => state.setAreasShown(v, a.id), count: state.digName(i),
       rename: (n) => { a.name = n; state.emit('mine'); }, target: { kind: 'area', id: a.id }, remove: () => removeTarget({ kind: 'area', id: a.id }),
-      props: () => h('div', null, h('div', { class: 'hint' }, `${Math.round(polyArea(a.outline)).toLocaleString('en-US')} m², dig block ${state.digName(i)}`)) }));
+      props: () => areaProps(a) }));
     const each = (list: Node_[]) => (v: boolean) => list.forEach((k) => { if (k.on !== v) k.set(v); });
     const main = holes.filter((k) => k.id === 'drill' || k.id === 'planned');
     const out: Node_[] = [
       { id: 'holes', name: 'Holes', on: main.some((k) => k.on), set: each(main), kids: holes },
       { id: 'models', name: 'Block models', on: models.some((k) => k.on), set: (v) => state.showModel(v ? (state.activeModel()?.result ? state.activeModelId : state.models.find((m) => m.result)?.id ?? null) : null), kids: models },
       { id: 'surfaces', name: 'Lines and surfaces', on: false, set: each(surf), kids: surf },
-      { id: 'areas', name: 'Areas and dig blocks', on: state.showAreas, set: (v) => { state.showAreas = v; state.emit('mine'); }, kids: areas },
+      { id: 'areas', name: 'Areas and dig blocks', on: areas.some((k) => k.on), set: (v) => state.setAreasShown(v), kids: areas },
     ];
     return out.filter((n) => n.kids!.length);
   }
@@ -159,14 +164,16 @@ export class LayerTree {
     let kids: Node_[] = [];
     if (shown && m.kind === 'grade') {
       const mat = state.materials(ref);
-      kids = mat.names.map((n, i) => ({ id: `class:${m.id}:${i}`, name: n, on: state.classShown(ref, i), count: i ? `≥ ${mat.breaks[i - 1]}` : `< ${mat.breaks[0]}`, set: (v: boolean) => state.setClassShown(ref, i, v),
+      kids = mat.names.map((n, i) => ({ id: `class:${m.id}:${i}`, name: n, on: state.classShown(ref, i), count: `${i ? `≥ ${mat.breaks[i - 1]}` : `< ${mat.breaks[0]}`} ${m.meta!.unit}`.trim(), set: (v: boolean) => state.setClassShown(ref, i, v),
         colour: { get: mat.colors[i], set: (v: string) => { state.materials(ref).colors[i] = v; state.touch(); state.emit('style'); } } })).reverse();
     } else if (shown) {
       const map = (state.project!.style.categoryColors[ref] ??= {});
       kids = m.result!.categories.map((c) => ({ id: `class:${m.id}:${c}`, name: c, on: state.classShown(ref, c), set: (v: boolean) => state.setClassShown(ref, c, v), colour: { get: map[c] ?? '#999999', set: (v: string) => { map[c] = v; state.touch(); state.emit('style'); } } }));
     }
-    if (shown) this.open.add(m.id);
-    return { id: m.id, name: m.name, icon: m.imported ? 'blocks' : 'model', on: shown, kids, what: m.note ?? m.summary,
+    // Which column of the model is on screen comes first, so the colours below it always say what they mean.
+    if (shown) kids.unshift({ id: `attr:${m.id}`, name: 'Showing', on: true, set: () => {}, what: `Data shown from ${m.name}`, pick: { options: m.attrs.map((a) => ({ value: a.meta.field, label: a.meta.label })), value: ref, set: (v) => state.setAttr(m.id, v) } });
+    if (shown && !this.seen.has(m.id)) { this.seen.add(m.id); this.open.add(m.id); }
+    return { id: m.id, name: m.name, icon: m.imported ? 'blocks' : 'model', on: shown, kids, what: m.note ?? m.summary, count: shown ? undefined : `${m.attrs.length} ${m.attrs.length === 1 ? 'column' : 'columns'}`,
       set: (v) => { if (v) this.sel = m.id; state.showModel(v ? m.id : null); },
       rename: (n) => { m.name = n; state.emit('model'); }, target: { kind: 'model', id: m.id }, remove: () => removeTarget({ kind: 'model', id: m.id }),
       props: () => this.modelProps(m) };
@@ -218,14 +225,16 @@ export class LayerTree {
   }
 
   private modelProps(m: ModelEntry): HTMLElement {
-    const w = h('div', null, m.note || m.summary ? h('div', { class: 'hint' }, m.note ?? m.summary) : null);
-    if (m.kind === 'grade') w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, 'Material classes'), classEditor(m.meta!.field, () => this.later()));
+    const w = h('div', null, m.note || m.summary ? h('div', { class: 'hint' }, m.note ?? m.summary) : null), meta = m.meta!;
+    w.append(field('Data shown', select(m.attrs.map((a) => ({ value: a.meta.field, label: a.meta.label })), meta.field, (v) => state.setAttr(m.id, v))));
+    if (m.kind === 'grade') w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Material classes for ${meta.label}`), classEditor(meta.field, () => this.later()));
+    else w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Colours for ${meta.label}`), styleEditor(meta.field));
     if (!m.imported && m.visible) {
       const look = this.host.modelLook(), op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(look.opacity) });
       op.addEventListener('change', () => this.host.modelLook({ opacity: parseFloat(op.value) }));
       w.append(field('Opacity in 3D', op));
       if (m.kind === 'grade') { const b = h('input', { type: 'checkbox', checked: look.blocks }); b.addEventListener('change', () => this.host.modelLook({ blocks: b.checked })); w.append(h('label', { class: 'inline' }, b, 'Show blocks in 3D')); }
-      w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.buildModel() }, 'Change or rebuild')));
+      w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.buildModel(m.id) }, 'Change or rebuild')));
     }
     return w;
   }

@@ -4,6 +4,7 @@ import { calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
 import { bindPointer } from '../ui/move';
 import { state } from '../state';
 import { h, fmt } from '../ui/dom';
+import { areaFilter } from '../ui/areaFilter';
 import { niceStep } from './three3d';
 
 /** Downhole strip log for the selected hole. */
@@ -16,6 +17,8 @@ export class LogView {
   private tip: HTMLElement;
   private hits: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
   private picker: HTMLSelectElement;
+  /** Set by the shell. */
+  onDrawArea: () => void = () => {};
 
   constructor() {
     this.canvas = h('canvas', { class: 'log-canvas' });
@@ -24,7 +27,7 @@ export class LogView {
     this.picker = h('select', { 'aria-label': 'Hole' });
     this.picker.addEventListener('change', () => state.select(this.picker.value || null));
     const step = (d: number) => {
-      const ids = state.project?.collars.map((c) => c.holeId) ?? [];
+      const ids = this.ids();
       if (!ids.length) return;
       const i = state.selectedHole ? ids.indexOf(state.selectedHole) : -1;
       state.select(ids[(i + d + ids.length) % ids.length]);
@@ -36,6 +39,8 @@ export class LogView {
     state.on('selection', () => { this.resetDepth(); this.draw(); });
     state.on('project', () => { this.resetDepth(); this.draw(); });
     state.on('style', () => this.draw());
+    state.on('scope', () => { this.keepInside(); this.draw(); });
+    state.on('mine', () => { if (this.el.classList.contains('active')) this.draw(); });
     onThemeChange(() => this.draw());
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -59,6 +64,11 @@ export class LogView {
 
   activate() { this.resize(); }
 
+  /** Holes to choose from: all, or those that pass through the chosen area. */
+  private ids(): string[] { const s = state.scope(); return (state.project?.collars.map((c) => c.holeId) ?? []).filter((id) => !s || s.holes.has(id)); }
+  /** When the open hole is outside the area just chosen, open the first one inside. */
+  private keepInside() { const s = state.scope(); if (s && !(state.selectedHole && s.holes.has(state.selectedHole)) && this.el.classList.contains('active')) state.select(this.ids()[0] ?? null); }
+
   private resetDepth() {
     const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
     const path = state.selectedHole ? state.paths.get(state.selectedHole) : undefined;
@@ -76,9 +86,11 @@ export class LogView {
     this.draw();
   }
 
+  private picked = '';
   private syncPicker() {
-    const ids = state.project?.collars.map((c) => c.holeId) ?? [];
-    if (this.picker.options.length !== ids.length + 1) {
+    const ids = this.ids(), key = ids.join('|');
+    if (this.picked !== key) {
+      this.picked = key;
       this.picker.replaceChildren(h('option', { value: '' }, 'Select a hole'), ...ids.map((id) => h('option', { value: id }, id)));
     }
     this.picker.value = state.selectedHole ?? '';
@@ -121,6 +133,8 @@ export class LogView {
     ctx.beginPath();
     ctx.rect(0, top, W, bottom - top);
     ctx.clip();
+    // The part of the hole inside the chosen area
+    for (const [a, b] of state.scope()?.runs.get(id) ?? []) { ctx.fillStyle = cssVar('--c-area'); ctx.fillRect(43, dy(a), 4, Math.max(2, dy(b) - dy(a))); this.hits.push({ x0: 40, x1: 50, y0: dy(a), y1: dy(b), text: `Inside ${state.scope()!.area.name}: ${a.toFixed(1)} to ${b.toFixed(1)} m` }); }
     for (const f of cats) {
       const w = 74;
       // Merge consecutive intervals with the same value for a cleaner log
@@ -198,8 +212,12 @@ export class LogView {
   private renderSide() {
     const s = this.side;
     s.replaceChildren();
-    const id = state.selectedHole;
-    const c = state.project?.collars.find((x) => x.holeId === id);
+    if (!state.project) return;
+    const id = state.selectedHole, ids = this.ids(), sc = state.scope();
+    s.append(areaFilter('All holes', () => this.onDrawArea()));
+    if (sc) s.append(h('div', { class: 'hint' }, `${ids.length} of ${state.project.collars.length} holes pass through ${sc.area.name}. The bar beside the depths marks the part inside.`),
+      h('div', { class: 'hole-list' }, ...ids.map((x) => h('button', { class: `hole-item ${x === id ? 'sel' : ''}`, onclick: () => state.select(x) }, h('span', { class: 'hole-name' }, x), h('span', { class: 'hint' }, `${sc.runs.get(x)!.reduce((t, [a, b]) => t + b - a, 0).toFixed(1)} m inside`)))));
+    const c = state.project.collars.find((x) => x.holeId === id);
     if (!c) return;
     s.append(
       h('h3', null, c.holeId),
@@ -222,7 +240,7 @@ export class LogView {
       state.section = { ...base, cx: (path.x[0] + path.x[n]) / 2, cy: (path.y[0] + path.y[n]) / 2, azimuth: ((az % 360) + 360) % 360 };
       state.emit('section');
       document.querySelector<HTMLButtonElement>('.tab[data-key="section"]')?.click();
-    } }, '⟂ Section through this hole'));
+    } }, 'Section through this hole'));
     const ip = state.intercept;
     const fi = state.field(ip.field);
     if (fi && fi.kind === 'numeric') {

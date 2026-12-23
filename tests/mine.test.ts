@@ -89,10 +89,10 @@ describe('block model CSV', () => {
     const f = openBlockCsv(['Block model: Reserve', 'Azimuth: 0', 'X,Y,Z,dX,dY,dZ,Cu_pct,Density', ...rows()].join('\r\n'))!;
     expect(looksLikeBlockModel(f)).toBe(true);
     const m = autoBlockMap(f), r = readBlocks(f, m);
-    expect(f.headers[m.value]).toBe('Cu_pct');
+    expect(m.attrs.map((a) => f.headers[a.col])).toEqual(['Cu_pct']);
     expect([r.grid.nx, r.grid.ny, r.grid.nz, r.grid.dx, r.rows, r.negatives]).toEqual([3, 2, 2, 5, 12, 4]);
-    expect(r.values[0]).toBeNaN();
-    expect(r.values[1]).toBeCloseTo(0.75, 5);
+    expect(r.attrs[0].values[0]).toBeNaN();
+    expect(r.attrs[0].values[1]).toBeCloseTo(0.75, 5);
     expect(r.density?.[1]).toBeCloseTo(2.7, 5);
   });
   it('works out the size when the file has centroids only', () => {
@@ -102,7 +102,7 @@ describe('block model CSV', () => {
     const f = openBlockCsv(['x,y,z,dx,dy,dz,cu', '5,5,5,10,10,10,1', '12.5,2.5,2.5,5,5,5,2', '17.5,7.5,7.5,5,5,5,3'].join('\n'))!;
     const r = readBlocks(f, autoBlockMap(f));
     expect(r.subBlocked).toBe(true);
-    const v = volumeByClass({ grid: r.grid, values: r.values }, [[0, 0], [20, 0], [20, 10], [0, 10]], 0, 10, [1.5, 2.5]);
+    const v = volumeByClass({ grid: r.grid, values: r.attrs[0].values }, [[0, 0], [20, 0], [20, 10], [0, 10]], 0, 10, [1.5, 2.5]);
     expect(v.classes.map((c) => c.volume)).toEqual([1000, 125, 125]);
     expect(v.missing).toBeCloseTo(750, 6);
   });

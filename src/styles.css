@@ -338,21 +338,8 @@ table.grid.mini th, table.grid.mini td { padding: 3px 6px; }
 :root[data-theme='light'] .btn.primary:hover { background: #f2c13d; }
 :root[data-theme='light'] .leaflet-bar a { background: #fff; }
 
-/* Models: tabs + chooser */
-.model-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
-.model-tab { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 4px 4px 8px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--bg); cursor: pointer; font-size: 12px; }
-.model-tab:hover { border-color: var(--hover-line); }
-.model-tab.active { border-color: var(--accent); background: var(--bg-3); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
-.model-tab.off .tab-name { opacity: 0.5; text-decoration: line-through; }
-.model-tab.add { padding: 4px 10px; color: var(--accent-2); font-weight: 600; }
+
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
-.tab-icon { display: inline-flex; align-items: center; background: none; border: none; color: var(--text-3); cursor: pointer; padding: 2px 3px; border-radius: 4px; font-size: 11px; }
-.tab-icon:hover { color: var(--text); background: var(--hover); }
-.kind-dot { font-size: 11px; }
-.kind-dot.grade { color: #e5534b; }
-.kind-dot.geology { color: #4f8f5a; }
-.chooser { display: flex; flex-direction: column; gap: 8px; }
-.chooser-head { font-size: 12.5px; color: var(--text-2); }
 .model-choice { text-align: left; background: var(--bg); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
 .model-choice:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-3); }
 .model-choice:disabled { opacity: 0.45; cursor: default; }
@@ -546,9 +533,6 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 .class-editor .preset { width: 22px; }
 
 /* One Model tool */
-.pick-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--radius); background: var(--bg); cursor: pointer; text-align: left; }
-.pick-row:hover { border-color: var(--accent); background: var(--bg-3); }
-.pick-row .hint { margin-left: auto; }
 .model-form { display: flex; flex-direction: column; gap: 10px; }
 .model-form details.advanced .field { margin: 8px 0; }
 
@@ -831,3 +815,37 @@ body.in-layout .sidebar, body.in-layout .main { display: none; }
 .mode-chip:hover { background: var(--hover); color: var(--text); }
 .mode-reset { position: sticky; right: -8px; align-self: stretch; border: none; background: var(--bg-2); box-shadow: -8px 0 8px var(--bg-2); color: var(--accent-2); font-weight: 650; font-size: 12px; white-space: nowrap; cursor: pointer; padding: 4px 10px 4px 4px; }
 .mode-reset:hover { text-decoration: underline; }
+
+/* Data columns of a model: chosen by name, in a drop-down */
+.tree-pick { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); }
+.tree-pick select { flex: 1; min-width: 0; height: 23px; padding: 0 22px 0 7px; font-size: 12px; font-weight: 600; color: var(--text); }
+.drop { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg); color: var(--text); text-align: left; cursor: pointer; }
+.drop:hover { border-color: var(--hover-line); }
+.drop span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu.ticks { max-height: 60vh; overflow-y: auto; }
+.menu-label { padding: 7px 10px 3px; color: var(--text-3); font-size: 11.5px; font-weight: 650; }
+.menu.ticks .menu-item { padding: 6px 10px; } .menu.ticks .menu-item small { margin-left: auto; white-space: nowrap; } .menu.ticks .menu-item.off { opacity: 0.55; cursor: default; }
+.menu.ticks input { margin: 0; flex: none; }
+.has-list { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: var(--radius); overflow: hidden; margin-bottom: 8px; }
+.has-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border: none; border-top: 1px solid var(--line); background: none; text-align: left; cursor: pointer; }
+.has-row:first-child { border-top: none; } .has-row:hover { background: var(--hover); } .has-row.on { background: color-mix(in srgb, var(--accent-2) 16%, transparent); }
+.has-row b { font-weight: 600; }
+.danger-text { color: var(--danger-text); }
+/* Import of a block model */
+.import-cols { border: 1px solid var(--line-2); border-radius: var(--radius); padding: 4px 10px; max-height: 42vh; overflow-y: auto; }
+.import-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 120px minmax(0, 1.4fr); gap: 4px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.import-row.head { border-top: none; color: var(--text-3); font-size: 11.5px; } .import-row.off b { color: var(--text-3); font-weight: 400; }
+.import-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; } .import-row select { width: 100%; min-width: 0; } .import-row .wide { grid-column: 2 / -1; }
+/* Areas */
+.depth-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.area-label.away span { opacity: 0.65; }
+.area-label3d { padding: 1px 7px; border-radius: 5px; background: var(--bg-2); border: 1px solid var(--line-2); color: var(--text); font-size: 11.5px; font-weight: 650; }
+.section-line { display: flex; align-items: center; gap: 16px; } .section-line .section-sub { flex: 1; }
+.area-filter { display: flex; align-items: center; gap: 8px; flex: none; font-weight: 600; } .area-filter select { min-width: 170px; }
+.log-side .area-filter { margin-bottom: 8px; } .log-side .area-filter select { flex: 1; min-width: 0; }
+.log-side .hole-list { max-height: 220px; overflow-y: auto; margin: 6px 0 12px; }
+.scope-note { display: flex; align-items: center; gap: 12px; margin: 8px 0 2px; padding: 7px 12px; border: 1px solid var(--line-2); border-left: 3px solid var(--c-area); border-radius: 6px; background: var(--bg-2); }
+
+.form-card .colour-box { padding: 0; border: none; background: none; }
+.legend-range { margin-left: auto; padding-left: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.area-label3d { z-index: 2000 !important; }

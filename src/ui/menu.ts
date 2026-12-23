@@ -23,3 +23,34 @@ export function menu(anchor: HTMLElement, items: MenuItem[]): void {
   document.addEventListener('keydown', key, true);
   (el.querySelector('button.on') as HTMLElement ?? el.querySelector('button'))?.focus({ preventScroll: true });
 }
+
+export interface Tick { value: string; label: string; hint?: string; disabled?: boolean }
+/** A drop-down where several things can be ticked. It stays open until you click elsewhere or press Esc. */
+export function tickList(groups: { label: string; items: Tick[] }[], on: Set<string>, words: () => string, change: () => void): HTMLElement {
+  const btn = h('button', { type: 'button', class: 'drop', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  const say = () => btn.replaceChildren(h('span', null, words()), icon('down', 14));
+  say();
+  btn.addEventListener('click', () => {
+    if (document.querySelector('.menu.ticks')) return;
+    document.querySelector('.menu')?.remove();
+    const el = h('div', { class: 'menu ticks' }, ...groups.filter((g) => g.items.length).flatMap((g) => [h('div', { class: 'menu-label' }, g.label), ...g.items.map((t) => {
+      const c = h('input', { type: 'checkbox', checked: on.has(t.value), disabled: !!t.disabled });
+      c.addEventListener('change', () => { if (c.checked) on.add(t.value); else on.delete(t.value); say(); });
+      return h('label', { class: `menu-item ${t.disabled ? 'off' : ''}` }, c, h('span', null, h('b', null, t.label)), t.hint ? h('small', null, t.hint) : null);
+    })]));
+    const before = [...on].join('|');
+    const close = () => { el.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); if ([...on].join('|') !== before) change(); };
+    const out = (e: Event) => { if (!el.contains(e.target as Node)) { if (btn.contains(e.target as Node)) btn.addEventListener('click', (q) => q.stopImmediatePropagation(), { once: true, capture: true }); close(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } };
+    document.body.append(el);
+    btn.setAttribute('aria-expanded', 'true');
+    const r = btn.getBoundingClientRect(), t = el.getBoundingClientRect();
+    el.style.width = `${Math.max(210, r.width)}px`;
+    el.style.left = `${Math.max(8, Math.min(innerWidth - Math.max(210, r.width) - 8, r.left))}px`;
+    el.style.top = `${r.bottom + 4 + t.height > innerHeight ? Math.max(8, r.top - t.height - 4) : r.bottom + 4}px`;
+    document.addEventListener('pointerdown', out, true);
+    document.addEventListener('keydown', key, true);
+    el.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus({ preventScroll: true });
+  });
+  return btn;
+}

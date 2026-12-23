@@ -1,11 +1,14 @@
 // Read a block model CSV (Leapfrog and plain centroid files) into a regular grid.
 import type { GridDef } from '../model/engine';
 
-export interface BlockCsv { headers: string[]; delimiter: string; /** Character offset where data rows start. */ start: number; preamble: string; text: string; sample: string[][] }
-export interface BlockMap { x: number; y: number; z: number; dx: number; dy: number; dz: number; value: number; density: number } // column index, -1 = not in the file
-export interface ReadBlocks { grid: GridDef; values: Float32Array; density: Float32Array | null; rows: number; negatives: number; overlaps: number; subBlocked: boolean }
+export interface BlockCsv { headers: string[]; delimiter: string; /** Character offset where data rows start. */ start: number; preamble: string; text: string; sample: string[][]; /** Rows from all over the file, to see what each column holds. */ spread: string[][] }
+export interface BlockMap { x: number; y: number; z: number; dx: number; dy: number; dz: number; density: number; /** Columns of data to read. */ attrs: AttrColumn[] } // column index, -1 = not in the file
+export interface AttrColumn { col: number; kind: 'numeric' | 'categorical'; /** Numbers are multiplied by this, to change units. */ factor?: number }
+export interface ReadAttr extends AttrColumn { values: Float32Array; /** Rock codes; a block holds the index, or -1. */ categories: string[] }
+export interface ReadBlocks { grid: GridDef; attrs: ReadAttr[]; density: Float32Array | null; rows: number; negatives: number; overlaps: number; subBlocked: boolean }
 
-const MAX_CELLS = 12_000_000;
+const MAX_CELLS = 12_000_000, MAX_VALUES = 60_000_000, MAX_CODES = 250;
+const EMPTY = /^(|-+|n\/?a|nan|null|none|-99(\.0+)?|-999(\.0+)?|-9999(\.0+)?)$/i;
 const NAMES: Record<'x' | 'y' | 'z' | 'dx' | 'dy' | 'dz' | 'density', RegExp> = {
   x: /^(x|xc|x_?cent(re|er|roid)?|cent(re|er|roid)_?x|mid_?x|x_?mid|east(ing)?)$/i,
   y: /^(y|yc|y_?cent(re|er|roid)?|cent(re|er|roid)_?y|mid_?y|y_?mid|north(ing)?)$/i,
@@ -30,9 +33,17 @@ export function openBlockCsv(raw: string): BlockCsv | null {
     const headers = cells(line, delimiter);
     const has = (r: RegExp) => headers.some((q) => r.test(q));
     if (headers.length >= 4 && has(NAMES.x) && has(NAMES.y) && has(NAMES.z)) {
-      const f: BlockCsv = { headers, delimiter, start: Math.min(text.length, e + 1), preamble: text.slice(0, pos), text, sample: [] };
+      const f: BlockCsv = { headers, delimiter, start: Math.min(text.length, e + 1), preamble: text.slice(0, pos), text, sample: [], spread: [] };
       let p = f.start;
       for (let k = 0; k < 40 && p < text.length; k++) { let q = text.indexOf('\n', p); if (q < 0) q = text.length; const c = cells(text.slice(p, q), delimiter); if (c.length > 3) f.sample.push(c); p = q + 1; }
+      for (let k = 0; k < 400; k++) { // whole lines at even steps
+        let q = k ? text.indexOf('\n', f.start + Math.floor(((text.length - f.start) * k) / 400)) + 1 : f.start;
+        if (k && !q) break;
+        q = Math.max(q, f.start);
+        let e2 = text.indexOf('\n', q); if (e2 < 0) e2 = text.length;
+        const c = cells(text.slice(q, e2), delimiter);
+        if (c.length > 3) f.spread.push(c);
+      }
       return f;
     }
     pos = e + 1;
@@ -42,15 +53,39 @@ export function openBlockCsv(raw: string): BlockCsv | null {
 
 export function autoBlockMap(f: BlockCsv): BlockMap {
   const find = (r: RegExp) => f.headers.findIndex((q) => r.test(q));
-  const m: BlockMap = { x: find(NAMES.x), y: find(NAMES.y), z: find(NAMES.z), dx: find(NAMES.dx), dy: find(NAMES.dy), dz: find(NAMES.dz), density: find(NAMES.density), value: -1 };
-  m.value = valueColumns(f, m)[0] ?? -1;
+  const m: BlockMap = { x: find(NAMES.x), y: find(NAMES.y), z: find(NAMES.z), dx: find(NAMES.dx), dy: find(NAMES.dy), dz: find(NAMES.dz), density: find(NAMES.density), attrs: [] };
+  m.attrs = dataColumns(f, m);
   return m;
 }
 
-/** Numeric columns that can be a grade. */
-export function valueColumns(f: BlockCsv, m: BlockMap): number[] {
+/** Every column that describes the rock: grades as numbers, logging as codes. Whole numbers under a name like Rock or Zone are codes. */
+export function dataColumns(f: BlockCsv, m: Omit<BlockMap, 'attrs'>): AttrColumn[] {
   const used = new Set([m.x, m.y, m.z, m.dx, m.dy, m.dz, m.density]);
-  return f.headers.map((_, i) => i).filter((i) => !used.has(i) && !/^(i|j|k|ijk|index|id|parent.*|volume|vol)$/i.test(f.headers[i]) && f.sample.some((r) => r[i] !== '' && Number.isFinite(Number(r[i]))));
+  return f.headers.flatMap((name, col): AttrColumn[] => {
+    if (used.has(col) || !name || /^(i|j|k|ijk|index|id|block_?id|parent.*|volume|vol|tonnes|tonnage)$/i.test(name)) return [];
+    const v = f.spread.map((r) => r[col] ?? '').filter((q) => !EMPTY.test(q));
+    if (!v.length) return [];
+    const nums = v.every((q) => Number.isFinite(Number(q)));
+    const codes = !nums || (/lith|rock|geol|weath|oxid|zone|dom|code|class|categ/i.test(name) && v.every((q) => Number.isInteger(Number(q))));
+    return !codes ? [{ col, kind: 'numeric' }] : new Set(v).size <= MAX_CODES ? [{ col, kind: 'categorical' }] : [];
+  });
+}
+
+/** Unit written in a column name, or null. */
+export function unitIn(name: string): string | null {
+  return /(pct|percent|perc|%)/i.test(name) ? '%' : /ppb/i.test(name) ? 'ppb' : /ppm/i.test(name) ? 'ppm' : /(g\/t|gpt|g_t)(?![a-z])/i.test(name) ? 'g/t' : null;
+}
+const PPM: Record<string, number> = { '%': 1e4, ppm: 1, 'g/t': 1, ppb: 1e-3 };
+/** What to multiply by to go from one unit to another; null when either is not a known grade unit. */
+export function unitFactor(from: string | null, to: string | null): number | null {
+  const a = PPM[(from ?? '').toLowerCase().trim()], b = PPM[(to ?? '').toLowerCase().trim()];
+  return a && b ? a / b : null;
+}
+const SAME: Record<string, string> = { copper: 'cu', gold: 'au', silver: 'ag', molybdenum: 'mo', zinc: 'zn', lead: 'pb', iron: 'fe', nickel: 'ni', cobalt: 'co', sulphur: 's', sulfur: 's', lithology: 'lith', rock: 'lith', rocktype: 'lith', rockcode: 'lith', geology: 'lith', geol: 'lith', lithcode: 'lith', weath: 'weathering', weathered: 'weathering', oxidation: 'weathering', oxide: 'weathering', oxid: 'weathering' };
+/** Name without its unit, so Cu_pct, CU % and Copper all read as cu. */
+export function plainName(name: string): string {
+  const k = name.toLowerCase().replace(/(pct|percent|perc|%|ppm|ppb|g\/t|gpt|g_t$)/g, '').replace(/[^a-z0-9]/g, '');
+  return SAME[k] ?? k;
 }
 
 /** Drill data files also have X, Y, Z sometimes; a block model has no hole ID or From/To. */
@@ -79,11 +114,12 @@ function spacing(v: Float64Array): number {
 export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
   const rot = statedRotation(f.preamble);
   if (rot) throw new Error(`This block model is rotated (${rot}). Only unrotated models can be read for now.`);
-  if (m.x < 0 || m.y < 0 || m.z < 0 || m.value < 0) throw new Error('Choose the X, Y, Z and grade columns.');
+  if (m.x < 0 || m.y < 0 || m.z < 0) throw new Error('Choose the X, Y and Z columns.');
+  if (!m.attrs.length) throw new Error('Choose at least one column of data.');
   let n = 0;
   for (let p = f.start; p < f.text.length;) { let e = f.text.indexOf('\n', p); if (e < 0) e = f.text.length; if (e > p + 1) n++; p = e + 1; }
   const cols = [m.x, m.y, m.z, m.dx, m.dy, m.dz].map((c) => (c >= 0 ? new Float64Array(n) : null));
-  const val = new Float32Array(n), den = m.density >= 0 ? new Float32Array(n) : null;
+  const vals = m.attrs.map(() => new Float32Array(n)), codes = m.attrs.map(() => new Map<string, number>()), den = m.density >= 0 ? new Float32Array(n) : null;
   let k = 0, negatives = 0;
   const num = (s: string | undefined) => (s === undefined || s === '' ? NaN : Number(s));
   for (let p = f.start; p < f.text.length;) {
@@ -93,9 +129,20 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
     p = e + 1;
     if (!c || !Number.isFinite(num(c[m.x])) || !Number.isFinite(num(c[m.y])) || !Number.isFinite(num(c[m.z]))) continue;
     [m.x, m.y, m.z, m.dx, m.dy, m.dz].forEach((q, i) => { const a = cols[i]; if (a) a[k] = num(c[q]); });
-    let v = num(c[m.value]);
-    if (v < 0) { negatives++; v = NaN; } // -99, -999 and similar mean "no estimate"
-    val[k] = v;
+    m.attrs.forEach((a, i) => {
+      const s = c[a.col] ?? '';
+      if (a.kind === 'numeric') {
+        let v = num(s);
+        if (v < 0) { negatives++; v = NaN; } // -99, -999 and similar mean "no estimate"
+        vals[i][k] = v * (a.factor ?? 1);
+        return;
+      }
+      if (EMPTY.test(s)) { vals[i][k] = -1; return; }
+      let q = codes[i].get(s);
+      if (q === undefined) codes[i].set(s, (q = codes[i].size));
+      if (q >= MAX_CODES) throw new Error(`"${f.headers[a.col]}" has more than ${MAX_CODES} different codes. Read it as numbers, or leave it out.`);
+      vals[i][k] = q;
+    });
     if (den) { const d = num(c[m.density]); den[k] = d > 0 ? d : NaN; }
     k++;
   }
@@ -113,8 +160,9 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
   const ax = axis(X, cols[3]?.subarray(0, k) ?? null), ay = axis(Y, cols[4]?.subarray(0, k) ?? null), az = axis(Z, cols[5]?.subarray(0, k) ?? null);
   const total = ax.n * ay.n * az.n;
   if (total > MAX_CELLS) throw new Error(`This model covers ${Math.round(total / 1e6)} million cells of ${ax.cell} × ${ay.cell} × ${az.cell} m, more than a browser can hold. Export only the blocks around your pit and try again.`);
+  if (total * m.attrs.length > MAX_VALUES) throw new Error(`${m.attrs.length} columns on ${Math.round(total / 1e6)} million cells is more than a browser can hold. Untick some columns and try again.`);
   const grid: GridDef = { ox: ax.lo + ax.cell / 2, oy: ay.lo + ay.cell / 2, oz: az.lo + az.cell / 2, nx: ax.n, ny: ay.n, nz: az.n, dx: ax.cell, dy: ay.cell, dz: az.cell };
-  const values = new Float32Array(total).fill(NaN), density = den ? new Float32Array(total).fill(NaN) : null;
+  const values = m.attrs.map((a) => new Float32Array(total).fill(a.kind === 'numeric' ? NaN : -1)), density = den ? new Float32Array(total).fill(NaN) : null;
   const seen = new Uint8Array(total);
   let bad = 0, overlaps = 0;
   const span = (pos: number, size: number, a: { lo: number; cell: number }): [number, number] => {
@@ -128,11 +176,11 @@ export function readBlocks(f: BlockCsv, m: BlockMap): ReadBlocks {
       const at = (l * ay.n + j) * ax.n + q;
       if (seen[at]) overlaps++;
       seen[at] = 1;
-      values[at] = val[i];
+      for (let a = 0; a < vals.length; a++) values[a][at] = vals[a][i];
       if (density && den) density[at] = den[i];
     }
   }
   if (bad) throw new Error('These blocks do not sit on one straight grid. The model is probably rotated, or its sub-blocks have free heights. Export it unrotated, with regular or octree blocks.');
   const known = density?.some((d) => d > 0) ?? false;
-  return { grid, values, density: known ? density : null, rows: k, negatives, overlaps, subBlocked: ax.big > ax.cell * 1.01 || ay.big > ay.cell * 1.01 || az.big > az.cell * 1.01 };
+  return { grid, attrs: m.attrs.map((a, i) => ({ ...a, values: values[i], categories: [...codes[i].keys()] })), density: known ? density : null, rows: k, negatives, overlaps, subBlocked: ax.big > ax.cell * 1.01 || ay.big > ay.cell * 1.01 || az.big > az.cell * 1.01 };
 }

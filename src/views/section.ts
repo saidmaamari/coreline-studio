@@ -10,7 +10,7 @@ import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
 import { bindPointer, boxTakes } from '../ui/move';
 import { tip } from '../ui/tip';
-import { plannedToe } from '../core/mine';
+import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
@@ -66,6 +66,8 @@ export class SectionView {
     state.on('view', () => this.draw());
     state.on('layers', () => this.draw());
     state.on('structures', () => this.draw());
+    state.on('mine', () => this.draw());
+    state.on('target', () => this.draw());
     onThemeChange(() => this.draw());
     this.renderControls();
   }
@@ -231,7 +233,8 @@ export class SectionView {
     const lg1 = document.getElementById('section-legend') ?? h('div'), lg2 = document.getElementById('section-legend2') ?? h('div');
     if (!p || needSection) { lg1.classList.add('hidden'); lg2.classList.add('hidden'); return; }
     const holesOn = state.holesVisible();
-    renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
+    const on = this.showModel ? state.modelMeta : null;
+    if (on) renderLegend(lg1, on.field, `${state.activeModel()!.name}, ${on.label}`); else renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
     const strip = holesOn ? state.stripField : null;
     renderLegend(lg2, strip, state.field(strip)?.label ? `◂ ${state.field(strip)!.label}` : undefined);
     // Model slice
@@ -244,6 +247,7 @@ export class SectionView {
     this.drawGrid();
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
+    this.drawAreas();
     this.drawHoles();
     this.drawPlanned();
     this.drawStructures();
@@ -304,6 +308,30 @@ export class SectionView {
     ctx.fillStyle = cssVar('--c-section'); ctx.globalAlpha = 0.12; ctx.fillRect(0, y1, this.W, y0 - y1);
     ctx.globalAlpha = 0.9; ctx.strokeStyle = cssVar('--c-section'); ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
     ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(this.W, y1); ctx.moveTo(0, y0); ctx.lineTo(this.W, y0); ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Areas: their outline on a level plan, and a box from top to bottom where the section line crosses them. */
+  private drawAreas() {
+    const ctx = this.ctx, s = state.section, full = state.fullRange(), slab = this.slab();
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.font = '600 11px system-ui';
+    for (const a of state.shownAreas) {
+      const col = cssVar(state.isTarget('area', a.id) ? '--c-hl' : '--c-area'), o = a.outline as Pt[], shapes: [number, number][][] = [];
+      if (this.mode === 'level') { if (areaRange(a, { lo: slab.mid - slab.half, hi: slab.mid + slab.half })) shapes.push(o); }
+      else if (s) {
+        const z = areaRange(a, { lo: Math.min(full.lo, a.lo ?? full.lo), hi: Math.max(full.hi, a.hi ?? full.hi) });
+        if (z) for (const [u0, u1] of lineInside(o, [s.cx, s.cy], s.azimuth, s.halfLength)) shapes.push([[u0, z.lo], [u1, z.lo], [u1, z.hi], [u0, z.hi]]);
+      }
+      for (const p of shapes) {
+        ctx.beginPath(); p.forEach(([u, v], i) => (i ? ctx.lineTo(this.sx(u), this.sy(v)) : ctx.moveTo(this.sx(u), this.sy(v)))); ctx.closePath();
+        ctx.fillStyle = col; ctx.globalAlpha = 0.08; ctx.fill();
+        ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
+        const x = Math.min(...p.map((q) => this.sx(q[0]))), y = Math.min(...p.map((q) => this.sy(q[1])));
+        ctx.lineWidth = 3; ctx.strokeStyle = cssVar('--bg-3d'); ctx.strokeText(a.name, x + 4, y - 5); ctx.fillText(a.name, x + 4, y - 5);
+      }
+    }
     ctx.restore();
   }
 

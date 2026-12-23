@@ -4,6 +4,9 @@ import { validateProject } from '../core/validate';
 import type { CellValue, Intercept } from '../core/types';
 import { toCsv } from '../io/parse';
 import { desurveyedCsv } from '../io/export';
+import { r2 } from '../compare';
+import { hasDepth } from '../core/mine';
+import { areaFilter } from '../ui/areaFilter';
 import { state } from '../state';
 import { download, fmt, h, modal, numInput, select, toast } from '../ui/dom';
 import { renderQaqc } from './qaqc';
@@ -22,7 +25,7 @@ interface Grid {
 }
 
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
-  { key: 'data', label: 'My data', sub: 'Your original imported data: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
+  { key: 'data', label: 'Original data', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'analysis', label: 'Analysis', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
   { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
   { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
@@ -53,10 +56,17 @@ export class DataView {
     state.on('project', () => {
       const p = state.project;
       if (!p || !(this.active === 'collars' || this.active === 'surveys' || this.active === 'issues' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
+    for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && !state.inArea) return; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
     state.on('style', () => { if (this.section === 'analysis' && this.el.offsetParent) this.render(); });
   }
 
+  /** Set by the shell. */
+  onDrawArea: () => void = () => {};
+
   activate() { this.render(); }
+
+  /** Rows of an interval table inside the chosen area. */
+  private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s ? { ...t, rows: t.rows.filter((r) => s.has(r.holeId, r.from, r.to)) } : t; }
 
   /** Open one of the data pages. */
   open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
@@ -74,8 +84,11 @@ export class DataView {
         if (this.editing && s.key !== 'data' && !this.leaveEditing()) return;
         this.section = s.key; this.render();
       } }, s.label))),
-      h('div', { class: 'section-sub' }, cur.sub),
+      h('div', { class: 'section-line' }, h('div', { class: 'section-sub' }, cur.sub),
+        this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', () => this.onDrawArea(), this.editing) : null),
     );
+    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' ? null : state.scope();
+    if (sc) this.top.append(h('div', { class: 'scope-note' }, h('span', null, `Showing ${sc.area.name} only${hasDepth(sc.area) ? `, RL ${r2(sc.area.lo)} to ${r2(sc.area.hi)} m` : ''}. ${this.section === 'data' ? 'Collars and surveys of the holes that pass through it, and the samples and logging inside it.' : this.section === 'analysis' ? 'Only samples inside it are counted.' : 'Runs whose middle is inside it.'}`), h('button', { class: 'btn link', onclick: () => state.setInArea(null) }, 'Show all data')));
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();
     if (this.section === 'qaqc') { this.body.append(renderQaqc(() => this.render())); return; }
@@ -83,7 +96,7 @@ export class DataView {
     this.renderData();
   }
 
-  // ======================= My data =======================
+  // ======================= Original data =======================
   private grid(key: string): Grid | null {
     const p = state.project;
     if (!p) return null;
@@ -182,28 +195,30 @@ export class DataView {
 
   private renderData() {
     const p = state.project!;
-    const tabs: [string, string][] = [['collars', `Collars (${p.collars.length})`], ['surveys', `Surveys (${p.surveys.length})`], ...p.tables.map((t) => [t.id, `${t.name} (${t.rows.length})`] as [string, string]), ['issues', 'Validation']];
+    const sc = this.editing ? null : state.scope(), of = (n: number, all: number) => (sc ? `${n} of ${all}` : String(all));
+    const tabs: [string, string][] = [['collars', `Collars (${of(sc ? p.collars.filter((c) => sc.holes.has(c.holeId)).length : 0, p.collars.length)})`], ['surveys', `Surveys (${of(sc ? p.surveys.filter((c) => sc.holes.has(c.holeId)).length : 0, p.surveys.length)})`], ...p.tables.map((t) => [t.id, `${t.name} (${of(sc ? this.inside(t).rows.length : 0, t.rows.length)})`] as [string, string]), ['issues', 'Validation']];
     for (const [k, label] of tabs) this.tabs.append(h('button', { class: `subtab ${k === this.active ? 'active' : ''}`, onclick: () => { this.active = k; this.page = 0; this.render(); } }, label));
     // Edit bar
     const n = this.changeCount();
     const editBar = this.editing
       ? h('div', { class: 'edit-bar on' },
-        h('b', null, '✎ Editing on'), h('span', null, n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'Click a cell to change it. ✕ marks a row for deletion.'),
+        h('b', null, 'Editing on'), h('span', null, n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'Click a cell to change it. ✕ marks a row for deletion.'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn small', onclick: () => { if (this.leaveEditing()) this.render(); } }, n ? 'Discard changes' : 'Stop editing'),
         h('button', { class: 'btn small primary', disabled: !n, onclick: () => this.saveEdits() }, 'Save changes'),
       )
       : h('div', { class: 'edit-bar' },
-        h('span', null, '🔒 Read-only. Your original data is protected.'),
+        h('span', null, 'Read-only. Your original data is protected.'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn small', title: 'Make a new field from a formula, e.g. copper equivalent or a ratio', onclick: () => openCalcField(this.active) }, 'ƒ Calculated field'),
-        h('button', { class: 'btn small', onclick: () => this.startEditing() }, '✎ Edit data'),
+        h('button', { class: 'btn small', title: 'Make a new field from a formula, e.g. copper equivalent or a ratio', onclick: () => openCalcField(this.active) }, 'Calculated field'),
+        h('button', { class: 'btn small', onclick: () => this.startEditing() }, 'Edit data'),
       );
     this.body.append(editBar);
     if (this.active === 'issues') return this.renderIssues();
     const g = this.grid(this.active);
     if (!g) return;
-    const rows = this.filter ? g.rows.filter((r) => String(r.cells[0]).toLowerCase().includes(this.filter.toLowerCase())) : g.rows;
+    const flat = this.active === 'collars' || this.active === 'surveys', held = !sc ? g.rows : g.rows.filter((r) => (flat ? sc.holes.has(String(r.cells[0])) : sc.has(String(r.cells[0]), Number(r.cells[1]), Number(r.cells[2]))));
+    const rows = this.filter ? held.filter((r) => String(r.cells[0]).toLowerCase().includes(this.filter.toLowerCase())) : held;
     const per = 200;
     const pages = Math.max(1, Math.ceil(rows.length / per));
     this.page = Math.min(this.page, pages - 1);
@@ -221,7 +236,7 @@ export class DataView {
     );
     const tt = p.tables.find((x) => x.id === this.active);
     if (tt) {
-      tools.append(h('button', { class: 'btn small', title: 'Intervals with desurveyed X/Y/Z coordinates', onclick: () => download(`${tt.name}_xyz.csv`, desurveyedCsv(tt)) }, '⇩ CSV with XYZ'));
+      tools.append(h('button', { class: 'btn small', title: 'Intervals with desurveyed X/Y/Z coordinates', onclick: () => download(`${tt.name}_xyz.csv`, desurveyedCsv(this.inside(tt))) }, '⇩ CSV with XYZ'));
       if (this.editing) tools.append(h('button', { class: 'btn small danger', onclick: () => {
         if (!confirm(`Remove the whole table "${tt.name}" from this project? This is saved immediately.`)) return;
         p.tables = p.tables.filter((x) => x !== tt);
@@ -299,7 +314,7 @@ export class DataView {
     const st = state.numericStyle(a.grade);
     if (!Number.isFinite(a.cut)) a.cut = st.mode === 'classes' && st.breaks?.length ? st.breaks[0] : state.intercept.field === a.grade ? state.intercept.cutoff : numericStats(state.numericValues(a.grade)).p50;
     const grp = a.group ? state.field(a.group) : null;
-    const samples = joinSamples(gf.table, gf.column, grp?.table ?? null, grp?.column ?? null);
+    const samples = joinSamples(this.inside(gf.table), gf.column, grp?.table ?? null, grp?.column ?? null);
     const groups = grp ? groupStats(samples, a.cut) : [];
     const unit = gf.unit ? ` ${gf.unit}` : '';
     const rerender = () => this.render();
@@ -314,7 +329,7 @@ export class DataView {
 
     // Automatic findings
     const insights = this.insights(samples, groups, gf.label, unit, a.cut, a.grade);
-    if (insights.length) this.body.append(h('div', { class: 'insights' }, h('div', { class: 'insights-head' }, '✦ Found in your data'), h('div', { class: 'insight-grid' }, ...insights)));
+    if (insights.length) this.body.append(h('div', { class: 'insights' }, h('div', { class: 'insights-head' }, 'Found in your data'), h('div', { class: 'insight-grid' }, ...insights)));
 
     const grid = h('div', { class: 'analysis-grid' });
     // Histogram
@@ -360,7 +375,7 @@ export class DataView {
 
     // Summary of every field
     const numRows = fields.filter((f) => f.kind === 'numeric').map((f) => {
-      const s = numericStats(state.numericValues(f.ref));
+      const s = numericStats(this.inside(f.table).rows.flatMap((r) => { const v = toNumber(r.values[f.column]); return v === null ? [] : [v]; }));
       return h('tr', null, h('td', null, f.table.name), h('td', null, f.label), h('td', { class: 'num' }, String(s.n)), h('td', { class: 'num' }, fmt(s.min, 3)), h('td', { class: 'num' }, fmt(s.p50, 3)), h('td', { class: 'num' }, fmt(s.mean, 3)), h('td', { class: 'num' }, fmt(s.p90, 3)), h('td', { class: 'num' }, fmt(s.max, 3)));
     });
     this.body.append(h('details', { class: 'panel summary-all' },
@@ -394,7 +409,7 @@ export class DataView {
     }
     const f = state.field(gradeRef);
     if (f) {
-      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null });
+      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.scope()?.has(q.holeId, q.from, q.to) ?? true);
       if (ints.length) {
         const b = ints[0];
         out.push(card('Best intercept', `${b.holeId}: ${fmtIntercept(b, f.unit)}.`, { label: 'Open its log', run: () => { state.select(b.holeId); document.querySelector<HTMLButtonElement>('.tab[data-key="log"]')?.click(); } }));
@@ -402,7 +417,7 @@ export class DataView {
       let bestR: { name: string; r: number } | null = null;
       for (const c of f.table.columns) {
         if (c.kind !== 'numeric' || c.name === f.column) continue;
-        const { r } = logCorrelation(f.table, f.column, c.name);
+        const { r } = logCorrelation(this.inside(f.table), f.column, c.name);
         if (Number.isFinite(r) && (!bestR || Math.abs(r) > Math.abs(bestR.r))) bestR = { name: c.name, r };
       }
       if (bestR && Math.abs(bestR.r) >= 0.5) out.push(card('Moves together', `${f.column} and ${bestR.name} are ${bestR.r > 0 ? 'positively' : 'negatively'} correlated (r = ${bestR.r.toFixed(2)} on log values)${bestR.r > 0.7 ? ', so they likely come in with the same event' : ''}.`));
@@ -427,7 +442,7 @@ export class DataView {
       h('label', { class: 'inline' }, 'Max internal dilution', numInput(ip.maxDilution, (v) => { ip.maxDilution = v; rerun(); }, { style: 'width:56px' }), 'm'),
       h('label', { class: 'inline' }, 'Including ≥', numInput(ip.includeCutoff ?? 0, (v) => { ip.includeCutoff = v > 0 ? v : null; rerun(); }, { style: 'width:70px' })),
     );
-    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff });
+    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.scope()?.has(q.holeId, q.from, q.to) ?? true);
     const unit = fi.unit;
     const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
     const csvRows: CellValue[][] = ints.map((i) => [i.holeId, i.from, i.to, i.length, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit)]);

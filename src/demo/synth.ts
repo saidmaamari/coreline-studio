@@ -98,7 +98,7 @@ function geology(u: number, v: number, w: number, noise: number): { lith: string
 }
 
 /** Raised when the demo deposit changes, so saved demo projects can be brought up to date. */
-export const DEMO_VERSION = 3;
+export const DEMO_VERSION = 4;
 
 export function buildDemoProject(): Project {
   const rnd = mulberry32(1234);
@@ -209,6 +209,7 @@ export function buildDemoProject(): Project {
     'assays::Cu_pct': { min: 0.02, max: 2, log: true, ramp: 'geo', breaks: [0.3, 0.6, 1], colors: ['#8d97a3', '#4a90d0', '#f2b83c', '#d9503f'], names: ['Waste', 'Low grade', 'Medium grade', 'High grade'] },
     'assays::Au_ppm': { min: 0.02, max: 1.5, log: true, ramp: 'geo' },
     'assays::Mo_ppm': { min: 5, max: 200, log: true, ramp: 'viridis' },
+    'model::RQD': { min: 0, max: 100, log: false, ramp: 'viridis', mode: 'classes', breaks: [25, 50, 75], colors: ['#c0504d', '#e0a03c', '#8fbf5a', '#3f8f6a'], names: ['Very poor', 'Poor', 'Fair', 'Good'] },
   };
   return p;
 }
@@ -250,23 +251,34 @@ export function demoQcCsv(p: Project): string {
   return lines.join('\n');
 }
 
-/** A made-up reserve model on 5 m blocks: the same deposit as an earlier, wider-spaced estimate would see it (smoother and slightly shifted). */
+/**
+ * A made-up reserve model on 5 m blocks: the same deposit as an earlier, wider-spaced estimate would see it (smoother and slightly shifted).
+ * It holds several columns, as real ones do. RQD is in this model only, so it cannot be compared with a model built from the holes.
+ */
 export function demoReserve() {
-  const d = 5, nx = 88, ny = 80, nz = 28, u0 = -220, v0 = -200, w0 = 300;
-  const values = new Float32Array(nx * ny * nz).fill(NaN), density = new Float32Array(nx * ny * nz).fill(NaN);
+  const d = 5, nx = 88, ny = 80, nz = 28, u0 = -220, v0 = -200, w0 = 300, n = nx * ny * nz, LITH = ['AND', 'DIO', 'BX', 'DYK', 'SED', 'OVB'], WEATH = ['OX', 'TR', 'FR'];
+  const num = () => new Float32Array(n).fill(NaN), cus = num(), aus = num(), mos = num(), rqd = num(), density = num(), lith = new Float32Array(n).fill(-1), weath = new Float32Array(n).fill(-1);
+  const at3 = (v: number) => Math.round(v * 1000) / 1000;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const u = u0 + (i + 0.5) * d, v = v0 + (j + 0.5) * d, w = w0 + (k + 0.5) * d;
     if (w > topo(u, v)) continue;
-    let cu = 0;
-    for (const [a, b, c] of [[3, -3, 0], [-3, 3, 0], [2, 2, 3], [-2, -2, -3]]) cu += geology(u + a - 3, v + b + 2, Math.min(w + c, topo(u, v) - 1), 0).cu / 4;
+    let cu = 0, au = 0, mo = 0;
+    for (const [a, b, c] of [[3, -3, 0], [-3, 3, 0], [2, 2, 3], [-2, -2, -3]]) { const q = geology(u + a - 3, v + b + 2, Math.min(w + c, topo(u, v) - 1), 0); cu += q.cu / 4; au += q.au / 4; mo += q.mo / 4; }
     const at = (k * ny + j) * nx + i, g = geology(u, v, w, 0);
-    values[at] = Math.round(cu * 1000) / 1000;
+    cus[at] = at3(cu); aus[at] = at3(au); mos[at] = Math.round(mo);
+    lith[at] = LITH.indexOf(g.lith); weath[at] = WEATH.indexOf(g.weath);
+    rqd[at] = g.lith === 'OVB' ? 0 : Math.round(Math.max(5, Math.min(100, (g.weath === 'OX' ? 38 : g.weath === 'TR' ? 62 : 84) - (g.lith === 'BX' ? 14 : 0) + 14 * bumps(u, v, w, 35, 8))));
     density[at] = g.lith === 'OVB' ? 1.9 : g.weath === 'OX' ? 2.45 : g.lith === 'BX' ? 2.8 : 2.65;
   }
+  const grid = { ox: E0 + u0 + d / 2, oy: N0 + v0 + d / 2, oz: w0 + d / 2, nx, ny, nz, dx: d, dy: d, dz: d };
+  const attr = (field: string, label: string, unit: string, values: Float32Array, categories: string[] = []) => {
+    const kind = categories.length ? 'geology' as const : 'grade' as const;
+    return { kind, meta: { field, label, unit, sg: 0, method: 'Imported' }, result: { kind, grid, values, meshes: [], variogram: null, elapsedMs: 0, categories, proportions: [] } };
+  };
+  const attrs = [attr('assays::Cu_pct', 'Cu_pct (%)', '%', cus), attr('assays::Au_ppm', 'Au_ppm (g/t)', 'g/t', aus), attr('assays::Mo_ppm', 'Mo_ppm', 'ppm', mos), attr('lithology::Lith', 'Lith', '', lith, LITH), attr('lithology::Weathering', 'Weathering', '', weath, WEATH), attr('model::RQD', 'RQD (%)', '%', rqd)];
   return {
-    id: 'demo-reserve', kind: 'grade', name: 'Reserve model', visible: false, imported: true, density, settings: null, summary: '', note: 'Demo, made up · blocks of 5.00 × 5.00 × 5.00 m · has density',
-    result: { kind: 'grade', grid: { ox: E0 + u0 + d / 2, oy: N0 + v0 + d / 2, oz: w0 + d / 2, nx, ny, nz, dx: d, dy: d, dz: d }, values, meshes: [], variogram: null, elapsedMs: 0, categories: [], proportions: [] },
-    meta: { field: 'assays::Cu_pct', label: 'Cu_pct (%)', unit: '%', sg: 0, method: 'Imported' },
+    id: 'demo-reserve', name: 'Reserve model', visible: false, imported: true, density, settings: null, summary: '', note: 'Demo, made up. Blocks of 5 × 5 × 5 m, has density',
+    attrs, ...attrs[0],
   };
 }
 

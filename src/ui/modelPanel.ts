@@ -1,25 +1,26 @@
 import { cssVar } from './theme';
 import { defaultCategoryColor, rampColor, rgbToHex } from '../core/color';
-import { compositeCategorical, compositeNumeric, numericStats } from '../core/intervals';
+import { compositeCategorical, compositeNumeric } from '../core/intervals';
 import { positionAt } from '../core/desurvey';
 import { autoAnisotropy, type Aniso, type GridDef, type ModelRequest, type ModelResult } from '../model/engine';
 import { runModelAsync } from '../model/client';
 import { removeTarget } from './remove';
-import { state, type ModelEntry } from '../state';
+import { state, type FieldInfo, type ModelEntry } from '../state';
+import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
-import { int } from '../compare';
+import { tickList } from './menu';
+import { int, r2 } from '../compare';
 
 type Res = 'draft' | 'standard' | 'fine';
 const TARGET: Record<Res, number> = { draft: 60000, standard: 220000, fine: 700000 };
 type Kind = 'grade' | 'geology';
 
+/** How one column is estimated. */
 interface Settings {
-  field: string;
   method: 'ok' | 'idw';
-  res: Res;
   composite: number;
   neighbours: number;
   maxDist: number;
@@ -27,49 +28,70 @@ interface Settings {
   aniso: Aniso;
   anisoSet: boolean;
   topCut: boolean;
-  cutoffs: number[];
-  sg: number;
   smooth: number;
   /** Geology: smooth implicit surfaces (default) or the classic indicator model. */
   geoMethod?: 'implicit' | 'indicator';
   /** Geology implicit: 1 tight .. 5 very smooth. */
   contactSmooth?: number;
   composites: number; // filled after a build
+  /** What the last build used, to skip a column that has not changed. */
+  made?: string;
+}
+
+/** A whole model: which columns it holds and the blocks they share. */
+interface Plan {
+  fields: string[];
+  res: Res;
   /** 'auto' = size from Resolution; 'match' = exactly the blocks of the imported model; 'size' = blockSize metres. */
-  blocks?: 'auto' | 'match' | 'size';
-  blockSize?: number;
+  blocks: 'auto' | 'match' | 'size';
+  blockSize: number;
   /** Only use holes whose name starts with this (empty = all). */
-  holePrefix?: string;
+  holePrefix: string;
+  per: Record<string, Settings>;
 }
 
 const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
 
-const KIND_INFO: Record<Kind, { title: string; icon: string; what: string; uses: string }> = {
-  grade: { title: 'Grade model', icon: '◉', what: 'Grade in every block, with a 3D shell around each class.', uses: 'numbers' },
-  geology: { title: 'Geology model', icon: '▦', what: 'One 3D solid for each rock unit.', uses: 'rock codes' },
-};
+/** Fewer samples than this cannot carry a model. */
+const LEAST = 5;
 
 export class ModelPanel {
   readonly el: HTMLElement;
-  private choosing = false;
+  /** A model being set up; it joins the project when it is built. */
+  private draft: ModelEntry | null = null;
+  private open: string | null = null;
+  /** Column whose settings and results are shown. */
+  private cur: string | null = null;
   private advOpen = false;
   private running: { id: string; cancel: () => void } | null = null;
   private progress: { id: string; pct: number; msg: string } | null = null;
 
   constructor() {
     this.el = h('div', { class: 'model-panel' });
-    state.on('project', () => { this.choosing = false; this.cancelRun(); this.render(); });
-    state.on('model', () => this.render());
+    state.on('project', () => { this.draft = null; this.open = null; this.cur = null; this.cancelRun(); this.render(); });
+    state.on('model', () => {
+      const on = state.activeModel(), id = on?.visible && !on.imported ? on.id : null;
+      if (id && id !== this.last) { this.open = id; this.cur = on!.meta?.field ?? null; } // follow the model put on screen in the layer list
+      else if (id && on!.meta) this.cur = on!.meta.field;
+      this.last = id;
+      this.render();
+    });
   }
+  private last: string | null = null;
 
-  /** Show the list of columns to start a new model. */
-  startNew() { this.choosing = true; this.render(); }
+  /** Open a model here, with some columns ticked as well. */
+  edit(id: string | null, also: string[] = []) {
+    this.open = id;
+    const m = state.models.find((x) => x.id === id);
+    if (m) { const p = this.plan(m); for (const f of also) if (!p.fields.includes(f)) p.fields.push(f); if (also.length) this.cur = also[0]; }
+    this.render();
+  }
 
   private changed() { state.touch(); state.emit('style'); }
 
   /** Material classes: the same names, cut-offs and colours are used for shells, holes, Compare and Layout. */
   private gradeColours(ref: string): HTMLElement {
-    return h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, 'Material classes, one shell each'), classEditor(ref));
+    return h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, `Material classes for ${state.field(ref)?.label ?? ''}`), classEditor(ref));
   }
 
   /** Rock-unit colours for geology models (also used for holes and legends). */
@@ -77,7 +99,7 @@ export class ModelPanel {
     const p = state.project!;
     const map = (p.style.categoryColors[ref] ??= {});
     const cats = state.categories(ref);
-    const box = h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, 'Rock unit colours'));
+    const box = h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, `Colours for ${state.field(ref)?.label ?? ''}`));
     box.append(h('div', { class: 'style-cats' }, ...cats.slice(0, 40).map((c) => {
       const inp = h('input', { type: 'color', value: map[c] ?? '#999999' });
       inp.addEventListener('input', () => { map[c] = inp.value; this.changed(); });
@@ -92,25 +114,27 @@ export class ModelPanel {
     return box;
   }
 
-  private settings(m: ModelEntry): Settings {
-    return m.settings as Settings;
+  /** Settings of a model. Models built when each held a single column are read into the same shape. */
+  private plan(m: ModelEntry): Plan {
+    const old = (m.settings ?? {}) as Partial<Plan> & Partial<Settings> & { field?: string };
+    if (!old.per) {
+      const f = old.field ?? m.meta?.field ?? '';
+      m.settings = { fields: f ? [f] : [], res: old.res ?? 'standard', blocks: old.blocks ?? 'auto', blockSize: old.blockSize ?? 5, holePrefix: old.holePrefix ?? '', per: f ? { [f]: { ...this.defaults(f), ...(old as Partial<Settings>) } } : {} } satisfies Plan;
+    }
+    const p = m.settings as Plan;
+    p.fields = p.fields.filter((f) => state.fields().some((q) => q.ref === f));
+    return p;
   }
+  private per(p: Plan, ref: string): Settings { return (p.per[ref] ??= this.defaults(ref)); }
+  private kindOf(ref: string): Kind { return state.field(ref)?.kind === 'categorical' ? 'geology' : 'grade'; }
 
-  private fieldsFor(kind: Kind) {
-    return state.fields().filter((f) => f.kind === (kind === 'grade' ? 'numeric' : 'categorical'));
-  }
-
-  private defaults(kind: Kind, ref: string): Settings | null {
-    const f = state.field(ref);
-    if (!f) return null;
-    const lens: number[] = [];
-    for (const r of f.table.rows.slice(0, 5000)) lens.push(r.to - r.from);
+  private defaults(ref: string): Settings {
+    const f = state.field(ref), lens: number[] = [];
+    for (const r of f?.table.rows.slice(0, 5000) ?? []) lens.push(r.to - r.from);
     lens.sort((a, b) => a - b);
     const med = lens[Math.floor(lens.length / 2)] ?? 2;
     return {
-      field: f.ref,
       method: 'ok',
-      res: 'standard',
       composite: Math.max(1, Math.round(med)),
       neighbours: 16,
       maxDist: Math.round(Math.max(20, state.holeSpacing() * 1.6)),
@@ -118,11 +142,6 @@ export class ModelPanel {
       aniso: { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 0.6 },
       anisoSet: false,
       topCut: true,
-      cutoffs: [],
-      blocks: this.importedModel() ? 'match' : 'auto',
-      blockSize: 5,
-      holePrefix: '',
-      sg: 2.7,
       smooth: 2,
       geoMethod: 'implicit',
       contactSmooth: 2,
@@ -135,21 +154,15 @@ export class ModelPanel {
     return all.find((m) => m.id === state.compare.a) ?? all[0] ?? null;
   }
 
-  private modelName(kind: Kind, ref: string, exceptId?: string): string {
-    const f = state.field(ref);
-    const base = `${f?.column ?? 'Model'} ${kind === 'grade' ? 'model' : 'geology'}`;
+  private freeName(base: string): string {
     let name = base, n = 2;
-    while (state.models.some((m) => m.name === name && m.id !== exceptId)) name = `${base} (${n++})`;
+    while (state.models.some((m) => m.name === name)) name = `${base} ${n++}`;
     return name;
   }
 
-  private create(kind: Kind, ref: string) {
-    const s = this.defaults(kind, ref);
-    if (!s) return;
-    const m: ModelEntry = { id: newId(), kind, name: this.modelName(kind, s.field), visible: true, result: null, meta: null, settings: s, summary: '' };
-    state.models.push(m);
-    this.choosing = false;
-    state.showModel(m.id);
+  private newDraft(): ModelEntry {
+    const p: Plan = { fields: [], res: 'standard', blocks: this.importedModel() ? 'match' : 'auto', blockSize: 5, holePrefix: '', per: {} };
+    return { id: newId(), kind: 'grade', name: this.freeName(this.importedModel() ? 'Grade control model' : 'Block model'), visible: false, attrs: [], result: null, meta: null, settings: p, summary: '' };
   }
 
   // ---------- Rendering ----------
@@ -157,85 +170,90 @@ export class ModelPanel {
     const el = this.el;
     el.replaceChildren();
     if (!state.project) return;
-    const hasNum = this.fieldsFor('grade').length > 0, hasCat = this.fieldsFor('geology').length > 0;
-    if (!hasNum && !hasCat) { el.append(h('div', { class: 'hint' }, 'Import assay or lithology intervals to build a model.')); return; }
-
-    // Tabs
-    const built = state.models.filter((m) => !m.imported);
-    if (built.length) {
-      el.append(h('div', { class: 'model-tabs', role: 'tablist' },
-        ...built.map((m) => this.tab(m)),
-        h('button', { class: `model-tab add ${this.choosing ? 'active' : ''}`, title: 'Start a new model', onclick: () => { this.choosing = true; this.render(); } }, '+ New'),
-      ));
-    }
-    const active = state.activeModel();
-    const own = active && !active.imported ? active : null;
-    if (this.choosing || !own) {
-      el.append(this.chooser());
-      return;
-    }
-    el.append(this.form(own));
+    if (!state.fields().length) { el.append(h('div', { class: 'hint' }, 'Import assay or lithology intervals to build a model.')); return; }
+    const built = state.models.filter((m) => !m.imported), on = state.activeModel();
+    // The model on screen, else the one opened last, else a new one.
+    if (this.open === null && on?.visible && !on.imported) this.open = on.id;
+    const m = built.find((x) => x.id === this.open) ?? (this.draft ??= this.newDraft());
+    el.append(this.form(m, built));
   }
 
-  private tab(m: ModelEntry): HTMLElement {
-    const isActive = m.id === state.activeModelId && !this.choosing;
-    const eye = h('button', {
-      class: 'tab-icon', title: m.visible ? 'Hide this model (show plain holes)' : 'Show this model', 'aria-label': m.visible ? 'Hide model' : 'Show model',
-      onclick: (e: Event) => { e.stopPropagation(); this.choosing = false; state.showModel(m.visible ? null : m.id); },
-    }, m.visible ? eyeOpen() : eyeClosed());
-    const close = h('button', {
-      class: 'tab-icon', title: 'Delete this model', 'aria-label': 'Delete model',
-      onclick: (e: Event) => {
-        e.stopPropagation();
-        if (this.running?.id === m.id) this.cancelRun();
-        if (m.result) removeTarget({ kind: 'model', id: m.id }); else state.removeModel(m.id);
-      },
-    }, '✕');
-    return h('div', {
-      class: `model-tab ${isActive ? 'active' : ''} ${m.visible ? '' : 'off'}`, role: 'tab', tabindex: 0, title: m.name,
-      onclick: () => { this.choosing = false; state.showModel(m.id); },
-    }, h('span', { class: `kind-dot ${m.kind}` }, KIND_INFO[m.kind].icon), h('span', { class: 'tab-name' }, m.name), eye, close);
+  /** Samples behind a column, in the holes this model uses. */
+  private count(ref: string, prefix: string): number {
+    const f = state.field(ref);
+    let n = 0;
+    for (const r of f?.table.rows ?? []) { const v = r.values[f!.column]; if (v !== null && v !== undefined && v !== '' && (!prefix || r.holeId.startsWith(prefix))) n++; }
+    return n;
   }
 
-  /** One list of columns: numbers give a grade model, rock codes a geology model. */
-  private chooser(): HTMLElement {
-    const row = (f: ReturnType<typeof state.fields>[number]) => {
-      const kind: Kind = f.kind === 'numeric' ? 'grade' : 'geology';
-      return h('button', { class: `pick-row ${kind}`, onclick: () => this.create(kind, f.ref) }, h('span', { class: `kind-dot ${kind}` }, KIND_INFO[kind].icon), h('b', null, f.column), h('span', { class: 'hint' }, `${f.table.name} · ${KIND_INFO[kind].uses}`));
-    };
-    return h('div', { class: 'chooser' },
-      h('div', { class: 'card-title' }, 'Model this column'),
-      ...state.fields().map(row),
-      h('div', { class: 'hint' }, 'Numbers give a grade model. Rock codes give a geology model.'),
-      this.choosing && state.models.some((m) => !m.imported) ? h('button', { class: 'btn link', onclick: () => { this.choosing = false; this.render(); } }, 'Cancel') : null,
-    );
-  }
-
-  private form(m: ModelEntry): HTMLElement {
-    const s = this.settings(m);
-    const kind = m.kind;
+  private form(m: ModelEntry, built: ModelEntry[]): HTMLElement {
+    const p = this.plan(m), isDraft = m === this.draft;
     const wrap = h('div', { class: 'model-form' });
     const rerender = () => this.render();
-    const fields = this.fieldsFor(kind);
-    wrap.append(field(kind === 'grade' ? 'Grade' : 'Rock column', select(fields.map((f) => ({ value: f.ref, label: `${f.table.name} · ${kind === 'grade' ? f.label : f.column}` })), s.field, (v) => {
-      s.field = v;
-      s.anisoSet = false;
-      if (!m.result) m.name = this.modelName(kind, v, m.id);
-      rerender();
+    if (built.length) wrap.append(field('Model', select([...built.map((x) => ({ value: x.id, label: x.name })), { value: '', label: 'New model' }], isDraft ? '' : m.id, (v) => {
+      this.open = v; this.cur = null;
+      if (v) state.showModel(v); else rerender();
     })));
+    const name = h('input', { type: 'text', value: m.name });
+    name.addEventListener('change', () => { m.name = name.value.trim() || m.name; if (!isDraft) { state.touch(); state.emit('model'); } });
+    wrap.append(field('Name', name));
 
-    if (kind === 'grade') wrap.append(this.gradeColours(s.field));
-    else wrap.append(this.unitColours(s.field));
+    // What goes in it
+    const on = new Set(p.fields), items = (kind: 'numeric' | 'categorical') => state.fields().filter((f) => f.kind === kind).map((f) => {
+      const n = this.count(f.ref, p.holePrefix);
+      return { value: f.ref, label: f.label, hint: n < LEAST ? 'not enough data' : `${n.toLocaleString('en-US')} samples`, disabled: n < LEAST };
+    });
+    const names = () => [...on].map((f) => state.field(f)?.column ?? '').join(', ');
+    const pick = tickList([{ label: 'Grades', items: items('numeric') }, { label: 'Rock codes', items: items('categorical') }], on, () => names() || 'Choose from your drill data', () => {
+      p.fields = state.fields().map((f) => f.ref).filter((f) => on.has(f));
+      if (!this.cur || !on.has(this.cur)) this.cur = p.fields[0] ?? null;
+      if (!isDraft) state.touch();
+      rerender();
+    });
+    wrap.append(h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Data to model'), pick, h('span', { class: 'hint' }, 'Tick everything this model should hold. It all shares the same blocks.')));
+
     const imp = this.importedModel(), g0 = imp?.result?.grid;
-    const how = s.blocks ?? 'auto';
+    const how = p.blocks === 'match' && !imp ? 'auto' : p.blocks;
     wrap.append(field('Blocks', select([
-      ...(imp && g0 ? [{ value: 'match', label: `Same as ${imp.name} (${fmt(g0.dx, 1)} × ${fmt(g0.dy, 1)} × ${fmt(g0.dz, 1)} m)` }] : []),
+      ...(imp && g0 ? [{ value: 'match', label: `Same as ${imp.name} (${[g0.dx, g0.dy, g0.dz].map(r2).join(' × ')} m)` }] : []),
       { value: 'auto', label: 'Automatic size' }, { value: 'size', label: 'My own size' },
-    ], how === 'match' && !imp ? 'auto' : how, (v) => { s.blocks = v as 'auto' | 'match' | 'size'; rerender(); })));
-    if (how === 'size') wrap.append(field('Block size, m', numInput(s.blockSize ?? 5, (v) => { if (v > 0) s.blockSize = v; })));
-    const pre = h('input', { type: 'text', value: s.holePrefix ?? '', placeholder: 'All holes' });
-    pre.addEventListener('change', () => { s.holePrefix = pre.value.trim(); s.anisoSet = false; });
+    ], how, (v) => { p.blocks = v as Plan['blocks']; rerender(); })));
+    if (how === 'size') wrap.append(field('Block size, m', numInput(p.blockSize, (v) => { if (v > 0) p.blockSize = v; })));
+    if (how === 'auto') wrap.append(field('Detail', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], p.res, (v) => { p.res = v as Res; })));
+    const pre = h('input', { type: 'text', value: p.holePrefix, placeholder: 'All holes' });
+    pre.addEventListener('change', () => { p.holePrefix = pre.value.trim(); for (const s of Object.values(p.per)) s.anisoSet = false; rerender(); });
     wrap.append(field('Only holes whose name starts with', pre, 'For example GC- to leave exploration holes out'));
+
+    if (this.cur === null || !p.fields.includes(this.cur)) this.cur = (m.meta && p.fields.includes(m.meta.field) ? m.meta.field : p.fields[0]) ?? null;
+    const isRunning = this.running?.id === m.id, ref = this.cur;
+    if (ref) wrap.append(this.columnSettings(m, p, ref));
+    const what = names(), done = p.fields.length > 0 && p.fields.every((f) => m.attrs.some((a) => a.meta.field === f));
+    wrap.append(h('div', { class: 'run-row' },
+      h('button', { class: 'btn primary', disabled: isRunning || !p.fields.length, onclick: () => void this.run(m) }, !p.fields.length ? 'Choose the data first' : `${done ? 'Rebuild' : 'Build'} ${p.fields.length > 2 ? `${p.fields.length} columns` : what.replace(', ', ' and ')}`),
+      isRunning ? h('button', { class: 'btn small', onclick: () => this.cancelRun() }, 'Cancel') : null,
+    ));
+    if (this.progress && this.progress.id === m.id) wrap.append(h('div', { class: 'progress' }, h('div', { class: 'bar', style: `width:${this.progress.pct}%` }), h('span', { class: 'msg' }, this.progress.msg)));
+    if (m.attrs.length) wrap.append(this.contents(m, p));
+    if (!isDraft) wrap.append(h('button', { class: 'btn link danger-text', onclick: () => { if (this.running?.id === m.id) this.cancelRun(); this.open = null; this.cur = null; removeTarget({ kind: 'model', id: m.id }); } }, 'Delete this model'));
+    return wrap;
+  }
+
+  /** What the model holds now; a click puts that column on screen. */
+  private contents(m: ModelEntry, p: Plan): HTMLElement {
+    const shown = state.activeModel() === m && m.visible ? m.meta?.field : null, a = m.attrs.find((q) => q.meta.field === this.cur);
+    const gone = m.attrs.filter((q) => !p.fields.includes(q.meta.field));
+    return h('div', null, h('div', { class: 'gt-title' }, `In ${m.name}`),
+      h('div', { class: 'has-list' }, ...m.attrs.map((q) => h('button', { class: `has-row ${q.meta.field === shown ? 'on' : ''}`, 'aria-pressed': String(q.meta.field === shown), onclick: () => { if (p.fields.includes(q.meta.field)) this.cur = q.meta.field; useAttr(m, q.meta.field); state.showModel(m.id); } }, h('b', null, q.meta.label), h('span', { class: 'hint' }, q.meta.field === shown ? 'on screen' : 'show')))),
+      gone.length ? h('div', { class: 'hint' }, `${gone.map((q) => q.meta.label).join(', ')} will be left out when you build again.`) : null,
+      a ? this.result(m, a, this.per(p, a.meta.field)) : null);
+  }
+
+  /** Classes, estimator and search for one column. */
+  private columnSettings(m: ModelEntry, p: Plan, ref: string): HTMLElement {
+    const s = this.per(p, ref), kind = this.kindOf(ref), wrap = h('div', { class: 'form-card' });
+    if (p.fields.length > 1) wrap.append(field('Settings for', select(p.fields.map((f) => ({ value: f, label: state.field(f)?.label ?? '' })), ref, (v) => { this.cur = v; if (m.attrs.some((a) => a.meta.field === v) && state.activeModel() === m) state.setAttr(m.id, v); this.render(); })));
+    if (kind === 'grade') wrap.append(this.gradeColours(ref));
+    else wrap.append(this.unitColours(ref));
 
     // Advanced
     const adv = h('details', { class: 'advanced', open: this.advOpen }, h('summary', null, 'Advanced settings'));
@@ -254,13 +272,10 @@ export class ModelPanel {
     if (kind === 'grade') adv.append(field('Estimator', select([{ value: 'ok', label: 'Ordinary kriging (auto-variogram)' }, { value: 'idw', label: 'Inverse distance (IDW)' }], s.method, (v) => { s.method = v as 'ok' | 'idw'; })));
     adv.append(
       h('div', { class: 'row2' },
-        field('Resolution', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], s.res, (v) => { s.res = v as Res; })),
         field('Composite (m)', numInput(s.composite, (v) => { s.composite = Math.max(0.1, v); })),
-      ),
-      h('div', { class: 'row2' },
         field('Neighbours', numInput(s.neighbours, (v) => { s.neighbours = Math.round(Math.max(1, Math.min(48, v))); })),
-        field('Max reach (m)', numInput(s.maxDist, (v) => { s.maxDist = Math.max(1, v); }), 'how far from holes to model'),
       ),
+      field('Max reach (m)', numInput(s.maxDist, (v) => { s.maxDist = Math.max(1, v); }), 'How far from holes to model'),
     );
     const an = s.aniso;
     adv.append(
@@ -274,7 +289,7 @@ export class ModelPanel {
         field('Semi / major', numInput(an.ratioSemi, (v) => { an.ratioSemi = Math.max(0.05, Math.min(1, v)); s.anisoSet = true; })),
         field('Minor / major', numInput(an.ratioMinor, (v) => { an.ratioMinor = Math.max(0.02, Math.min(1, v)); s.anisoSet = true; })),
       ),
-      h('button', { class: 'btn ai', title: 'Learns the main trend and shape from your samples (PCA of declustered high values)', onclick: () => { this.autoFit(m, false); } }, '✦ Re-fit orientation from data'),
+      h('button', { class: 'btn ai', title: 'Learns the main trend and shape from your samples (PCA of declustered high values)', onclick: () => { this.autoFit(ref, s, p.holePrefix, false); } }, 'Fit the orientation again'),
     );
     if (kind === 'grade') {
       const tc = h('input', { type: 'checkbox', checked: s.topCut });
@@ -283,16 +298,6 @@ export class ModelPanel {
     }
     wrap.append(adv);
 
-    const isRunning = this.running?.id === m.id;
-    wrap.append(h('div', { class: 'run-row' },
-      h('button', { class: 'btn primary', disabled: isRunning, onclick: () => this.run(m) }, m.result ? '↻ Rebuild model' : '▶ Build model'),
-      isRunning ? h('button', { class: 'btn small', onclick: () => this.cancelRun() }, 'Cancel') : null,
-    ));
-    if (this.progress && this.progress.id === m.id) {
-      wrap.append(h('div', { class: 'progress' }, h('div', { class: 'bar', style: `width:${this.progress.pct}%` }), h('span', { class: 'msg' }, this.progress.msg)));
-    }
-    if (m.result && m.meta) wrap.append(this.result(m));
-    else if (!isRunning) wrap.append(h('div', { class: 'hint', style: 'margin-top:8px' }, 'Not built yet. Press Build, the defaults are a good start.'));
     return wrap;
   }
 
@@ -318,7 +323,8 @@ export class ModelPanel {
     const f = state.field(ref)!;
     const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [];
     let holeNo = 0;
-    const cats = kind === 'categorical' ? state.categories(ref) : [];
+    const met = new Set(kind === 'categorical' ? f.table.rows.map((r) => String(r.values[f.column] ?? '')) : []);
+    const cats = kind === 'categorical' ? state.categories(ref).filter((c) => met.has(c)) : []; // only codes that were logged
     const ci = new Map(cats.map((c, i) => [c, i]));
     for (const c of state.project!.collars) {
       if (prefix && !c.holeId.startsWith(prefix)) continue;
@@ -338,110 +344,117 @@ export class ModelPanel {
     return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs) };
   }
 
-  private autoFit(m: ModelEntry, silent: boolean) {
-    const s = this.settings(m);
-    const smp = this.samples(s.field, s.composite, m.kind === 'grade' ? 'numeric' : 'categorical', s.holePrefix);
+  private autoFit(ref: string, s: Settings, prefix: string, silent: boolean) {
+    const geo = this.kindOf(ref) === 'geology', smp = this.samples(ref, s.composite, geo ? 'categorical' : 'numeric', prefix);
     // Geology: all non-dominant units are the "signal"
-    const w = m.kind === 'geology' ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals;
+    const w = geo ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals;
     const a = autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing() * 0.5));
     s.aniso = a;
     s.anisoSet = true;
     if (silent) return;
     toast(`Orientation fitted: azimuth ${a.azimuth}°, plunge ${a.plunge}°`, 'ok');
+    this.advOpen = true;
     this.render();
-    (this.el.querySelector('details.advanced') as HTMLDetailsElement | null)?.setAttribute('open', '');
   }
 
-  private run(m: ModelEntry) {
-    const s = this.settings(m);
-    if (!state.project) return;
-    if (this.running) this.cancelRun();
-    const f = state.field(s.field);
-    if (!f) { toast('Choose a field', 'error'); return; }
-    const levels = m.kind === 'grade' ? [...new Set(state.materials(s.field).breaks.filter((v) => Number.isFinite(v) && v > 0))].sort((a, b) => a - b) : [];
-    if (m.kind === 'grade' && !levels.length) { toast('Add at least one cut-off grade', 'error'); return; }
-    if (!s.anisoSet) this.autoFit(m, true);
-    const smp = this.samples(s.field, s.composite, m.kind === 'grade' ? 'numeric' : 'categorical', s.holePrefix);
-    if (smp.vals.length < 5) { toast(s.holePrefix ? `Not enough samples in holes that start with "${s.holePrefix}"` : 'Not enough samples for this field', 'error'); return; }
-    const e = state.extent()!;
+  /** The one block grid every column of the model is estimated on. */
+  private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity;
-    for (let i = 0; i < smp.xs.length; i++) {
-      minX = Math.min(minX, smp.xs[i]); maxX = Math.max(maxX, smp.xs[i]);
-      minY = Math.min(minY, smp.ys[i]); maxY = Math.max(maxY, smp.ys[i]);
-      minZ = Math.min(minZ, smp.zs[i]);
+    for (const { smp, s } of all) {
+      const pad = s.maxDist * 0.5;
+      for (let i = 0; i < smp.xs.length; i++) {
+        minX = Math.min(minX, smp.xs[i] - pad); maxX = Math.max(maxX, smp.xs[i] + pad);
+        minY = Math.min(minY, smp.ys[i] - pad); maxY = Math.max(maxY, smp.ys[i] + pad);
+        minZ = Math.min(minZ, smp.zs[i] - pad * 0.5);
+      }
     }
-    const pad = s.maxDist * 0.5;
-    minX -= pad; maxX += pad; minY -= pad; maxY += pad; minZ -= pad * 0.5;
-    const maxZ = e.maxZ + 2;
-    const imp = s.blocks === 'match' ? this.importedModel() : null;
-    const ref = imp?.result?.grid;
+    const maxZ = state.extent()!.maxZ + 2, imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
     let grid: GridDef;
     if (ref) {
-      // Exactly the reserve model's blocks, cropped to the ground these holes can inform.
+      // Exactly the imported model's blocks, cropped to the ground these holes can inform.
       const span = (lo: number, hi: number, o: number, d: number, n: number): [number, number] => { const i0 = Math.max(0, Math.floor((lo - (o - d / 2)) / d)); return [o + i0 * d, Math.min(n, Math.ceil((hi - (o - d / 2)) / d)) - i0]; };
-      const [ox, nx0] = span(minX, maxX, ref.ox, ref.dx, ref.nx), [oy, ny0] = span(minY, maxY, ref.oy, ref.dy, ref.ny), [oz, nz0] = span(minZ, maxZ, ref.oz, ref.dz, ref.nz);
-      if (nx0 < 1 || ny0 < 1 || nz0 < 1) { toast(`These holes are outside ${imp!.name}. Choose another block size.`, 'error', 6000); return; }
-      grid = { ox, oy, oz, nx: nx0, ny: ny0, nz: nz0, dx: ref.dx, dy: ref.dy, dz: ref.dz };
+      const [ox, nx] = span(minX, maxX, ref.ox, ref.dx, ref.nx), [oy, ny] = span(minY, maxY, ref.oy, ref.dy, ref.ny), [oz, nz] = span(minZ, maxZ, ref.oz, ref.dz, ref.nz);
+      if (nx < 1 || ny < 1 || nz < 1) return `These holes are outside ${imp!.name}. Choose another block size.`;
+      grid = { ox, oy, oz, nx, ny, nz, dx: ref.dx, dy: ref.dy, dz: ref.dz };
     } else {
-      const own = s.blocks === 'size' ? Math.max(0.25, s.blockSize ?? 5) : 0;
-      const size = own || Math.max(0.5, Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[s.res]));
+      const own = p.blocks === 'size' ? Math.max(0.25, p.blockSize) : 0;
+      const size = own || Math.max(0.5, Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res]));
       // A size the user typed starts on whole multiples, so benches and blocks line up.
       const snap = (v: number) => (own ? Math.floor(v / own) * own : v);
       const x0 = snap(minX), y0 = snap(minY), z0 = snap(minZ);
       grid = { ox: x0 + size / 2, oy: y0 + size / 2, oz: z0 + size / 2, nx: Math.max(2, Math.ceil((maxX - x0) / size)), ny: Math.max(2, Math.ceil((maxY - y0) / size)), nz: Math.max(2, Math.ceil((maxZ - z0) / size)), dx: size, dy: size, dz: size };
     }
-    const { nx, ny, nz } = grid;
-    if (nx * ny * nz > 3_000_000) { toast(`${(nx * ny * nz / 1e6).toFixed(1)} million blocks is too many here. Use a larger block size.`, 'error', 7000); return; }
-    const surface = new Float32Array(nx * ny);
-    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(grid.ox + ix * grid.dx, grid.oy + iy * grid.dy);
-    const sorted = Array.from(smp.vals).sort((a, b) => a - b);
-    const req: ModelRequest = {
-      kind: m.kind,
-      method: s.method,
-      xs: smp.xs, ys: smp.ys, zs: smp.zs, values: smp.vals,
-      categories: smp.cats,
-      grid,
-      aniso: { ...s.aniso },
-      neighbours: s.neighbours,
-      power: s.power,
-      maxDist: s.maxDist,
-      topCut: m.kind === 'grade' && s.topCut ? sorted[Math.floor(sorted.length * 0.995)] : null,
-      surface,
-      isoLevels: m.kind === 'grade' ? levels : [],
-      smooth: s.smooth,
-      geoMethod: m.kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
-      hole: m.kind === 'geology' ? smp.hole : undefined,
-      contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
-    };
-    s.composites = smp.vals.length;
-    this.progress = { id: m.id, pct: 0, msg: `Preparing ${smp.vals.length} composites · ${(nx * ny * nz).toLocaleString()} blocks of ${fmt(grid.dx, 1)} m` };
-    const job = runModelAsync(req, (pct, msg) => { if (this.progress?.id === m.id) { this.progress.pct = pct; this.progress.msg = msg; this.updateProgress(); } });
-    this.running = { id: m.id, cancel: job.cancel };
-    this.render();
-    job.promise.then((res) => {
-      if (this.running?.id !== m.id) return;
-      this.running = null;
-      this.progress = null;
-      if (!state.models.includes(m)) return; // deleted meanwhile
-      m.result = res;
-      m.meta = { field: s.field, label: f.label, unit: f.unit, sg: 0, method: m.kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' };
-      m.name = this.modelName(m.kind, s.field, m.id);
-      state.showModel(m.id);
-      toast(`${m.name} built in ${(res.elapsedMs / 1000).toFixed(1)} s`, 'ok');
-    }).catch((err: unknown) => {
-      if (this.running?.id !== m.id) return;
-      this.running = null;
-      this.progress = null;
-      this.render();
-      toast(`Model failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 6000);
-    });
+    const n = grid.nx * grid.ny * grid.nz;
+    return n > 3_000_000 ? `${(n / 1e6).toFixed(1)} million blocks is too many here. Use a larger block size.` : grid;
   }
 
-  private result(m: ModelEntry): HTMLElement {
-    const r = m.result!, meta = m.meta!, s = this.settings(m);
+  private async run(m: ModelEntry): Promise<void> {
+    const p = this.plan(m);
+    if (!state.project || !p.fields.length) return;
+    if (this.running) this.cancelRun();
+    const all: { ref: string; f: FieldInfo; s: Settings; kind: Kind; smp: ReturnType<ModelPanel['samples']>; levels: number[] }[] = [];
+    for (const ref of p.fields) {
+      const f = state.field(ref)!, s = this.per(p, ref), kind = this.kindOf(ref);
+      const levels = kind === 'grade' ? [...new Set(state.materials(ref).breaks.filter((v) => Number.isFinite(v) && v > 0))].sort((a, b) => a - b) : [];
+      if (kind === 'grade' && !levels.length) { toast(`Add at least one cut-off for ${f.label}`, 'error'); return; }
+      const smp = this.samples(ref, s.composite, kind === 'grade' ? 'numeric' : 'categorical', p.holePrefix);
+      if (smp.vals.length < LEAST) { toast(`Not enough ${f.label} samples${p.holePrefix ? ` in holes that start with "${p.holePrefix}"` : ''}. Untick it, or use more holes.`, 'error', 6000); return; }
+      if (!s.anisoSet) this.autoFit(ref, s, p.holePrefix, true);
+      all.push({ ref, f, s, kind, smp, levels });
+    }
+    const grid = this.gridFor(p, all);
+    if (typeof grid === 'string') { toast(grid, 'error', 7000); return; }
+    const { nx, ny, nz } = grid, surface = new Float32Array(nx * ny);
+    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(grid.ox + ix * grid.dx, grid.oy + iy * grid.dy);
+    const made: ModelAttr[] = [], t0 = performance.now();
+    try {
+      for (const [n, { ref, f, s, kind, smp, levels }] of all.entries()) {
+        const { composites: _c, made: _m, ...how } = s, sum = smp.vals.reduce((a, v, i) => a + v * ((i % 97) + 1), 0);
+        const sign = JSON.stringify([how, grid, levels, smp.cats, smp.vals.length, sum, surface.reduce((a, v) => a + v, 0)]), had = m.attrs.find((a) => a.meta.field === ref);
+        if (had && s.made === sign && all.length > 1) { made.push(had); continue; } // nothing changed for this column
+        const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '', sorted = Array.from(smp.vals).sort((a, b) => a - b);
+        const req: ModelRequest = {
+          kind, method: s.method, xs: smp.xs, ys: smp.ys, zs: smp.zs, values: smp.vals, categories: smp.cats, grid: { ...grid }, aniso: { ...s.aniso },
+          neighbours: s.neighbours, power: s.power, maxDist: s.maxDist,
+          topCut: kind === 'grade' && s.topCut ? sorted[Math.floor(sorted.length * 0.995)] : null,
+          surface: surface.slice(), isoLevels: levels, smooth: s.smooth,
+          geoMethod: kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
+          hole: kind === 'geology' ? smp.hole : undefined,
+          contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
+        };
+        const count = smp.vals.length;
+        this.progress = { id: m.id, pct: 0, msg: `${head}Preparing ${count.toLocaleString('en-US')} composites, ${(nx * ny * nz).toLocaleString('en-US')} blocks of ${fmt(grid.dx, 1)} m` };
+        const job = runModelAsync(req, (pct, msg) => { if (this.progress?.id === m.id) { this.progress.pct = pct; this.progress.msg = head + msg; this.updateProgress(); } });
+        const mine = { id: m.id, cancel: job.cancel };
+        this.running = mine;
+        this.render();
+        const result = await job.promise;
+        if (this.running !== mine) return; // cancelled meanwhile
+        s.composites = count; s.made = sign;
+        made.push({ kind, result, meta: { field: ref, label: f.label, unit: f.unit, sg: 0, method: kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' } });
+      }
+    } catch (err) {
+      if (this.running?.id !== m.id) return;
+      this.running = null; this.progress = null;
+      this.render();
+      toast(`Model failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 6000);
+      return;
+    }
+    this.running = null; this.progress = null;
+    if (m === this.draft) { state.models.push(m); this.draft = null; } else if (!state.models.includes(m)) return; // deleted meanwhile
+    m.attrs = made;
+    m.summary = `Built from your holes${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
+    useAttr(m, this.cur);
+    this.open = m.id;
+    state.showModel(m.id);
+    toast(`${m.name} is ready with ${made.map((a) => columnOf(a.meta.field)).join(', ')}, ${((performance.now() - t0) / 1000).toFixed(1)} s`, 'ok', 5000);
+  }
+
+  private result(m: ModelEntry, a: ModelAttr, s: Settings): HTMLElement {
+    const r = a.result, meta = a.meta;
     const el = h('div', { class: 'model-result' });
     const g = r.grid;
-    el.append(h('div', { class: 'hint' }, `${meta.method} · ${(g.nx * g.ny * g.nz).toLocaleString()} blocks (${fmt(g.dx, 1)} m) · ${s.composites} composites · ${(r.elapsedMs / 1000).toFixed(1)} s`));
+    el.append(h('div', { class: 'hint' }, `${meta.method}, ${(g.nx * g.ny * g.nz).toLocaleString('en-US')} blocks of ${fmt(g.dx, 1)} m, ${s.composites.toLocaleString('en-US')} composites`));
     if (r.kind === 'grade') {
       const bv = g.dx * g.dy * g.dz;
       const cuts = r.meshes.map((x) => parseFloat(x.label));
@@ -451,12 +464,12 @@ export class ModelPanel {
         return h('tr', null, h('td', { class: 'num' }, `≥ ${c}`), h('td', { class: 'num' }, int(n * bv)), h('td', { class: 'num' }, n ? fmt(sum / n, 3) : '–'));
       });
       el.append(
-        h('div', { class: 'gt-title' }, 'Volume above each cut-off'),
+        h('div', { class: 'gt-title' }, `${meta.label}: volume above each cut-off`),
         h('table', { class: 'grid mini' }, h('thead', null, h('tr', null, h('th', null, `Cut-off (${meta.unit})`), h('th', null, 'Volume, m³'), h('th', null, 'Mean grade'))), h('tbody', null, ...rows)),
       );
       if (r.variogram) el.append(variogramChart(r));
     } else {
-      el.append(h('div', { class: 'gt-title' }, 'Modelled volume by unit'), ...r.categories.map((c, i) => {
+      el.append(h('div', { class: 'gt-title' }, `${meta.label}: share of each unit`), ...r.categories.map((c, i) => {
         const col = state.project?.style.categoryColors[meta.field]?.[c] ?? '#999';
         return h('div', { class: 'bar-row' }, h('span', { class: 'swatch', style: `background:${col}` }), h('span', { class: 'bar-label' }, c), h('span', { class: 'bar', style: `width:${r.proportions[i] * 100}%;background:${col}` }), h('span', { class: 'hint' }, `${(r.proportions[i] * 100).toFixed(1)}%`));
       }));
@@ -464,8 +477,8 @@ export class ModelPanel {
     const safe = m.name.replace(/[^\w\-]+/g, '_');
     el.append(
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn small', onclick: () => download(`block_model_${safe}.csv`, blockModelCsv(r, meta.label)) }, '⇩ Block model CSV'),
-        h('button', { class: 'btn small', onclick: () => download(`${safe}.obj`, meshesObj(r), 'text/plain') }, '⇩ Solids OBJ'),
+        h('button', { class: 'btn small', onclick: () => download(`block_model_${safe}.csv`, blockModelCsv(m.attrs.map((q) => ({ name: columnOf(q.meta.field), result: q.result })))) }, 'Block model CSV'),
+        h('button', { class: 'btn small', onclick: () => download(`${safe}_${columnOf(meta.field)}.obj`.replace(/[^\w.\-]+/g, '_'), meshesObj(r), 'text/plain') }, `${columnOf(meta.field)} solids OBJ`),
       ),
       h('div', { class: 'disclaimer' }, 'Visual model for interpretation only, not a Mineral Resource estimate.'),
     );
@@ -481,19 +494,6 @@ const CAT_PRESETS: { label: string; colors: (c: string, i: number, n: number) =>
   { label: 'Pastel', colors: (_c, i) => PASTEL[i % PASTEL.length] },
   { label: 'Greys', colors: (_c, i, n) => rgbToHex(rampColor('grey', n <= 1 ? 0.5 : 0.15 + (0.7 * i) / (n - 1))) },
 ];
-
-function svgIcon(path: string): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.innerHTML = path;
-  return svg;
-}
-const eyeOpen = () => svgIcon('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/>');
-const eyeClosed = () => svgIcon('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" opacity=".5"/><path d="M4 20L20 4" stroke="currentColor" stroke-width="2"/>');
 
 function variogramChart(r: ModelResult): HTMLElement {
   const v = r.variogram!;

@@ -19,7 +19,7 @@ import type { DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
 import type { IntervalRow } from '../core/types';
-import { plannedToe } from '../core/mine';
+import { labelPoint, plannedToe } from '../core/mine';
 
 interface SegInfo { holeId: string; row: IntervalRow | null }
 
@@ -41,6 +41,7 @@ export class ThreeView {
   private userGroup = new THREE.Group();
   private structGroup = new THREE.Group();
   private plannedGroup = new THREE.Group();
+  private areaGroup = new THREE.Group();
   private texCache = new Map<string, THREE.Texture>();
   private tubeMesh: THREE.Mesh | null = null;
   private segs: SegInfo[] = [];
@@ -99,7 +100,8 @@ export class ThreeView {
     state.on('model', () => { this.buildModel(); });
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
     state.on('structures', () => this.buildStructures());
-    state.on('mine', () => this.buildPlanned());
+    state.on('mine', () => { this.buildPlanned(); this.buildAreas(); });
+    state.on('target', () => this.buildAreas());
     state.on('level', () => this.updateClipping());
     state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
@@ -186,6 +188,7 @@ export class ThreeView {
     this.buildHoles();
     this.buildStructures();
     this.buildPlanned();
+    this.buildAreas();
     this.buildModel();
     this.buildSectionPlane();
     this.updateClipping();
@@ -417,6 +420,30 @@ export class ThreeView {
       const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, clippingPlanes: this.clipPlanes }));
       lines.renderOrder = 60;
       this.plannedGroup.add(lines);
+    }
+    this.needsRender = true;
+  }
+
+  /** Areas as see-through blocks from their bottom to their top. */
+  private buildAreas() {
+    if (!this.renderer) return;
+    this.disposeGroup(this.areaGroup);
+    if (!this.areaGroup.parent) this.world.add(this.areaGroup);
+    const full = state.fullRange();
+    for (const a of state.shownAreas) {
+      const lo = a.lo ?? full.lo, hi = a.hi ?? full.hi, sel = state.isTarget('area', a.id), col = cssHex(sel ? '--c-hl' : '--c-area');
+      if (!(hi > lo) || a.outline.length < 3) continue;
+      const flat = a.outline.map(([x, y]) => new THREE.Vector2(x - this.origin.x, y - this.origin.y));
+      const g = new THREE.ExtrudeGeometry(new THREE.Shape(flat), { depth: hi - lo, bevelEnabled: false });
+      g.translate(0, 0, lo - this.origin.z);
+      const body = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: sel ? 0.3 : 0.18, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
+      body.renderOrder = 70;
+      const edge = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1), new THREE.LineBasicMaterial({ color: col, transparent: true, depthTest: false, clippingPlanes: this.clipPlanes }));
+      edge.renderOrder = 71;
+      const [lx, ly] = labelPoint(a.outline), tag = new CSS2DObject(h('div', { class: 'area-label3d' }, a.name));
+      tag.renderOrder = 10; // above the hole names
+      tag.position.set(lx - this.origin.x, ly - this.origin.y, hi - this.origin.z);
+      this.areaGroup.add(body, edge, tag);
     }
     this.needsRender = true;
   }
@@ -764,7 +791,7 @@ export class ThreeView {
     if (key !== this.cutKey) { this.cutKey = key; if (band || this.modelGroup.getObjectByName('__blocks')) this.buildModel(); }
     this.sectionGroup.visible = this.clipCorridor;
     const tmp = new THREE.Vector3();
-    for (const o of this.labelGroup.children) {
+    for (const o of [...this.labelGroup.children, ...this.areaGroup.children.filter((q) => q instanceof CSS2DObject)]) {
       tmp.set(o.position.x, o.position.y, o.position.z * this.exag);
       o.visible = this.clipPlanes.every((pl) => pl.distanceToPoint(tmp) >= -this.radius * 4);
     }

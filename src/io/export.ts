@@ -4,15 +4,14 @@ import type { ModelResult } from '../model/engine';
 import { state } from '../state';
 import { toCsv } from './parse';
 
-/** Block model as CSV (block centroids). Masked blocks are skipped. */
-export function blockModelCsv(r: ModelResult, valueName: string): string {
-  const g = r.grid;
-  const lines: string[] = [`X,Y,Z,DX,DY,DZ,${valueName}`];
-  for (let iz = 0; iz < g.nz; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++) {
-    const v = r.values[(iz * g.ny + iy) * g.nx + ix];
-    if (r.kind === 'grade' ? Number.isNaN(v) : v < 0) continue;
-    const val = r.kind === 'grade' ? (Math.round(v * 10000) / 10000).toString() : r.categories[v];
-    lines.push(`${(g.ox + ix * g.dx).toFixed(2)},${(g.oy + iy * g.dy).toFixed(2)},${(g.oz + iz * g.dz).toFixed(2)},${g.dx.toFixed(2)},${g.dy.toFixed(2)},${g.dz.toFixed(2)},${val}`);
+/** Block model as CSV: block centres, sizes, and one column per attribute. Blocks with nothing in them are skipped. */
+export function blockModelCsv(attrs: { name: string; result: ModelResult }[]): string {
+  const g = attrs[0].result.grid, lines: string[] = [toCsv(['X', 'Y', 'Z', 'DX', 'DY', 'DZ', ...attrs.map((a) => a.name)], []).trim()];
+  const size = `${g.dx.toFixed(2)},${g.dy.toFixed(2)},${g.dz.toFixed(2)}`, quote = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+  for (let iz = 0, i = 0; iz < g.nz; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) {
+    const v = attrs.map(({ result: r }) => { const q = r.values[i]; return r.kind === 'grade' ? (Number.isNaN(q) ? '' : String(Math.round(q * 10000) / 10000)) : q < 0 ? '' : quote(r.categories[q]); });
+    if (v.every((q) => q === '')) continue;
+    lines.push(`${(g.ox + ix * g.dx).toFixed(2)},${(g.oy + iy * g.dy).toFixed(2)},${(g.oz + iz * g.dz).toFixed(2)},${size},${v.join(',')}`);
   }
   return lines.join('\n');
 }
