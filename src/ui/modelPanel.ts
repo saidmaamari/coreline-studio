@@ -13,7 +13,7 @@ import { blockCentre, fromGrid, toGrid } from '../core/grid';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
-import { int, r2 } from '../compare';
+import { int, r2 } from '../measure';
 import { classSolids, codeSolids } from '../views/shells';
 
 type Res = 'draft' | 'standard' | 'fine';
@@ -108,7 +108,7 @@ export class ModelPanel {
 
   private changed() { state.touch(); state.emit('style'); }
 
-  /** Material classes: the same names, cut-offs and colours are used for shells, holes, Compare and Layout. */
+  /** Material classes: the same names, cut-offs and colours are used for shells, holes, Query and Layout. */
   private gradeColours(ref: string): HTMLElement {
     return h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, `Material classes for ${state.field(ref)?.label ?? ''}`), classEditor(ref));
   }

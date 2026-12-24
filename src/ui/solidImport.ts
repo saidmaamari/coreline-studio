@@ -1,5 +1,5 @@
 // Closed solids from a DXF or OBJ become a column of a block model: rock types, or grade zones.
-import { int } from '../compare';
+import { int } from '../measure';
 import { blocksFrom, gridAround, type Solid } from '../io/solids';
 import { modelOnlyRef, useAttr, ZONES, type ModelAttr } from '../models';
 import { state, type ModelEntry } from '../state';

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LayoutMap, Project } from '../src/core/types';
+import type { LayoutMap, LayoutTable, Project } from '../src/core/types';
 
 vi.useFakeTimers();
 vi.stubGlobal('window', globalThis);
 const { state } = await import('../src/state');
 const { makeLayout, makeItem } = await import('../src/layout/make');
 const { fillFields, legendRows, paperOf, tableOf, viewOf } = await import('../src/layout/draw');
+const { sanitiseProject } = await import('../src/store/sanitise');
 const { buildDemo } = await import('../src/demo/load');
 
 let p: Project;
@@ -13,8 +14,8 @@ beforeEach(async () => { p ??= await buildDemo(); p.layouts = []; p.areas = [{ i
 
 describe('layout pages', () => {
   it('starts with a full page, and every item stays on the paper', () => {
-    for (const s of ['compare', 'one'] as const) {
-      const l = makeLayout(s), [W, H] = paperOf(l);
+    {
+      const l = makeLayout('one'), [W, H] = paperOf(l);
       expect(l.items.map((i) => i.type)).toEqual(expect.arrayContaining(['map', 'legend', 'scale', 'north', 'table', 'text']));
       for (const i of l.items) { expect(i.x).toBeGreaterThanOrEqual(0); expect(i.y).toBeGreaterThanOrEqual(0); expect(i.x + i.w).toBeLessThanOrEqual(W + 0.01); expect(i.y + i.h).toBeLessThanOrEqual(H + 0.01); }
     }
@@ -47,7 +48,7 @@ describe('layout pages', () => {
     expect(state.materials('assays::Cu_pct').names[3]).toBe('High grade');
   });
 
-  it('counts the model on the map, even when it is not one of the two compared', () => {
+  it('counts the model on the map, whichever of the models that is', () => {
     const other = { ...state.models.find((m) => m.id === 'demo-reserve')!, id: 'other', name: 'Third model', role: undefined, visible: true };
     state.models.push(other);
     state.activeModelId = other.id;
@@ -64,11 +65,27 @@ describe('layout pages', () => {
     const l = makeLayout('one'), t = makeItem(l, 'table');
     l.area = 'A';
     if (t.type !== 'table') throw new Error();
-    t.models = 'a';
     const g = tableOf(l, t);
     if (typeof g === 'string') throw new Error(g);
     const sum = g.rows.slice(0, 4).reduce((s, r) => s + Number(r.c[1].replace(/,/g, '')), 0);
     expect(Math.abs(sum - 100 * 100 * 10)).toBeLessThanOrEqual(2);
     expect(g.head[0]).toBe('Reserve model');
+  });
+
+  it('opens pages from when two models could be compared: their tables count one of the two', () => {
+    const l = makeLayout('one'), t = makeItem(l, 'table'), area = { id: 'A', name: 'Area 1', outline: [[0, 0], [1, 0], [1, 1]] as [number, number][], lo: 1, hi: 2 };
+    const old = (models: string) => ({ ...t, id: models, models, model: undefined }) as unknown as LayoutTable;
+    l.items = [old('both'), old('b')];
+    const ui = { tool: 'compare', compare: { a: 'demo-gc', b: 'demo-reserve', names: ['x', 'y'], field: 'assays::Cu_pct', area: 'A', tonnes: true, view: '3d' } } as unknown as Project['ui'];
+    const q = sanitiseProject({ ...p, layouts: [l], areas: [area], ui } as never);
+    state.setProject(q);
+    expect([state.tool, state.tonnes]).toEqual([null, true]);
+    expect(state.areas).toEqual([area]);
+    expect(q.layouts![0].items.map((i) => (i as LayoutTable).model)).toEqual(['demo-gc', 'demo-reserve']);
+    for (const i of q.layouts![0].items) expect(typeof tableOf(l, i as LayoutTable)).toBe('object');
+    state.snapshotInto(q);
+    expect(q.ui).not.toHaveProperty('compare');
+    expect(q.ui!.tonnes).toBe(true);
+    expect(q.areas).toHaveLength(1);
   });
 });

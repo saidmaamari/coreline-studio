@@ -172,6 +172,6 @@ export function sanitiseProject(raw: unknown): Project {
   }
   if (p.qc !== undefined && !(isObj(p.qc) && Array.isArray(p.qc.elements) && Array.isArray(p.qc.samples) && isObj(p.qc.originals) && Array.isArray(p.qc.certs) && isObj(p.qc.blankLimit))) delete p.qc;
   if (p.ui !== undefined && !isObj(p.ui)) delete p.ui;
-  if (isObj(p.ui) && isObj(p.ui.compare)) { const c = p.ui.compare, n = c.names; if (Array.isArray(n) && n.length === 2) c.names = texts(n); else delete c.names; }
+  if (isObj(p.ui) && p.ui.compare !== undefined && !isObj(p.ui.compare)) delete p.ui.compare;
   return p as unknown as Project;
 }

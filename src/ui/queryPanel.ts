@@ -1,5 +1,5 @@
-// Query: volume, tonnes and grade of an area, a solid or a whole model.
-import { classesOf, columnsOf, coverOf, countAreas, int, levelText } from '../compare';
+// Query: volume, tonnes and grade of a solid, a whole model, or an area in projects that have them.
+import { classesOf, columnsOf, coverOf, countAreas, int, levelText } from '../measure';
 import { gridCorners } from '../core/grid';
 import { densityPerClass, hasDepth, polyArea, sumReports, type Pt, type VolumeReport } from '../core/mine';
 import type { Area, LinesLayer } from '../core/types';
@@ -9,10 +9,11 @@ import { attrOf, through } from '../models';
 import { state, type ModelEntry } from '../state';
 import { download, field, h, numInput, select } from './dom';
 import { solidLayers } from './solidTools';
-import type { ToolHost } from './toolPanels';
 
 /** What is being asked. `of`: area:<id>, solid:<id>, areas or model. Null = the app picks what fits best. */
 const ask: { of: string | null; model: string | null; column: string | null; own: boolean } = { of: null, model: null, column: null, own: false };
+/** Something can be measured. */
+export const cannotAsk = () => (state.areas.length || state.builtModels().length || solidLayers().length ? null : 'Add a block model or a solid first.');
 /** Look at this area or solid when the panel is drawn. */
 export const askAbout = (of: string) => { ask.of = of; };
 /** Follow what the user clicks. True when that changed the question. */
@@ -88,19 +89,18 @@ const fill = (r: VolumeReport, k: ReturnType<typeof classesOf>, m: ModelEntry, d
 
 const g3 = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(Math.abs(v) >= 10 ? 1 : 2));
 
-export function queryPanel(host: ToolHost, again: () => void): HTMLElement {
+export function queryPanel(again: () => void): HTMLElement {
   const base = modelNow(), column = base && ask.column && attrOf(base, ask.column) ? ask.column : base?.meta?.field ?? null, m = base && column ? through(base, column) : null;
   const list = subjects(base), s = list.find((q) => q.key === ask.of) ?? list[0] ?? null;
-  const el = h('div', { class: 'tool-body' }, h('div', { class: 'tool-head' }, h('p', null, 'Volume, tonnes and grade of an area or a solid. Choose it here, or click it on the map or in 3D.')));
-  const draw = h('button', { class: `btn ${s ? '' : 'primary'}`, onclick: () => void host.drawArea() }, s ? 'Draw a new area' : 'Draw an area on the map');
-  if (!s) { el.append(draw); return el; }
+  const el = h('div', { class: 'tool-body' }, h('div', { class: 'tool-head' }, h('p', null, 'Volume, tonnes and grade of a solid or a block model. Choose it here, or click a solid in 3D.')));
+  if (!s) { el.append(h('div', { class: 'hint' }, 'Nothing to measure yet. Open or build a block model, or make a solid from an outline in the Solids tab.')); return el; }
   const known = !!base?.density && hasDensity(base), own = !known || ask.own, typed = state.project!.settings?.density ?? null, density: Density = own ? (typed && typed > 0 ? typed : null) : 'model';
   // The answer comes first, and what it was worked out with below it.
   const answer = h('div', { class: 'btn-col' });
   el.append(field('Count inside', select(list.map((q) => ({ value: q.key, label: q.label })), s.key, (v) => { ask.of = v; again(); })), answer);
   const models = state.builtModels();
   if (models.length) el.append(field('Block model', select([...models.map((q) => ({ value: q.id, label: q.name })), { value: '', label: 'None, only the volume' }], base?.id ?? '', (v) => { ask.model = v; ask.column = null; again(); })));
-  if (base && column && base.attrs.length > 1) el.append(field('Data', select(columnsOf(base, null).map((q) => ({ value: q.field, label: q.label })), column, (v) => { ask.column = v; again(); })));
+  if (base && column && base.attrs.length > 1) el.append(field('Data', select(columnsOf(base).map((q) => ({ value: q.field, label: q.label })), column, (v) => { ask.column = v; again(); })));
   if (known) el.append(field('Density', select([{ value: 'model', label: 'From the block model' }, { value: 'own', label: 'One value for everything' }], own ? 'own' : 'model', (v) => { ask.own = v === 'own'; again(); })));
   if (own) {
     const box = h('input', { type: 'number', min: '0', step: 'any', value: typed === null ? '' : String(typed), placeholder: 'For example 2.7' });
@@ -108,7 +108,6 @@ export function queryPanel(host: ToolHost, again: () => void): HTMLElement {
     el.append(field('Density, t/m³', box, known ? undefined : typed === null ? `${base ? 'This model has no density. ' : ''}Write yours to see tonnes.` : 'Your own value, used for all of the ground.'));
   }
   const a = work(s, m, density);
-  el.append(draw);
   if (typeof a === 'string') { answer.append(h('div', { class: 'verdict warn' }, a), h('button', { class: 'btn', onclick: () => state.clearSlice() }, 'Count all levels')); return el; }
   answer.append(result(a));
   if (s.solid) { const open = solidsIn(s.solid).length - closedIn(s.solid).length; if (open) answer.append(h('div', { class: 'verdict warn' }, `${open} more ${open === 1 ? 'surface in it has' : 'surfaces in it have'} gaps, so ${open === 1 ? 'it is' : 'they are'} not counted.`)); }
@@ -116,6 +115,7 @@ export function queryPanel(host: ToolHost, again: () => void): HTMLElement {
   if (area && !hasDepth(area)) answer.append(h('div', { class: 'hint' }, state.picked ? 'This area has no top and bottom of its own, so it follows the level in the bar below.' : 'This area has no top and bottom of its own, so it goes through the whole height. Pick a level in the bar below, or set its depth in the Layers list.'));
   else if (state.picked) answer.append(h('div', { class: 'hint' }, 'Only the level in the bar below is counted.'), h('button', { class: 'btn small', onclick: () => state.clearSlice() }, 'Count all levels'));
   answer.append(h('button', { class: 'btn', onclick: () => save(a) }, 'Save answer as CSV'));
+  if (s.key === 'model' && !solidLayers().length) answer.append(h('div', { class: 'hint' }, 'To measure only part of the ground, make a solid from an outline in the Solids tab.'));
   if (s.key === 'areas') answer.append(h('div', { class: 'hint' }, 'Areas are added up one by one, so ground where two overlap is counted twice.'));
   return el;
 }

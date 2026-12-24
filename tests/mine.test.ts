@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import DxfParser from 'dxf-parser';
-import { benchesFor, clipArea, densityPerClass, flitchFloor, labelPoint, nextNumber, patternPoints, plannedToe, pointInPoly, polyArea, selfIntersects, volumeByClass, volumePair, type Pt } from '../src/core/mine';
+import { benchesFor, clipArea, densityPerClass, flitchFloor, labelPoint, nextNumber, patternPoints, plannedToe, pointInPoly, polyArea, selfIntersects, volumeByClass, type Pt } from '../src/core/mine';
 import { autoBlockMap, looksLikeBlockModel, openBlockCsv, readBlocks } from '../src/io/blockModel';
-import { digPlanDxf, jpegPdf, plannedCsv } from '../src/io/mineExport';
+import { jpegPdf, plannedCsv } from '../src/io/mineExport';
 import type { GridDef } from '../src/model/engine';
 
 const E = 452000, N = 2643000;
@@ -53,25 +52,6 @@ describe('volumes', () => {
     const g = grid(5, 10), v = fill(g, (x) => (x < E + 10 ? 2 : 0.1)), density = fill(g, (x) => (x < E + 10 ? 4 : 2.5));
     const r = volumeByClass({ grid: g, values: v, density }, sq(0, 0, 20, 10), 480, 485, [1]);
     expect(densityPerClass(r)).toEqual([2.5, 4]);
-  });
-});
-
-describe('two models on shared ground', () => {
-  it('measures both on exactly the same ground, with different blocks that do not line up', () => {
-    const a = grid(10, 6, 2), b = { ...grid(5, 9, 4), ox: E + 12.3 + 2.5, oy: N + 7.7 + 2.5, oz: 483.1 + 2.5 };
-    const va = fill(a, (x) => (x < E + 30 ? 2 : 0.1)), vb = fill(b, (_x, y) => (y > N + 40 ? NaN : 0.6)), area = sq(3, 2, 58, 51);
-    const [ra, rb] = volumePair({ grid: a, values: va }, { grid: b, values: vb }, area, 480, 500, [0.5, 1]);
-    const top = 7.7 + 5 * 6, w = [12.3, 57.3], hgt = 500 - 483.1; // rows of b with an estimate end at its 6th row
-    const shared = (w[1] - w[0]) * (Math.min(51, top) - 7.7) * hgt;
-    expect(ra.classes.reduce((s, c) => s + c.volume, 0)).toBeCloseTo(shared, 4);
-    expect(rb.classes[1].volume).toBeCloseTo(shared, 4);
-    expect(ra.classes[2].volume).toBeCloseTo(((30 - 12.3) / 45) * shared, 4);
-    expect(ra.missing).toBeCloseTo(55 * 49 * 20 - shared, 4);
-  });
-  it('agrees with the single count when both models cover the area', () => {
-    const g = grid(5, 10), v = fill(g, (x, y) => Math.sin(x) + Math.cos(y)), p: Pt[] = [[E + 1, N + 1], [E + 40, N + 7], [E + 13, N + 33]];
-    const [a, b] = volumePair({ grid: g, values: v }, { grid: g, values: v }, p, 481, 488, [0.5]), one = volumeByClass({ grid: g, values: v }, p, 481, 488, [0.5]);
-    for (const r of [a, b]) r.classes.forEach((c, i) => { expect(c.volume).toBeCloseTo(one.classes[i].volume, 4); expect(c.metal).toBeCloseTo(one.classes[i].metal, 4); });
   });
 });
 
@@ -135,13 +115,6 @@ describe('field files', () => {
   it('writes planned holes with either dip sign', () => {
     expect(plannedCsv([p], 'negative').collar.split(/\r?\n/)[1]).toBe('GC-0001,452001.235,2643000,490,10,0,-90,RC');
     expect(plannedCsv([p], 'positive').survey.split(/\r?\n/)[1]).toBe('GC-0001,0,0,90');
-  });
-  it('writes a dig plan another DXF reader understands', () => {
-    const d = new DxfParser().parseSync(digPlanDxf([{ number: '480-01', outline: sq(0, 0, 10, 10), label: [E + 5, N + 5], lines: ['GC 1.2', 'RES 1.0'] }], 480, 1.5))!;
-    const line = d.entities.find((e) => e.type === 'POLYLINE') as unknown as { layer: string; shape: boolean; vertices: { x: number; y: number; z: number }[] };
-    expect(line.layer).toBe('DIG_OUTLINE');
-    expect(line.vertices.map((v) => [v.x, v.y, v.z])).toContainEqual([E + 10, N + 10, 480]);
-    expect(d.entities.filter((e) => e.type === 'TEXT')).toHaveLength(3);
   });
   it('writes a PDF with a correct cross-reference table', async () => {
     const t = await jpegPdf(new Uint8Array([255, 216, 255, 217]), 1, 1, 420, 297).text();

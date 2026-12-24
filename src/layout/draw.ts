@@ -1,5 +1,5 @@
 // Draws the things on a layout page. Always black on white, in both themes. Each item draws inside its own box, in millimetres.
-import { change, chosenAreas, classesOf, compareNow, countAreas, int, levelText, mainClass, meanGrade, pickPair, r2, shortName, spanText, windowOf, type Comparison, type Pick } from '../compare';
+import { chosenGround, classesOf, countAreas, int, levelText, mainClass, meanGrade, r2, shortName, spanText, windowOf, type Pick } from '../measure';
 import { densityPerClass, areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
 import { through } from '../models';
 import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
@@ -33,10 +33,9 @@ export function pageWindow(l: Layout): [number, number, number, number] {
 }
 
 /** Areas a page is about: the chosen ones, or by default everything on the ground its first map shows. */
-export function pagePick(l: Layout, ...models: ModelEntry[]): Pick | null {
-  if (l.area !== '*') { const p = chosenAreas(models[0], models[1] ?? models[0], l.area); if (p && !p.whole) return p; }
-  const all = chosenAreas(models[0], models[1] ?? models[0], '*'), m = mapFor(l, '');
-  if (!all || !m) return all;
+export function pagePick(l: Layout, model: ModelEntry): Pick | null {
+  const all = chosenGround(model, l.area), m = mapFor(l, '');
+  if (!all.whole || !m) return all;
   const v = viewOf(l, m), w = (m.w * v.scale) / 2000, q = (m.h * v.scale) / 2000;
   const outline = clipConvex(all.areas[0].outline as Pt[], boxPts(v.cx - w, v.cy - q, v.cx + w, v.cy + q));
   if (outline.length < 3 || polyArea(outline) < 1e-6) return null;
@@ -209,7 +208,7 @@ function drawText(p: Pen, l: Layout, it: LayoutText) {
 // ---------- Legend ----------
 export interface LegendRow { key: string; color: string; name: string; range: string }
 export function legendRows(l: Layout, it: LayoutLegend): LegendRow[] {
-  const map = mapFor(l, it.map), src = map ? shownBy(map) : pickPair().a ?? state.builtModels()[0];
+  const map = mapFor(l, it.map), src = map ? shownBy(map) : state.builtModels()[0];
   if (!src?.meta) return [];
   const ref = src.meta.field, named = (k: string, d: string) => it.names[k] ?? d;
   if (src.kind === 'geology') return src.result!.categories.map((c) => ({ key: c, color: state.project!.style.categoryColors[ref]?.[c] ?? '#999999', name: named(c, c), range: '' }));
@@ -266,17 +265,8 @@ interface Grid { head: string[]; rows: { c: string[]; color?: string | null; bol
 /** Column a table counts: its own choice, else what the first map shows. */
 const tableField = (l: Layout, it: LayoutTable) => it.attr ?? (() => { const m = mapFor(l, ''); return m ? shownBy(m)?.meta?.field : undefined; })();
 export function tableOf(l: Layout, it: LayoutTable): Grid | string {
-  const lv = levelOf(l), want = tableField(l, it), pair = pickPair(want), b = pair.b, a = pair.a ?? (it.models === 'a' ? state.builtModels()[0] ?? null : null);
-  if (it.models === 'both' && !it.model) {
-    if (!a || !b) return 'Choose the two models in Compare';
-    const pick = pagePick(l, a, b);
-    if (!pick) return 'Both models have no ground here';
-    const c = compareNow({ pick, level: lv, tonnes: it.tonnes, field: want });
-    if (c === 'nothing-shared') return `${a.name} does not have ${(want && state.field(want)?.label) || 'this data'}`;
-    if (typeof c === 'string') return 'No ground at this level';
-    return both(c);
-  }
-  const base = it.model ? state.models.find((q) => q.id === it.model) : it.models === 'a' ? a : b, m = base && want ? through(base, want) : base;
+  const lv = levelOf(l), want = tableField(l, it);
+  const base = it.model ? state.models.find((q) => q.id === it.model) : state.builtModels()[0], m = base && want ? through(base, want) : base;
   if (!base) return it.model ? 'The model of this table was removed' : 'This table needs a block model';
   if (!m) return `${base.name} does not have ${(want && state.field(want)?.label) || 'this data'}`;
   const pick = pagePick(l, m), full = state.fullRange(), k = classesOf(m), r = pick && countAreas(m, pick.areas, lv ?? full, k);
@@ -287,15 +277,6 @@ export function tableOf(l: Layout, it: LayoutTable): Grid | string {
   const rows: Grid['rows'] = k.order.map((i) => ({ c: cells(k.names[i], r.classes[i], tonnes[i]), color: k.colors[i] }));
   rows.push({ c: cells(k.total, mergeTotals(r.classes.slice(k.from)), tonnes.slice(k.from).reduce((s, q) => s + q, 0)), bold: true });
   return { head: [m.name, 'Volume, m³', ...(t ? ['Tonnes'] : []), ...(graded ? [m.meta!.unit || 'Grade'] : []), 'Share'], rows, w: [1.7, 1.2, ...(t ? [1.2] : []), ...(graded ? [0.7] : []), 0.8], note: `${m.meta!.label}. ${pick.label}, ${spanText(pick.areas, lv, full)}.${graded ? ' Grades weighted by volume.' : ''}${t ? ' Density from the model.' : ''}` };
-}
-function both(c: Comparison): Grid {
-  const t = c.byTonnes, un = t ? 't' : 'm³', g = c.unit || 'Grade', graded = c.kind === 'grade', only = <T,>(v: T): T[] => (graded ? [v] : []);
-  const v = (r: Comparison['ore']) => (t ? [r.tonnes[0] ?? 0, r.tonnes[1] ?? 0] : r.volume), cells = (r: Comparison['ore']) => { const q = v(r); if (r.only !== undefined) return [r.name, r.only ? '–' : int(q[0]), r.only ? int(q[1]) : '–', '–']; return [r.name, int(q[0]), ...only(fmt(r.grade[0])), int(q[1]), ...only(fmt(r.grade[1])), change(q[0], q[1])]; };
-  const rows: Grid['rows'] = c.rows.map((r) => ({ c: cells(r), color: r.color }));
-  rows.push({ c: cells(c.ore), bold: true });
-  const [ma, mb] = c.reports.map((r) => Math.round(r.missing));
-  if (ma || mb) rows.push({ c: [c.fair ? 'Left out, m³' : 'No blocks, m³', int(ma), ...only(''), int(mb), ...only(''), ''] });
-  return { head: [c.field, `${shortName(c.a.name, 14)}, ${un}`, ...only(g), `${shortName(c.b.name, 14)}, ${un}`, ...only(g), 'Change'], rows, w: [1.7, 1.5, ...only(0.6), 1.5, ...only(0.6), 0.8], note: `${c.note ? `${c.note} ` : ''}${c.label}, ${c.span}${c.fair ? ', ground in both models' : ''}. ${graded ? `Grades weighted by ${t ? 'tonnes' : 'volume'}. ` : ''}${t ? 'Density from the models.' : 'Volumes in place.'}` };
 }
 function drawTable(p: Pen, l: Layout, it: LayoutTable) {
   const t = tableOf(l, it), pad = it.frame ? 2.5 : 0, W = it.w - 2 * pad;

@@ -5,8 +5,8 @@ import type { Pt } from '../src/core/mine';
 vi.useFakeTimers();
 vi.stubGlobal('window', globalThis);
 const { state } = await import('../src/state');
-const { compareNow, pickPair, classesOf, countAreas } = await import('../src/compare');
-const { adopt, packed, sharedAttrs, through } = await import('../src/models');
+const { classesOf, countAreas } = await import('../src/measure');
+const { adopt, packed, through } = await import('../src/models');
 const { areaRange, lineInside, volumeByClass } = await import('../src/core/mine');
 const { autoBlockMap, openBlockCsv, plainName, readBlocks, unitFactor, unitIn } = await import('../src/io/blockModel');
 const { entryFromBlocks, matchField } = await import('../src/ui/blockImport');
@@ -18,10 +18,6 @@ type Entry = ReturnType<typeof adopt>;
 const CU = 'assays::Cu_pct', LITH = 'lithology::Lith', RQD = 'model::RQD';
 let p: Project;
 const reserve = () => state.models.find((m) => m.id === 'demo-reserve')!;
-/** A second model on the same blocks, holding only some of the columns. */
-const second = (...fields: string[]): Entry => adopt({ ...reserve(), id: 'gc', name: 'GC', imported: false, density: null, visible: false, shown: undefined, meta: null, result: null, attrs: reserve().attrs.filter((a) => fields.includes(a.meta.field)).map((a) => ({ ...a, result: { ...a.result, values: a.result.values.slice() } })) });
-/** The user picks both sides in Compare. */
-const versus = (b: Entry) => { state.models.push(b); state.compare.a = 'demo-reserve'; state.compare.b = b.id; };
 const sum = (r: { classes: { volume: number }[] }) => r.classes.reduce((s, c) => s + c.volume, 0);
 
 beforeEach(async () => {
@@ -60,61 +56,6 @@ describe('models with several columns', () => {
   });
 });
 
-describe('comparing like with like', () => {
-  it('offers the columns both models hold first', () => {
-    versus(second(CU, LITH));
-    expect(sharedAttrs(reserve(), state.models[1]).filter((s) => s.ok).map((s) => s.field)).toEqual([CU, LITH]);
-    expect(pickPair().field).toBe(CU);
-    expect(pickPair().note).toBeNull();
-    expect(compareNow({ field: 'assays::Nothing' })).toBe('nothing-shared');
-  });
-  it('counts only the heights both models cover', () => {
-    const b = second(CU), g = b.attrs[0].result.grid, n = g.nx * g.ny;
-    b.attrs[0].result = { ...b.attrs[0].result, grid: { ...g, oz: g.oz + 10 * g.dz, nz: g.nz - 10 }, values: b.attrs[0].result.values.slice(10 * n) };
-    adopt(b); versus(b);
-    const c = compareNow();
-    if (typeof c === 'string') throw new Error(c);
-    expect(c.lo).toBe(g.oz + 9.5 * g.dz);
-    expect(c.ore.volume[1]).toBeCloseTo(c.ore.volume[0], 0);
-  });
-  it('starts with nothing chosen, and never picks for the user', () => {
-    state.models.push(second(CU));
-    expect(compareNow()).toBe('not-chosen');
-    expect([pickPair().a, pickPair().b]).toEqual([null, null]);
-  });
-  it('compares any data with any data, with a note when they are different things', () => {
-    versus(second(LITH));
-    state.compare.field = CU; state.compare.fieldB = LITH;
-    const c = compareNow();
-    if (typeof c === 'string') throw new Error(c);
-    expect(c.kind).toBe('mixed');
-    expect(c.note).toContain('two different things');
-    const side = (i: 0 | 1) => c.rows.filter((r) => r.only === i);
-    expect(side(0).length).toBeGreaterThan(0); expect(side(1).length).toBeGreaterThan(0);
-    for (const i of [0, 1] as const) for (const r of side(i)) { expect(r.volume[1 - i]).toBe(0); expect(r.grade).toEqual([null, null]); }
-    expect(side(1).reduce((s, r) => s + r.volume[1], 0)).toBeGreaterThan(0);
-    state.models.pop(); versus(second('assays::Au_ppm'));
-    state.compare.fieldB = 'assays::Au_ppm';
-    const g = compareNow();
-    if (typeof g === 'string') throw new Error(g);
-    expect(g.kind).toBe('grade');
-    expect(g.note).toContain('two different things');
-  });
-  it('compares rock types by code, whatever order each model lists them in', () => {
-    const b = second(LITH), r = b.attrs[0].result, n = r.categories.length;
-    b.attrs[0].result = { ...r, categories: [...r.categories].reverse(), values: r.values.map((v) => (v < 0 ? v : n - 1 - v)) };
-    adopt(b);
-    versus(b);
-    state.compare.field = LITH; state.compare.area = 'A';
-    const c = compareNow();
-    if (typeof c === 'string') throw new Error(c);
-    expect(c.kind).toBe('geology');
-    for (const row of c.rows) expect(row.volume[1]).toBeCloseTo(row.volume[0], 3);
-    expect(c.ore.volume[0]).toBeGreaterThan(0);
-    expect(c.rows.every((q) => q.grade[0] === null)).toBe(true);
-  });
-});
-
 describe('areas with a top and a bottom', () => {
   it('counts only between them, and only inside the picked level', () => {
     const m = reserve(), k = classesOf(m), full = state.fullRange(), a = state.areas[0];
@@ -123,12 +64,6 @@ describe('areas with a top and a bottom', () => {
     expect(countAreas(m, [a], { lo: 370, hi: 380 }, k)).toBeNull();
     expect(sum(countAreas(m, [a], full, k)!)).toBeCloseTo(sum(volumeByClass(k.source(m), a.outline as Pt[], 352, 367, k.breaks)), 6);
     expect(areaRange({}, { lo: 1, hi: 2 })).toEqual({ lo: 1, hi: 2 });
-  });
-  it('says so when the area is not at this level', () => {
-    versus(second(CU));
-    state.compare.area = 'A';
-    state.setSlice(400, 405);
-    expect(compareNow()).toBe('off-level');
   });
   it('hides one area without the other', () => {
     state.setAreasShown(false, 'A');
