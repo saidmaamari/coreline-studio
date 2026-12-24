@@ -17,6 +17,7 @@ import { r2 } from '../measure';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
+import { freeLabels } from './labels';
 import { GroundImage } from './groundImage';
 import type { GridDef } from '../model/engine';
 
@@ -27,6 +28,7 @@ export class PlanView {
   private map: L.Map | null = null;
   private mapEl: HTMLElement;
   private layer = L.layerGroup();
+  private nameLayer = L.layerGroup();
   private sectionLayer = L.layerGroup();
   private userLayers = L.layerGroup();
   private blockLayer = L.layerGroup();
@@ -121,6 +123,7 @@ export class PlanView {
       this.areaLayer = L.layerGroup().addTo(this.map);
       this.plannedLayer = L.layerGroup().addTo(this.map);
       this.layer.addTo(this.map);
+      this.nameLayer.addTo(this.map);
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
@@ -130,7 +133,7 @@ export class PlanView {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
-      this.map.on('moveend', () => { if (state.showLabels && state.closeSets.some((q) => !state.hiddenSets.has(q))) { const was = this.closeNames; this.namesFit(); if (was || this.closeNames) this.draw(); } });
+      this.map.on('moveend', () => this.drawNames());
       this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
@@ -240,6 +243,7 @@ export class PlanView {
     const pad = Math.max(20, Math.max(e.maxX - e.minX, e.maxY - e.minY) * 0.05);
     this.map.fitBounds(L.latLngBounds(this.toLL(e.minX - pad, e.minY - pad), this.toLL(e.maxX + pad, e.maxY + pad)));
     this.fitted = true;
+    this.drawNames(); // the first fit ends before the map counts as placed
   }
 
   /** Ground on screen: min x, min y, max x, max y. Null before the map was ever shown. */
@@ -287,10 +291,9 @@ export class PlanView {
   draw() {
     if (!this.map) return;
     this.layer.clearLayers();
+    this.drawNames();
     const p = state.project;
     if (!p || !state.holesVisible()) return;
-    // Hundreds of close-spaced holes would hide the map under their names, so those names wait until they fit.
-    const named = this.namesFit();
     const ref = state.holeField;
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
@@ -338,30 +341,25 @@ export class PlanView {
       m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${esc(c.depth)} m · az ${esc(c.azimuth ?? '–')} / dip ${esc(c.dip ?? '–')}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
       m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
-      if (state.showLabels && (named(c) || sel)) {
-        L.marker(this.toLL(c.x, c.y), {
-          icon: L.divIcon({ className: 'hole-label' + (sel ? ' sel' : ''), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
-          interactive: false,
-          keyboard: false,
-        }).addTo(this.layer);
-      }
     }
   }
 
-  /** Which names to write: wide-spaced holes always, close-spaced ones once they are far enough apart on screen. */
-  private namesFit(): (c: Collar) => boolean {
-    if (!this.map || !this.fitted || !state.closeSets.length) return (c) => !state.isClose(c);
-    const o = state.project!.collars[0], s = this.closest(), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
-    this.closeNames = px > 55;
-    return (c) => !state.isClose(c) || (this.closeNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
-  }
-  private closeNames = false;
-  private spacing: { of: Collar[]; n: number; m: number } | null = null;
-  /** Smallest usual distance between close-spaced holes; worked out once, as the map asks for it on every move. */
-  private closest(): number {
-    const c = state.project!.collars;
-    if (this.spacing?.of !== c || this.spacing.n !== c.length) this.spacing = { of: c, n: c.length, m: Math.min(...state.closeSets.map((q) => state.holeSpacing(q))) };
-    return this.spacing.m;
+  /** Hole names, as many as fit without covering each other; zooming in brings out the rest. Picked holes come first; close-spaced ones come last and never cover their neighbours. */
+  private drawNames() {
+    this.nameLayer.clearLayers();
+    const w = this.window();
+    if (!this.map || !this.fitted || !w || !state.project || !state.showLabels || !state.holesVisible()) return;
+    const map = this.map, rank = (c: Collar) => (state.holeSel(c.holeId) ? 0 : state.isClose(c) ? 2 : 1);
+    const holes = state.shownCollars().filter((c) => state.paths.has(c.holeId)).map((c) => ({ c, r: rank(c) })).sort((a, b) => a.r - b.r);
+    const free = freeLabels(holes.map(({ c, r }) => { const q = map.latLngToContainerPoint(this.toLL(c.x, c.y)); return { x: q.x, y: q.y, text: c.holeId, shy: r === 2 }; }));
+    holes.forEach(({ c, r }, i) => {
+      if (r && !free[i] || c.x < w[0] || c.x > w[2] || c.y < w[1] || c.y > w[3]) return;
+      L.marker(this.toLL(c.x, c.y), {
+        icon: L.divIcon({ className: 'hole-label' + (r ? '' : ' sel'), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(this.nameLayer);
+    });
   }
 
   /** Width of one block on screen; 0 before the map has a position. */
