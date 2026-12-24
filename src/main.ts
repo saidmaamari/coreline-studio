@@ -12,7 +12,7 @@ import { groundOf } from './ui/edit';
 import { MOVE_KEY } from './ui/move';
 import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noModel, noSolids, saveSolids, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
-import { ANY_FILE, openFiles, openImport, pickTables } from './ui/importer';
+import { openFiles, openImport } from './ui/importer';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
@@ -149,13 +149,15 @@ const solidHost: SolidHost = { drawOutline: (under) => host.drawOutline(under), 
 const fitTo = (only: ReturnType<typeof groundOf>) => { if (view() === '3d') three.fit(only); else if (view() === 'section' && !only) section.fit(); else { setView('map'); setTimeout(() => plan.fit(only ?? undefined), 60); } };
 const modelLook = (p: Parameters<typeof three.modelLook>[0]) => { three.modelLook(p); setView('3d'); tree.render(); };
 
+/** The window for adding data; `layer` is the user's layer it goes into. */
+const addData = (layer: string | null = null) => { state.into = layer; openImport(undefined, false, !!layer); };
 // Each tab is one kind of work, and each tool has one home. Only Volumes and Query are in more than one, because they serve several.
 /** Everything in one block model. */
 const volumes = { ...dataTool('models', 'Volumes', 'Volume and grade of every material and rock type in one model, for a bench or for all of them.', 'table'), off: () => (state.builtModels().length ? null : 'Open or build a block model first.') };
 const ribbon = new Ribbon([
   { id: 'project', label: 'Project', groups: [
     { label: 'Import', tools: [
-      { id: 'table', label: 'CSV, Excel', what: 'Open .csv, .txt, .tsv or .xlsx files, then choose what each one is and which columns to use.', icon: 'fileCsv', run: () => void pickTables() },
+      { id: 'table', label: 'Add data', what: 'Drill holes, block models or any other file. Shows what each kind needs, and what you will see before it is added.', icon: 'importData', run: () => addData() },
       { id: 'dxf-in', label: 'DXF, OBJ', what: 'Open lines, polylines, surfaces and solids from .dxf or .obj files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf,.obj') },
       { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'fileTif', run: () => void pickLayerFiles('.tif,.tiff') },
     ] },
@@ -257,7 +259,7 @@ const ribbon = new Ribbon([
       { id: 'csv', label: 'Holes CSV', what: 'Collar and survey files of the planned holes, for the rig or your database.', icon: 'csv', run: exportPlanned, off: () => (state.planned.length ? null : 'Place some holes first.') },
     ] },
     { label: 'Drill', tools: [
-      { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => void pickTables() },
+      { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => addData() },
     ] },
     { label: 'Volume and tonnes', tools: [volumes, queryTool] },
   ] },
@@ -297,7 +299,7 @@ const header = h('header', { class: 'topbar' },
 );
 
 const tree = new LayerTree({
-  addFiles: (layer) => void pickFiles(ANY_FILE, true).then((f) => { if (f.length) return openFiles(f, showFromFile, layer); }).catch(failed),
+  addFiles: (layer) => addData(layer),
   buildModel: (id) => { modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
   modelLook: (p) => three.modelLook(p),
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
@@ -462,7 +464,7 @@ async function renderWelcome() {
         h('p', { class: 'lead' }, 'Open it and look around, or bring your own data: drill holes, block models, CAD files, elevation and maps. Name and organise everything your way.'),
         h('div', { class: 'btn-row big' },
           h('button', { class: 'btn primary', onclick: () => state.startEmpty() }, 'Open Coreline Studio'),
-            h('button', { class: 'btn', onclick: () => openImport() }, 'Import my data'),
+            h('button', { class: 'btn', onclick: () => openImport() }, 'Add my data'),
           h('button', { class: 'btn', onclick: () => void loadDemo() }, 'Explore the demo project'),
           h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open a project file'),
         ),
