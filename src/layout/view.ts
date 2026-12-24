@@ -91,6 +91,7 @@ export class LayoutView {
 
   add(start: Start) {
     if (!state.project) return;
+    if (start === 'compare' && !pickPair().field) toast('No two models are chosen in Compare yet, so this page starts with one map', 'info', 6000);
     const l = makeLayout(start, this.modelWindow());
     (state.project.layouts ??= []).push(l);
     state.touch();

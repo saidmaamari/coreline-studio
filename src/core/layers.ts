@@ -122,7 +122,8 @@ export function traceLines(
   return { segs, pts };
 }
 
-/** First DEM layer of a project (used for topography even when hidden). */
+/** Elevation layer used as the ground: the newest one switched on, else the newest one. */
 export function projectDem(layers: MapLayer[] | undefined): DemLayer | null {
-  return (layers?.find((l) => l.kind === 'dem') as DemLayer | undefined) ?? null;
+  const all = (layers ?? []).filter((l): l is DemLayer => l.kind === 'dem').reverse();
+  return all.find((l) => l.visible) ?? all[0] ?? null;
 }

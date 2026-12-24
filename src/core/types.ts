@@ -2,12 +2,16 @@
 
 export type CellValue = number | string | null;
 
-/** Who drilled a hole or made a model: the exploration team, or the mine's grade control. */
-export type Team = 'exp' | 'gc';
+/** Drill holes that belong together, under a name the user gives them. */
+export interface HoleSet { id: string; name: string }
+/** A layer the user makes and names. It holds datasets of any kind (see arrange.ts for how they are written). */
+export interface Layer { id: string; name: string; items: string[] }
 
 export interface Collar {
-  /** Missing = exploration. */
-  team?: Team;
+  /** Dataset these holes belong to (see HoleSet). */
+  set?: string;
+  /** Only in projects and demo data from before datasets had names. */
+  team?: 'exp' | 'gc';
   holeId: string;
   x: number; // Easting
   y: number; // Northing
@@ -147,7 +151,7 @@ export interface Layout {
 }
 
 export type ToolKey = 'plan' | 'model' | 'compare';
-export interface CompareSetup { a: string | null; b: string | null; /** Column compared. */ field?: string | null; /** Count every block, even where the other model has none. Off: only the ground both models have. */ allGround?: boolean; /** How the comparison is looked at. */ view?: 'map' | '3d'; show?: 'both' | 'a' | 'b'; area: string; tonnes: boolean }
+export interface CompareSetup { a: string | null; b: string | null; /** What the user calls the two sides. */ names?: [string, string]; /** Column compared, from the first model. */ field?: string | null; /** Column of the second model; missing = the one closest to the first. */ fieldB?: string | null; /** Count every block, even where the other model has none. Off: only the ground both models have. */ allGround?: boolean; /** How the comparison is looked at. */ view?: 'map' | '3d'; show?: 'both' | 'a' | 'b'; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
@@ -244,13 +248,18 @@ export interface Project {
   structures?: StructureData;
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
+  /** The user's own layers, in order. Missing = saved before there were any. */
+  layers?: Layer[];
+  holeSets?: HoleSet[];
+  /** The user's names for planned holes and structures. */
+  names?: { planned?: string; structures?: string };
   benching?: Benching;
   settings?: ProjectSettings;
   areas?: Area[];
   planned?: PlannedHole[];
   layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; showStructures?: boolean; hiddenStructures?: string[] };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;

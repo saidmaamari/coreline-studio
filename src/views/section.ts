@@ -86,7 +86,7 @@ export class SectionView {
     c.append(modeSel);
     if (this.mode === 'section' && s) {
       const upd = (patch: Partial<typeof s>) => { state.section = { ...s, ...patch }; state.emit('section'); };
-      const spacing = Math.max(5, Math.round(state.holeSpacing(state.teamCount('exp') ? 'exp' : undefined)));
+      const spacing = Math.max(5, Math.round(Math.max(0, ...state.holeSets.filter((q) => state.setCount(q.id) > 1).map((q) => state.holeSpacing(q.id))) || 50));
       const a = (s.azimuth * Math.PI) / 180;
       const step = (dir: number) => upd({ cx: s.cx + Math.cos(a) * spacing * dir, cy: s.cy - Math.sin(a) * spacing * dir });
       c.append(

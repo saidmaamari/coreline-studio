@@ -1,21 +1,20 @@
 // Panels of the Plan and Compare tools.
 import { holeName, labelPoint, mergeTotals, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
-import { classesOf, compareNow, countAreas, mainClass, meanGrade, type Comparison, int, pickPair, shortName } from '../compare';
-import { columnOf } from '../models';
+import { classesOf, columnsOf, compareNow, countAreas, mainClass, meanGrade, type Comparison, int, pickPair, sideNames, SIDES } from '../compare';
 import { digPlanDxf, plannedCsv } from '../io/mineExport';
 import { removeTarget } from './remove';
 import { state } from '../state';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
 
-export interface ToolHost { drawArea(): Promise<void>; drawOutline(): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean; go(tool: 'compare' | 'model'): void; buildFor(modelId: string, fields: string[]): void; importModel(): void; openLayout(): void }
+export interface ToolHost { drawArea(): Promise<void>; drawOutline(): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean; go(tool: 'compare' | 'model'): void; importModel(): void; openLayout(): void }
 
 const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h('h2', null, title), h('p', null, text));
 const check = (label: string, on: boolean, fn: (v: boolean) => void, off = false) => { const c = h('input', { type: 'checkbox', checked: on, disabled: off }); c.addEventListener('change', () => fn(c.checked)); return h('label', { class: 'inline' }, c, label); };
 
 // ---------- Plan ----------
-const plan = { prefix: 'GC-', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as 'bench' | 'topo', dx: 10, dy: 10, turn: 0, dipDown: 'negative' as 'negative' | 'positive' };
+const plan = { prefix: 'PH-', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as 'bench' | 'topo', dx: 10, dy: 10, turn: 0, dipDown: 'negative' as 'negative' | 'positive' };
 const names = () => [...state.planned.map((p) => p.name), ...(state.project?.collars.map((c) => c.holeId) ?? [])];
 
 function newHole(x: number, y: number, name: string): PlannedHole {
@@ -35,7 +34,7 @@ export function placeHole(x: number, y: number) {
 /** Take the project's own defaults for the next planned hole. */
 export function planDefaults() {
   const s = state.project?.settings;
-  plan.prefix = s?.holePrefix ?? 'GC-'; plan.depth = s?.holeDepth ?? 10; plan.type = s?.holeType ?? 'RC';
+  plan.prefix = s?.holePrefix ?? 'PH-'; plan.depth = s?.holeDepth ?? 10; plan.type = s?.holeType ?? 'RC';
 }
 
 export async function fillArea(host: ToolHost) {
@@ -62,7 +61,7 @@ export function exportPlanned() {
 /** The comparison ready to export, or a message saying what is missing. */
 function ready() {
   const c = compareNow();
-  if (typeof c === 'string') { toast(c === 'off-level' ? 'The chosen area has no ground at this level. Pick another level or area.' : 'The dig plan needs two models with the same data. Open Compare to set them up.', 'info', 5000); return null; }
+  if (typeof c === 'string') { toast(c === 'off-level' ? 'The chosen area has no ground at this level. Pick another level or area.' : 'The dig plan writes the grade of two models. Open Compare to choose them.', 'info', 5000); return null; }
   return c;
 }
 /** Grade and volume of every dig block for the DXF. */
@@ -134,49 +133,59 @@ function areaPicker(host: ToolHost): HTMLElement {
   return h('div', { class: 'btn-col' }, field('Area', select(opts, cur, (v) => { state.compare.area = v; state.emit('mine'); })), h('button', { class: 'btn', onclick: () => void host.drawArea() }, 'Draw a new area on the map'));
 }
 
-/** Every column of the two models. Only the ones both hold can be chosen; the others say where they are missing. */
-function dataPicker(p: ReturnType<typeof pickPair>): HTMLElement {
-  const ok = p.attrs.filter((s) => s.ok), no = p.attrs.filter((s) => !s.ok), name = (f: string) => state.field(f)?.label ?? columnOf(f);
-  const why = (s: (typeof no)[number]) => (s.inA && s.inB ? 'numbers in one, codes in the other' : `only in ${shortName((s.inA ? p.a! : p.b!).name, 24)}`);
-  const el = h('select', { 'aria-label': 'Data to compare', disabled: !ok.length },
-    ok.length ? h('optgroup', { label: 'In both models' }, ...ok.map((s) => h('option', { value: s.field, selected: s.field === p.field }, name(s.field)))) : h('option', { value: '' }, 'Nothing in common'),
-    no.length ? h('optgroup', { label: 'Cannot be compared' }, ...no.map((s) => h('option', { value: s.field, disabled: true }, `${name(s.field)}, ${why(s)}`))) : null);
-  el.addEventListener('change', () => {
-    state.compare.field = el.value;
-    for (const m of [p.a!, p.b!]) state.setAttr(m.id, el.value); // the layer list shows the same data as the comparison
+/** One side of the comparison: any model, and any of its data. */
+function sidePicker(k: 'a' | 'b', p: ReturnType<typeof pickPair>): HTMLElement {
+  const i = k === 'a' ? 0 : 1, m = p[k], models = state.builtModels(), column = k === 'a' ? p.field : p.fieldB;
+  const model = select([{ value: '', label: 'Choose a model' }, ...models.map((q) => ({ value: q.id, label: q.name }))], m?.id ?? '', (v) => {
+    state.compare[k] = v || null;
+    if (k === 'a') state.compare.field = null;
+    state.compare.fieldB = null;
     state.emit('mine');
-  });
-  return field('Data to compare', el, ok.length ? `Both models have ${ok.length === 1 ? 'this' : `${ok.length} columns`} in common.` : undefined);
+  }, { 'aria-label': `${sideNames()[i]}: model` });
+  const data = m && column ? select(columnsOf(m, k === 'a' ? p.b : p.a).map((q) => ({ value: q.field, label: q.label })), column, (v) => {
+    if (k === 'a') { state.compare.field = v; state.compare.fieldB = null; } else { state.compare.field = p.field; state.compare.fieldB = v; }
+    if (m.attrs.some((q) => q.meta.field === v)) state.setAttr(m.id, v); // the layer list shows the same data as the comparison
+    state.emit('mine');
+  }, { 'aria-label': `${sideNames()[i]}: data` }) : null;
+  return h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, sideNames()[i]), field('Model', model), data ? field('Data', data) : null);
 }
-/** Which model has what, when they have nothing in common. */
-function hasTable(p: ReturnType<typeof pickPair>): HTMLElement {
-  const yes = (v: boolean) => h('td', { class: 'num' }, v ? 'Yes' : 'No');
-  return h('table', { class: 'grid mini' }, h('thead', null, h('tr', null, h('th', null, 'Data'), h('th', { class: 'num' }, shortName(p.a!.name, 14)), h('th', { class: 'num' }, shortName(p.b!.name, 14)))),
-    h('tbody', null, ...p.attrs.map((s) => h('tr', null, h('td', null, state.field(s.field)?.label ?? s.name), yes(s.inA), yes(s.inB)))));
+function swapSides(p: ReturnType<typeof pickPair>) {
+  const s = state.compare;
+  [s.a, s.b] = [s.b, s.a];
+  [s.field, s.fieldB] = [p.fieldB, p.field];
+  state.emit('mine');
+}
+/** The words for the two sides belong to the user as well. */
+function sideWords(): HTMLElement {
+  const now = sideNames(), box = (i: 0 | 1) => {
+    const t = h('input', { type: 'text', value: now[i], placeholder: SIDES[i] });
+    t.addEventListener('change', () => { const n: [string, string] = [...sideNames()]; n[i] = t.value.trim() || SIDES[i]; state.compare.names = n; state.emit('mine'); });
+    return t;
+  };
+  return h('details', { class: 'side-sub' }, h('summary', null, 'Call the two sides something else'), h('div', { class: 'side-sub-body' }, field('First side', box(0)), field('Second side', box(1))));
 }
 
 export function comparePanel(host: ToolHost): HTMLElement {
-  const pair = pickPair(), { a, b, others } = pair, c = compareNow();
-  const opt = (m: { id: string; name: string }) => ({ value: m.id, label: m.name });
-  const el = h('div', { class: 'tool-body' }, head('Compare models', 'Pick two models, then data that both of them hold.'));
-  if (a) el.append(field('First model', select(state.builtModels().map(opt), a.id, (v) => { state.compare.a = v; if (state.compare.b === v) state.compare.b = null; state.emit('mine'); })));
-  if (b) el.append(field('Second model', select(others.map(opt), b.id, (v) => { state.compare.b = v; state.emit('mine'); })), dataPicker(pair));
-  if (c === 'nothing-shared' && a && b) {
-    const own = [a, b].find((m) => !m.imported), other = own === a ? b : a, can = own ? other.attrs.filter((x) => state.fields().some((f) => f.ref === x.meta.field)) : [];
-    el.append(h('div', { class: 'form-card' }, h('div', { class: 'verdict warn' }, 'These two models hold different data, so there is nothing to compare.'), hasTable(pair),
-      own && can.length ? h('button', { class: 'btn primary', onclick: () => host.buildFor(own.id, can.map((x) => x.meta.field)) }, `Add data to ${shortName(own.name, 22)}`) : h('button', { class: 'btn primary', onclick: () => host.go('model') }, 'Build a model')));
+  const pair = pickPair(), { a, b } = pair, c = compareNow();
+  const el = h('div', { class: 'tool-body' }, head('Compare', 'Choose any two models and the data to look at.'));
+  if (c === 'no-model') {
+    el.append(h('div', { class: 'hint' }, 'There are no block models in this project yet.'), h('div', { class: 'btn-col' }, h('button', { class: 'btn', onclick: () => host.importModel() }, 'Import a block model'), h('button', { class: 'btn', onclick: () => host.go('model') }, 'Build a model')));
     return el;
   }
+  el.append(sidePicker('a', pair), sidePicker('b', pair));
+  if (a && b) el.append(h('button', { class: 'btn small', onclick: () => swapSides(pair) }, 'Swap the two sides'));
+  el.append(sideWords());
+  if (pair.note) el.append(h('div', { class: 'verdict warn', role: 'note' }, pair.note));
   if (c === 'off-level') {
     el.append(areaPicker(host), h('div', { class: 'verdict warn' }, 'This area has no ground at the level in the bar below.'), h('button', { class: 'btn primary', onclick: () => state.clearSlice() }, 'Show all levels'));
     return el;
   }
   if (typeof c === 'string') {
-    el.append(h('div', { class: 'btn-col' }, a?.imported ? null : h('button', { class: 'btn', onclick: () => host.importModel() }, 'Import a CSV'), h('button', { class: 'btn primary', onclick: () => host.go('model') }, 'Build a model')));
+    if (c === 'no-overlap') el.append(areaPicker(host), h('div', { class: 'verdict warn' }, 'These two models do not cover the same ground here.'));
     return el;
   }
   el.append(areaPicker(host));
-  el.append(h('div', null, check('Only ground both models have', !state.compare.allGround, (v) => { state.compare.allGround = !v; state.emit('mine'); }), h('div', { class: 'hint' }, c.fair ? 'Ground that only one model covers is left out, so the difference is about grade and not about where each team drilled.' : 'Every block is counted, even where the other model has nothing.')));
+  el.append(h('div', null, check('Only ground both models have', !state.compare.allGround, (v) => { state.compare.allGround = !v; state.emit('mine'); }), h('div', { class: 'hint' }, c.fair ? 'Ground that only one model covers is left out, so the difference is about grade and not about how far each model reaches.' : 'Every block is counted, even where the other model has nothing.')));
   el.append(h('div', null, check('Show tonnes', state.compare.tonnes && c.tonnesKnown, (v) => { state.compare.tonnes = v; state.emit('mine'); }, !c.tonnesKnown),
     h('div', { class: 'hint' }, !c.tonnesKnown ? 'Neither model has a density column, so only volumes are shown.' : c.a.density && c.b.density ? 'Density comes from each model.' : `Density comes from ${(c.a.density ? c.a : c.b).name}: the average of each material inside the area.`)));
   const [ra, rb] = c.reports, sum = (r: typeof ra) => r.classes.reduce((s, q) => s + q.volume, 0);
@@ -192,7 +201,7 @@ export function comparePanel(host: ToolHost): HTMLElement {
   el.append(h('button', { class: 'btn primary', onclick: () => host.openLayout() }, 'Put it on a layout'),
     h('div', { class: 'form-card' },
       h('div', { class: 'card-title' }, 'Dig plan for survey'),
-      h('div', { class: 'hint' }, `A DXF in mine coordinates${state.picked ? ` at ${fmt(state.picked.lo, 1)} m` : ''}, with outlines, block numbers, and volume and ${c.kind === 'grade' ? 'grade' : 'main rock'} from both models.`),
+      h('div', { class: 'hint' }, `A DXF in mine coordinates${state.picked ? ` at ${fmt(state.picked.lo, 1)} m` : ''}, with outlines, block numbers, and volume and ${c.kind === 'grade' ? 'grade' : 'main class'} from both models.`),
       field('Text height, m', numInput(textH, (v) => { textH = Math.max(0.1, v); })),
       h('button', { class: 'btn', disabled: !state.areas.length || !state.picked, onclick: saveDigPlan }, !state.picked ? 'Pick a bench or flitch first' : state.areas.length ? 'Export dig plan DXF' : 'Draw an area first')));
   return el;
