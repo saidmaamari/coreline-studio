@@ -937,3 +937,11 @@ details.advanced > label.inline { display: flex; margin: 8px 0; }
 .tree-item.drop-here > .tree-row, .tree.drop-here { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-s); }
 .layer-pick { display: grid; gap: 6px; } .layer-pick.hidden { display: none; } .layer-pick input { width: 100%; }
 .compare-note { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--gold, var(--accent)); border-radius: var(--r-s); background: var(--bg-2); color: var(--text-2); font-size: 13px; line-height: 1.45; }
+
+/* Data > Block model */
+.model-report { display: flex; flex-direction: column; gap: 12px; } .model-report h3 { margin: 10px 0 0; font-size: 15px; }
+.report-bar { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; } .report-where { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; } .report-where b { font-size: 15px; }
+.report-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 12px; align-items: start; }
+.model-report .form-card { min-width: 0; } .model-report .btn-row { margin: 0; } .report-wide { overflow-x: auto; }
+.model-report table.grid td, .model-report table.grid tbody th { padding: 5px 8px; } .model-report table.grid thead th { position: static; }
+.model-report .benches tbody tr.sel, .model-report .benches tbody tr.sel:hover { background: var(--on-soft); }

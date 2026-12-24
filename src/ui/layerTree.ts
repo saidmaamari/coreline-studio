@@ -33,7 +33,7 @@ interface Node_ {
 }
 export interface TreeHost {
   /** Choose files of any kind the app reads; they go into this layer, or into none. */
-  addFiles(layer: string | null): void; drawArea(layer: string | null): void; buildModel(id: string): void;
+  addFiles(layer: string | null): void; drawArea(layer: string | null): void; buildModel(id: string): void; /** Volumes and grades of this model. */ report(id: string): void;
   modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
 }
@@ -314,7 +314,7 @@ export class LayerTree {
       { const b = h('input', { type: 'checkbox', checked: look.blocks }); b.addEventListener('change', () => this.host.modelLook({ blocks: b.checked })); w.append(h('label', { class: 'inline' }, b, 'Draw as blocks in 3D')); }
       if (!m.imported) w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.buildModel(m.id) }, 'Change or rebuild')));
     }
-    w.append(this.inLayer(modelKey(m.id)));
+    w.append(h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => this.host.report(m.id) }, 'Volumes and grades')), this.inLayer(modelKey(m.id)));
     return w;
   }
 }

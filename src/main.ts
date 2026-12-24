@@ -13,6 +13,7 @@ import { pickLayerFiles, pickSolids } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
 import { DataView, type Section as DataPage } from './views/data';
+import { reportOn } from './views/modelReport';
 import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
@@ -177,7 +178,7 @@ const ribbon = new Ribbon([
     { label: 'From your holes', tools: [
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
     ] },
-    { label: 'Check', tools: [compareTool] },
+    { label: 'Check', tools: [{ ...dataTool('models', 'Volumes', 'Volume and grade of every material in one model, bench by bench.', 'table'), off: () => (state.builtModels().length ? null : 'Import or build a block model first.') }, compareTool] },
   ] },
   { id: 'mine', label: 'Mine', groups: [ // in the order the work is done
     { label: 'Plan', tools: [
@@ -250,7 +251,7 @@ const header = h('header', { class: 'topbar' },
 
 const tree = new LayerTree({
   addFiles: (layer) => void pickFiles(ANY_FILE, true).then((f) => { if (f.length) return openFiles(f, showFromFile, layer); }).catch(failed),
-  drawArea: (layer) => void drawArea(layer), buildModel: (id) => { modelPanel.edit(id); setTool('model'); },
+  drawArea: (layer) => void drawArea(layer), buildModel: (id) => { modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
   modelLook: (p) => three.modelLook(p),
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
 });
@@ -335,7 +336,7 @@ function setView(key: string) {
 
 function syncShell() {
   toolPanel.classList.toggle('hidden', !toolOnScreen());
-  levelBar.setLevels(!wide(state.activeView));
+  levelBar.setLevels(!wide(state.activeView) || (state.activeView === 'data' && data.page_ === 'models'));
   ribbon.sync();
 }
 
@@ -597,6 +598,8 @@ state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== '
 state.on('view', () => renderLegendAll());
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 state.on('mine', () => { renderTool(); ribbon.sync(); });
+data.onPage = () => syncShell();
+data.models = { importModel: () => void openBlockImport(), buildModel: () => { setView('map'); setTool('model'); } };
 data.onDrawArea = log.onDrawArea = () => void host.drawArea();
 state.on('section', () => ribbon.sync());
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
