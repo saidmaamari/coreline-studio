@@ -112,6 +112,8 @@ export interface ProjectSettings {
   holePrefix?: string;
   holeDepth?: number;
   holeType?: string;
+  /** Tonnes per cubic metre used where a block model has no density of its own. */
+  density?: number;
 }
 
 /** One thing on a layout page. Position and size in millimetres from the top left of the paper. */
@@ -150,7 +152,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'compare';
+export type ToolKey = 'plan' | 'model' | 'compare' | 'query';
 export interface CompareSetup { a: string | null; b: string | null; /** What the user calls the two sides. */ names?: [string, string]; /** Column compared, from the first model. */ field?: string | null; /** Column of the second model; missing = the one closest to the first. */ fieldB?: string | null; /** Count every block, even where the other model has none. Off: only the ground both models have. */ allGround?: boolean; /** How the comparison is looked at. */ view?: 'map' | '3d'; show?: 'both' | 'a' | 'b'; area: string; tonnes: boolean }
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';

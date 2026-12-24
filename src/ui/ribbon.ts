@@ -12,6 +12,8 @@ export interface Tool {
   off?: () => string | null;
   /** Opens a list. */
   more?: boolean;
+  /** Drawn as one line with its name beside it; up to three of these share a column. */
+  small?: boolean;
 }
 export interface Tab { id: string; label: string; groups: { label: string; tools: Tool[] }[] }
 
@@ -35,11 +37,11 @@ export class Ribbon {
     this.tabs.replaceChildren(...this.list.map((t) => h('button', { class: `ribbon-tab ${t.id === id ? 'active' : ''}`, role: 'tab', 'aria-selected': String(t.id === id), 'data-key': t.id, onclick: () => { this.open(t.id); (this.tabs.querySelector('.active') as HTMLElement)?.focus({ preventScroll: true }); } }, t.label)));
     this.live = [];
     this.strip.replaceChildren(...this.list.find((t) => t.id === id)!.groups.map((g) => h('div', { class: 'rib-group', role: 'group', 'aria-label': g.label },
-      h('div', { class: 'rib-tools' }, ...g.tools.map((t) => {
-        const b = tip(h('button', { class: 'rib-btn', 'data-tool': t.id, onclick: () => { if (b.getAttribute('aria-disabled') !== 'true') t.run(b); } }, icon(t.icon, 32), h('span', { class: 'rib-label' }, t.label, t.more ? ' ▾' : '')), t.label, t.what) as HTMLButtonElement & { why?: string };
+      h('div', { class: 'rib-tools' }, ...columns(g.tools.map((t) => {
+        const b = tip(h('button', { class: `rib-btn ${t.small ? 'small' : ''}`, 'data-tool': t.id, onclick: () => { if (b.getAttribute('aria-disabled') !== 'true') t.run(b); } }, icon(t.icon, t.small ? 18 : 32), h('span', { class: 'rib-label' }, t.label, t.more ? ' ▾' : '')), t.label, t.what) as HTMLButtonElement & { why?: string };
         this.live.push({ t, b });
         return b;
-      })),
+      }))),
       h('div', { class: 'rib-name' }, g.label))));
     this.sync();
   }
@@ -54,4 +56,16 @@ export class Ribbon {
       b.why = why ?? undefined;
     }
   }
+}
+
+/** Small buttons next to each other are stacked in columns of three. */
+function columns(list: HTMLElement[]): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  let stack: HTMLElement | null = null;
+  for (const b of list) {
+    if (!b.classList.contains('small')) { stack = null; out.push(b); continue; }
+    if (!stack || stack.childElementCount === 3) out.push((stack = h('div', { class: 'rib-stack' })));
+    stack.append(b);
+  }
+  return out;
 }

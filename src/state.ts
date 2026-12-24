@@ -538,7 +538,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {

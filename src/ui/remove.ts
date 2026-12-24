@@ -9,10 +9,16 @@ type Removed = { label: string; back: () => void } | null;
 /** Only the newest deletion offers Undo, so the button always means what it says. */
 export const clearOffers = () => document.querySelectorAll('.toast-act').forEach((b) => b.parentElement?.remove());
 
-function done(label: string, back: () => void, word = 'deleted') {
+/** Keep the way back of a change, for Ctrl/Cmd+Z and the Undo tool. */
+export function keepUndo(label: string, back: () => void) {
   undo.push({ project: state.project!.id, label, back });
   if (undo.length > 20) undo.shift();
   clearOffers();
+}
+export const canUndo = () => undo.some((u) => u.project === state.project?.id);
+
+function done(label: string, back: () => void, word = 'deleted') {
+  keepUndo(label, back);
   state.setTargets([]);
   state.touch();
   toast(`${label} ${word}`, 'info', 7000, { label: 'Undo', run: undoLast });
@@ -109,7 +115,7 @@ function takeHoles(ids: Set<string>): Removed {
 }
 
 /** `also`: something more to do once the user has agreed; it returns its own way back. */
-export function removeTargets(list: Target[], also: () => () => void = () => () => {}) {
+export function removeTargets(list: Target[], also: () => () => void = () => () => {}, word?: string) {
   const p = state.project;
   if (!p) return;
   if (!list.length) { toast('Click something first, then press Delete', 'info', 2200); return; }
@@ -121,7 +127,7 @@ export function removeTargets(list: Target[], also: () => () => void = () => () 
   const run = () => {
     const out = [takeHoles(holes), takePlanned(list), ...list.map(take)].filter((x): x is NonNullable<Removed> => !!x);
     const undoAlso = also();
-    if (out.length) done(only ?? (out.length === 1 ? out[0].label : describe(list)), () => { [...out].reverse().forEach((o) => o.back()); undoAlso(); });
+    if (out.length) done(only ?? (out.length === 1 ? out[0].label : describe(list)), () => { [...out].reverse().forEach((o) => o.back()); undoAlso(); }, word);
   };
   if (!holes.size) { run(); return; }
   // Drill holes are measured data, so they are the one thing that asks first.

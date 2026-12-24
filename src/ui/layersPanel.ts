@@ -10,8 +10,10 @@ import { isLayerFile, readLayerFile } from '../io/layers';
 
 export { isLayerFile };
 
+/** What files with closed solids are for: a block model, solids to keep, or whichever fits the file. */
+type Use = 'auto' | 'blocks' | 'solids';
 /** Read files into map layers, one at a time, with progress toasts. */
-export async function importLayerFiles(files: File[], solids = false): Promise<void> {
+export async function importLayerFiles(files: File[], solids: Use = 'auto'): Promise<void> {
   if (!state.project) state.startEmpty();
   const p = state.project!;
   const e = state.extent(), read: MapLayer[] = [];
@@ -29,15 +31,15 @@ export async function importLayerFiles(files: File[], solids = false): Promise<v
 }
 
 /** The user names each file; its own name is only a start. Files with closed solids can become part of a block model instead. */
-function nameLayers(read: MapLayer[], asSolids: boolean) {
+function nameLayers(read: MapLayer[], want: Use) {
   const into = layerPick();
   const what = (l: MapLayer) => (l.kind === 'dem' ? `Elevation grid, ${l.nx} × ${l.ny} cells. Can be used as the ground surface.` : l.kind === 'image' ? `Image, ${l.width} × ${l.height} pixels` : `${(l.starts.length - 1).toLocaleString('en-US')} lines and faces in ${l.groupNames.length} layer${l.groupNames.length === 1 ? '' : 's'}`);
   const rows = read.map((l) => {
     const i = h('input', { type: 'text', value: l.name }), solids = l.kind === 'lines' && l.kinds.some((k) => k === 2) ? solidsOf(l) : [], closed = solids.filter((s) => s.closed).length;
     // Mostly closed solids are ore zones or rock units; open faces are pits and topography.
-    const row = { l, i, solids, use: closed && (asSolids || closed > solids.length / 2) ? 'solids' : 'layer', el: h('div') };
-    const pick = closed ? select([{ value: 'solids', label: `Part of a block model, ${closed} closed ${closed === 1 ? 'solid' : 'solids'}` }, { value: 'layer', label: 'Lines and surfaces, only to look at' }], row.use, (v) => { row.use = v; }) : null;
-    row.el.append(field(l.source ?? l.name, i, what(l)), ...(pick ? [field('Use it as', pick)] : asSolids && l.kind === 'lines' ? [h('div', { class: 'hint warn-text' }, 'This file has no closed solids, so it cannot be measured as a model. It will be added to look at.')] : []));
+    const row = { l, i, solids, use: closed && (want === 'blocks' || (want === 'auto' && closed > solids.length / 2)) ? 'solids' : 'layer', el: h('div') };
+    const pick = closed ? select([{ value: 'solids', label: `Part of a block model, ${closed} closed ${closed === 1 ? 'solid' : 'solids'}` }, { value: 'layer', label: want === 'solids' ? 'Solids to keep, measure and edit' : 'Lines, surfaces and solids, as they are' }], row.use, (v) => { row.use = v; }) : null;
+    row.el.append(field(l.source ?? l.name, i, what(l)), ...(pick ? [field('Use it as', pick)] : want !== 'auto' && l.kind === 'lines' ? [h('div', { class: 'hint warn-text' }, 'This file has no closed solids, so its volume cannot be measured. It will be added to look at.')] : []));
     return row;
   });
   const name = h('div', { class: 'name-layers' }, h('div', { class: 'field-label' }, read.length > 1 ? 'Name each file' : 'Name this file'), ...rows.map((r) => r.el), into.el);
@@ -56,5 +58,5 @@ function nameLayers(read: MapLayer[], asSolids: boolean) {
 
 export async function pickLayerFiles(accept: string) { const f = await pickFiles(accept, true); if (f.length) await importLayerFiles(f); }
 
-/** Closed solids to measure as a block model. */
-export async function pickSolids() { const f = await pickFiles('.dxf,.obj', true); if (f.length) await importLayerFiles(f, true); }
+/** Files with solids, to keep as they are or to turn into a block model. */
+export async function pickSolids(use: 'blocks' | 'solids') { const f = await pickFiles('.dxf,.obj', true); if (f.length) await importLayerFiles(f, use); }

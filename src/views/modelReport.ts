@@ -68,7 +68,7 @@ export function renderModelReport(host: ReportHost): HTMLElement {
 
   // ---------- Each column on its own ----------
   const now = tallyLevels(g, cols, m.density, outline, [level]).map((q) => q[0]);
-  page.append(h('h3', null, 'Volume of each material'), h('div', { class: 'report-cards' }, ...cols.map((c, k) => {
+  page.append(h('h3', null, t ? 'Tonnes of each material' : 'Volume of each material'), h('div', { class: 'report-cards' }, ...cols.map((c, k) => {
     const cs = now[k], k0 = c.classes, total = sum(cs), rows = k0.order.filter((i) => cs[i].volume > 0 || c.graded), over = cs.slice(k0.from);
     const share = (v: number) => `${((v / total) * 100).toFixed(1)}%`;
     return h('div', { class: 'form-card compare-table' }, h('div', { class: 'card-title' }, c.label), total === 0 ? h('div', { class: 'hint' }, 'No blocks have this data here.')

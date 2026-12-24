@@ -15,6 +15,7 @@ import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
 import { addModel } from './modelMesh';
 import { demSample, layerBounds, projectDem } from '../core/layers';
+import { closedIn } from '../io/solids';
 import type { Collar, DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
@@ -101,7 +102,7 @@ export class ThreeView {
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
     state.on('structures', () => this.buildStructures());
     state.on('mine', () => { this.buildPlanned(); this.buildAreas(); });
-    state.on('target', () => this.buildAreas());
+    state.on('target', () => { this.buildAreas(); this.markSolids(); });
     state.on('level', () => this.updateClipping());
     state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
@@ -598,6 +599,17 @@ export class ThreeView {
       else if (l.kind === 'lines') for (const o of this.cadObjects(l)) this.userGroup.add(o);
     }
     for (const [url, t] of this.texCache) if (!live.has(url)) { t.dispose(); this.texCache.delete(url); }
+    this.markSolids();
+  }
+
+  /** Selected solids light up. */
+  private markSolids() {
+    for (const o of this.userGroup.children) if (o.userData.solid) {
+      const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial;
+      m.emissive.set(state.isTarget('layer', o.userData.solid) ? cssHex('--c-hl', 0x00e5ff) : 0x000000);
+      m.emissiveIntensity = 0.45;
+    }
+    this.needsRender = true;
   }
 
   private drapeImage(l: ImageLayer, win: [number, number, number, number]): THREE.Object3D {
@@ -660,6 +672,7 @@ export class ThreeView {
       g.computeVertexNormals();
       const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.6 * l.opacity, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
       mesh.renderOrder = 6;
+      if (closedIn(l).length) mesh.userData.solid = l.id; // can be clicked; an open surface such as a pit lets clicks through
       out.push(mesh);
       const edges = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: cols[0] ?? 0xffffff, transparent: true, opacity: 0.18 * l.opacity, clippingPlanes: this.clipPlanes }));
       out.push(edges);
@@ -751,12 +764,12 @@ export class ThreeView {
   }
 
   /** Glide to a standard view that frames everything. */
-  viewPreset(kind: CubeView | 'section' | 'fit') {
+  viewPreset(kind: CubeView | 'section' | 'fit', only: ReturnType<typeof state.extent> = null) {
     if (!this.controls) return;
-    const e = state.extent();
+    const e = only ?? state.extent();
     if (!e) return;
     const cx = (e.minX + e.maxX) / 2 - this.origin.x, cy = (e.minY + e.maxY) / 2 - this.origin.y, cz = ((e.minZ + e.maxZ) / 2 - this.origin.z) * this.exag;
-    const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, (e.maxZ - e.minZ) * this.exag, 50);
+    const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, (e.maxZ - e.minZ) * this.exag, only ? 5 : 50);
     const dist = span * (kind === 'iso' ? 1.75 : 1.45);
     const target = new THREE.Vector3(cx, cy, cz);
     let dir = new THREE.Vector3(-0.6, -0.9, 0.7);
@@ -796,7 +809,8 @@ export class ThreeView {
     this.needsRender = true;
   }
 
-  fit() { this.viewPreset('fit'); }
+  /** Everything, or only the given ground. */
+  fit(only: ReturnType<typeof state.extent> = null) { this.viewPreset('fit', only); }
 
   /** Slide the model so the point under the pointer stays under it. */
   private slide(dx: number, dy: number) {
@@ -876,10 +890,13 @@ export class ThreeView {
   }
 
   /** No hole under the pointer: try the model, and show the block that was clicked. */
-  private pickBlock(ray: THREE.Raycaster, px: number, py: number) {
+  private pickBlock(ray: THREE.Raycaster, px: number, py: number, add: boolean) {
     this.infoEl.classList.add('hidden');
     const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint);
-    const hit = ray.intersectObjects(seen, false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= -0.05));
+    const first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= -0.05));
+    const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen);
+    if (solid && (!hit || solid.distance <= hit.distance)) { state.pick({ kind: 'layer', id: solid.object.userData.solid }, add); return; }
+    if (add) return;
     if (!hit || !m?.result || !m.meta) { state.setTargets([]); return; }
     state.pick({ kind: 'model', id: m.id });
     const q = hit.point.clone().addScaledVector(ray.ray.direction, m.result.grid.dz * 0.05);
@@ -904,7 +921,7 @@ export class ThreeView {
     ray.setFromCamera(ndc, this.camera);
     const hits = (this.tubeMesh ? ray.intersectObject(this.tubeMesh, false) : []).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
     if (!hits.length || hits[0].faceIndex === undefined || hits[0].faceIndex === null) {
-      if (!e.shiftKey) this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top);
+      this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top, e.shiftKey);
       return;
     }
     const seg = this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))];

@@ -1,6 +1,7 @@
 // Closed wireframes (ore zones, rock units) turned into blocks, so a reserve model that arrives as a DXF or OBJ can be measured and compared.
 import type { LinesLayer } from '../core/types';
 import { toGrid } from '../core/grid';
+import { classOf, type BlockSource, type VolumeReport } from '../core/mine';
 import type { GridDef } from '../model/engine';
 
 export interface Solid { name: string; color: string; /** Three corners per triangle, x y z each. */ tris: Float64Array; /** Every edge joins exactly two triangles, so inside and outside are certain. */ closed: boolean; volume: number; box: [number, number, number, number, number, number] }
@@ -123,4 +124,77 @@ export function linesFromObj(text: string, name: string, id: string, palette: st
   const b: LinesLayer['bbox'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (let i = 0; i < xyz.length; i++) { const d = i % 3; b[d] = Math.min(b[d], xyz[i]); b[d + 3] = Math.max(b[d + 3], xyz[i]); }
   return { id, kind: 'lines', name: name.replace(/\.[^.]+$/, ''), source: name, visible: true, opacity: 1, xyz: Float64Array.from(xyz), starts: Uint32Array.from(starts), kinds: new Uint8Array(group.length).fill(2), group: Uint16Array.from(group), groupNames: names, groupColors: names.map((_, i) => palette[i % palette.length]), draped: false, bbox: b };
+}
+
+const known = new WeakMap<Float64Array, Solid[]>();
+/** Solids of a dataset, worked out once for each shape. */
+export function solidsIn(l: LinesLayer): Solid[] {
+  if (l.draped) return [];
+  let s = known.get(l.xyz);
+  if (!s) known.set(l.xyz, (s = l.kinds.includes(2) ? solidsOf(l) : []));
+  return s;
+}
+export const closedIn = (l: LinesLayer): Solid[] => solidsIn(l).filter((s) => s.closed);
+
+/** Volume of a solid between two elevations: exact when it lies between them, otherwise from 200 × 200 upright lines. */
+export function volumeBetween(s: Solid, lo: number, hi: number): number {
+  if (lo <= s.box[2] + 1e-9 && hi >= s.box[5] - 1e-9) return s.volume;
+  const n = 200, dx = (s.box[3] - s.box[0]) / n, dy = (s.box[4] - s.box[1]) / n;
+  let v = 0;
+  columns(s.tris, { ox: s.box[0] + dx / 2, oy: s.box[1] + dy / 2, dx, dy, nx: n, ny: n }, (_c, z) => { for (let i = 0; i + 1 < z.length; i += 2) v += Math.max(0, Math.min(hi, z[i + 1]) - Math.max(lo, z[i])); });
+  return v * dx * dy;
+}
+
+/**
+ * Volumes per class of a block model inside a closed solid, between two elevations. Upright lines cut the solid, at least 150 across
+ * it, and each block counts for the length of line inside it. Heights are exact; what is left of the sideways error is taken out by
+ * scaling to the volume of the solid when blocks fill it.
+ */
+export function volumeInSolid(m: BlockSource, s: Solid, lo: number, hi: number, breaks: number[]): VolumeReport {
+  const g = m.grid, classes = Array.from({ length: breaks.length + 1 }, () => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 })), total = volumeBetween(s, lo, hi);
+  const t = s.tris.slice(), b = [Infinity, Infinity, -Infinity, -Infinity], ex = g.ox - g.dx / 2, ey = g.oy - g.dy / 2, ez = g.oz - g.dz / 2;
+  for (let i = 0; i < t.length; i += 3) {
+    [t[i], t[i + 1]] = toGrid(g, t[i], t[i + 1]);
+    b[0] = Math.min(b[0], t[i]); b[1] = Math.min(b[1], t[i + 1]); b[2] = Math.max(b[2], t[i]); b[3] = Math.max(b[3], t[i + 1]);
+  }
+  const i0 = Math.max(0, Math.floor((b[0] - ex) / g.dx)), i1 = Math.min(g.nx - 1, Math.floor((b[2] - ex) / g.dx)), j0 = Math.max(0, Math.floor((b[1] - ey) / g.dy)), j1 = Math.min(g.ny - 1, Math.floor((b[3] - ey) / g.dy));
+  const nx = i1 - i0 + 1, ny = j1 - j0 + 1;
+  if (nx < 1 || ny < 1) return { classes, total, missing: total };
+  const across = Math.min((b[2] - b[0]) / g.dx, (b[3] - b[1]) / g.dy), k = Math.max(1, Math.min(Math.ceil(150 / Math.max(across, 0.1)), Math.floor(Math.sqrt(4e6 / (nx * ny))))), dx = g.dx / k, dy = g.dy / k;
+  let covered = 0;
+  columns(t, { ox: ex + i0 * g.dx + dx / 2, oy: ey + j0 * g.dy + dy / 2, dx, dy, nx: nx * k, ny: ny * k }, (c, z) => {
+    const ix = i0 + Math.floor((c % (nx * k)) / k), iy = j0 + Math.floor(Math.floor(c / (nx * k)) / k);
+    for (let q = 0; q + 1 < z.length; q += 2) {
+      const from = Math.max(lo, z[q]), to = Math.min(hi, z[q + 1]);
+      for (let iz = Math.max(0, Math.floor((from - ez) / g.dz)); iz < g.nz && ez + iz * g.dz < to; iz++) {
+        const h = Math.min(to, ez + (iz + 1) * g.dz) - Math.max(from, ez + iz * g.dz), i = (iz * g.ny + iy) * g.nx + ix, v = m.values[i];
+        if (h <= 0 || Number.isNaN(v)) continue;
+        const vol = h * dx * dy, o = classes[classOf(breaks, v)], d = m.density?.[i];
+        o.volume += vol; o.metal += vol * v; covered += vol;
+        if (d !== undefined && d > 0) { o.mass += vol * d; o.massVolume += vol; o.massMetal += vol * d * v; }
+      }
+    }
+  });
+  if (covered > 0 && Math.abs(covered / total - 1) < 0.01) {
+    const f = total / covered;
+    for (const o of classes) { o.volume *= f; o.metal *= f; o.mass *= f; o.massVolume *= f; o.massMetal *= f; }
+    covered = total;
+  }
+  return { classes, total, missing: Math.max(0, total - covered) };
+}
+
+/** DXF R12 with one 3DFACE per triangle, one CAD layer per solid. Mining and CAD packages read it as a wireframe. */
+export function solidsDxf(list: { name: string; tris: Float64Array }[]): string {
+  const o: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'], used = new Set<string>();
+  for (const s of list) {
+    const base = s.name.normalize('NFKD').replace(/[^\w$-]+/g, '_').slice(0, 26) || 'SOLID';
+    let name = base;
+    for (let n = 2; used.has(name.toUpperCase()); n++) name = `${base}_${n}`;
+    used.add(name.toUpperCase());
+    for (let i = 0; i < s.tris.length; i += 9) {
+      o.push('0', '3DFACE', '8', name);
+      [0, 3, 6, 6].forEach((k, c) => { for (let d = 0; d < 3; d++) o.push(String((d + 1) * 10 + c), s.tris[i + k + d].toFixed(4)); });
+    }
+  }
+  return `${[...o, '0', 'ENDSEC', '0', 'EOF'].join('\r\n')}\r\n`;
 }

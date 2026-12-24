@@ -4,6 +4,8 @@ import { areaKey, mapKey, modelKey, setKey, type DataKey } from '../core/arrange
 import type { HoleSet, Layer, LinesLayer, MapLayer } from '../core/types';
 import { projectDem } from '../core/layers';
 import { removeLayer, removeTarget } from './remove';
+import { int } from '../compare';
+import { closedIn } from '../io/solids';
 import { state, type ModelEntry, type Target } from '../state';
 import { structureColor } from '../views/structures';
 import { areaProps } from './areaDepth';
@@ -58,12 +60,15 @@ export class LayerTree {
     ]) }, icon('plus', 18)), 'Add', 'A layer, your files, or an outline. You choose the names.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
     for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target', 'arrange'] as const) state.on(e, () => this.later());
-    state.on('target', () => { const t = state.target; if (t && (t.kind === 'area' || t.kind === 'layer')) { this.sel = t.kind === 'area' ? areaKey(t.id) : mapKey(t.id); const l = state.layerOf(this.sel); if (l) this.open.add(l.id); } });
+    state.on('target', () => { const t = state.target; if (t && (t.kind === 'area' || t.kind === 'layer')) { this.sel = t.kind === 'area' ? areaKey(t.id) : mapKey(t.id); const l = state.layerOf(this.sel); if (l) this.open.add(l.id); } else if (!t && /^(area|map):/.test(this.sel ?? '')) this.sel = null; }); // nothing selected: no row looks as if it were
     state.on('project', () => { if (state.project?.id === this.projectId) return; this.projectId = state.project?.id; this.sel = null; });
     this.tree.addEventListener('keydown', (e) => this.keys(e));
     this.bindDrag();
   }
   private projectId: string | undefined;
+
+  /** The user's layer that is selected, or that holds the selected dataset. New things go in there. */
+  get here(): string | null { return !this.sel ? null : state.layers.find((l) => l.id === this.sel)?.id ?? state.layerOf(this.sel)?.id ?? null; }
 
   private newLayer() {
     if (!state.project) return;
@@ -144,7 +149,7 @@ export class LayerTree {
       h('div', { class: `tree-row ${this.isSel(n) ? 'sel' : ''}`, ...(n.key ? { 'data-key': n.key, draggable: 'true' } : {}) },
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
         n.pick ? null : n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
-        n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: () => { this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
+        n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: (e: Event) => { if ((e as MouseEvent).shiftKey && n.target) { state.pick(n.target, true); return; } this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
         n.layer ? h('button', { class: 'icon-btn row-act', title: 'Add to this layer', 'aria-label': `Add to ${n.name}`, tabindex: -1, onclick: (e: Event) => { e.stopPropagation(); this.addTo(e.currentTarget as HTMLElement, n.layer!); } }, icon('plus', 14)) : null,
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,
@@ -260,13 +265,13 @@ export class LayerTree {
   private layerNode(l: MapLayer): Node_ {
     const kids: Node_[] = l.kind === 'lines' && l.groupNames.length > 1 ? l.groupNames.map((g, i) => ({ id: `${l.id}:${i}`, name: g, on: l.visible && !l.hiddenGroups?.includes(i), colour: this.lineColour(l, i),
       set: (v: boolean) => { const off = new Set(l.hiddenGroups ?? (l.visible ? [] : l.groupNames.map((_, k) => k))); if (v) off.delete(i); else off.add(i); state.updateMapLayer(l.id, { hiddenGroups: [...off], ...(v ? { visible: true } : {}) }); } })) : [];
-    return { id: mapKey(l.id), key: mapKey(l.id), name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : 'lines', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
+    return { id: mapKey(l.id), key: mapKey(l.id), name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : closedIn(l).length ? 'solid' : 'lines', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
       colour: l.kind === 'lines' && l.groupNames.length === 1 ? this.lineColour(l, 0) : undefined,
       rename: (n) => state.updateMapLayer(l.id, { name: n }), target: { kind: 'layer', id: l.id }, remove: () => removeTarget({ kind: 'layer', id: l.id }),
       props: () => {
         const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(l.opacity) });
         op.addEventListener('change', () => state.updateMapLayer(l.id, { opacity: parseFloat(op.value) }));
-        const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : `CAD lines, ${l.starts.length - 1} items`;
+        const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : closedIn(l).length ? `${closedIn(l).length === 1 ? 'Closed solid' : `${closedIn(l).length} closed solids`}, ${int(closedIn(l).reduce((s, q) => s + q.volume, 0))} m³` : `CAD lines, ${l.starts.length - 1} items`;
         return h('div', null, field('Opacity', op), h('div', { class: 'hint' }, d), l.note ? h('div', { class: `hint ${/overlap/.test(l.note) ? 'warn-text' : ''}` }, l.note) : null, this.inLayer(mapKey(l.id)));
       } };
   }
