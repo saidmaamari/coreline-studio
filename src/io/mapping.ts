@@ -14,6 +14,8 @@ export interface TableMapping {
   fields: Partial<Record<FieldKey, number>>; // column index
   dataColumns: number[]; // for interval tables
   kinds: ColumnKind[]; // per header
+  /** Collar tables: the extra columns hold one value for the whole hole, such as a blast hole assay, and colour it from top to bottom. */
+  whole?: boolean;
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/g, '');
@@ -89,6 +91,12 @@ export function autoMap(t: RawTable): TableMapping {
     used.add(from).add(to);
     fields.from = from;
     fields.to = to;
+    // Some files repeat the collar on every sample. Only as a pair: a lone Y may well be yttrium.
+    const x = guessField(t.headers, 'x', used), y = guessField(t.headers, 'y', new Set([...used, x ?? -1]));
+    if (x !== undefined && y !== undefined && kinds[x] === 'numeric' && kinds[y] === 'numeric') {
+      used.add(x).add(y);
+      fields.x = x; fields.y = y; fields.z = take('z');
+    }
     // Skip ID-like text columns (sample numbers etc.) by default
     const idLike = (i: number) => {
       if (kinds[i] !== 'categorical') return false;
@@ -181,6 +189,48 @@ export function buildSurveys(t: RawTable, m: TableMapping, collars: Collar[] = [
   }
   const { rows, flipped } = normaliseDips(out);
   return { surveys: rows as SurveyStation[], dipFlipped: flipped };
+}
+
+/**
+ * Collars for a sample table that repeats the coordinates of the hole on every row.
+ * Holes whose coordinates change down the hole hold sample positions, not a collar, and are counted in `moving`.
+ */
+export function collarsFromIntervals(t: RawTable, m: TableMapping): { collars: Collar[]; moving: string[] } {
+  const f = m.fields, holes = new Map<string, { x: number; y: number; z: number | null; from: number; to: number }[]>();
+  if (f.holeId === undefined || f.x === undefined || f.y === undefined || f.from === undefined || f.to === undefined) return { collars: [], moving: [] };
+  for (const r of t.rows) {
+    const id = str(r[f.holeId]), x = num(r[f.x]), y = num(r[f.y]), from = num(r[f.from]), to = num(r[f.to]);
+    if (!id || x === null || y === null || from === null || to === null) continue;
+    let a = holes.get(id);
+    if (!a) holes.set(id, (a = []));
+    a.push({ x, y, z: f.z !== undefined ? num(r[f.z]) : null, from, to });
+  }
+  const collars: Collar[] = [], moving: string[] = [];
+  for (const [holeId, rows] of holes) {
+    const spread = (v: number[]) => v.reduce((a, b) => Math.max(a, b), -Infinity) - v.reduce((a, b) => Math.min(a, b), Infinity);
+    if (spread(rows.map((r) => r.x)) > 0.05 || spread(rows.map((r) => r.y)) > 0.05) { moving.push(holeId); continue; }
+    const high = rows.filter((r): r is typeof r & { z: number } => r.z !== null);
+    let z = 0;
+    if (high.length) {
+      // The elevation is the collar's, or that of the top, middle or bottom of each sample in a vertical hole. The right one is the same on every row.
+      const tries = [0, 0.5, 0, 1].map((w, i) => high.map((r) => (i === 0 ? r.z : r.z + r.from + (r.to - r.from) * w)));
+      const best = tries.map((v) => ({ v, s: spread(v) })).reduce((a, b) => (b.s < a.s - 1e-6 ? b : a));
+      if (best.s > 0.5) { moving.push(holeId); continue; }
+      z = best.v[0];
+    }
+    collars.push({ holeId, x: rows[0].x, y: rows[0].y, z, depth: 0, azimuth: null, dip: null, extra: {} });
+  }
+  return { collars, moving };
+}
+
+/** One sample per hole, from top to bottom, out of the extra columns of a collar table. `collars` are the same holes as stored, with their final names and depths. */
+export function wholeHoles(m: TableMapping, t: RawTable, collars: Collar[], id: string): IntervalTable {
+  const cols = m.dataColumns.map((i) => ({ name: t.headers[i], kind: m.kinds[i], unit: m.kinds[i] === 'numeric' ? unitFromHeader(t.headers[i]) : undefined }));
+  const read = (v: CellValue, kind: ColumnKind): CellValue => (kind === 'numeric' ? num(v) : v === null ? null : String(v));
+  return {
+    id, name: 'Whole hole values', role: cols.some((c) => c.kind === 'numeric') ? 'assay' : 'lithology', columns: cols,
+    rows: collars.filter((c) => c.depth > 0).map((c) => ({ holeId: c.holeId, from: 0, to: c.depth, values: Object.fromEntries(cols.map((q) => [q.name, read(c.extra[q.name] ?? null, q.kind)])) })),
+  };
 }
 
 export function unitFromHeader(h: string): string | undefined {

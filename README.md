@@ -7,7 +7,7 @@ Local-first drillhole data management, mapping and 3D geology modelling, in the 
 
 Use it online at the hosted link, or run `npm run build` and double-click `dist/index.html` (Chrome, Edge, Safari or Firefox). The whole app is one file: no install, no server, no internet needed.
 
-Then either click **Explore the demo project** or **Import my data** (or drag files onto the window).
+Then either click **Explore the demo project** or **Add my data** (or drag files onto the window).
 
 ## What it does
 
@@ -52,9 +52,16 @@ Then either click **Explore the demo project** or **Import my data** (or drag fi
 
 ## Data format (minimum)
 
-- **Collars**: HoleID, Easting, Northing, RL, Depth *(optional: Azimuth and Dip, used if there's no survey)*
-- **Surveys** *(optional)*: HoleID, Depth, Azimuth, Dip
-- **Intervals** *(any number of tables)*: HoleID, From, To, then any numeric (assays) or text (lith, alteration, weathering…) columns
+Only collars are needed to see drill holes. The import window lists what each file needs and says what you will see before anything is added.
+
+| File | Needs | Can also have | What you see |
+|---|---|---|---|
+| **Collars** | HoleID, Easting, Northing | Elevation, Depth, Azimuth, Dip, any other columns | Where holes start, and a straight line for their length. No azimuth or dip: vertical. No depth: the deepest sample or survey is used. No elevation: 0 m |
+| **Survey** | HoleID, Depth, Dip | Azimuth | The real path of the hole |
+| **Assays, logging** *(any number of tables)* | HoleID, From, To | Any numeric or text columns; the collar's Easting, Northing and Elevation on every row, in place of a collar file | Holes coloured by grade or rock |
+| **Block model** (.csv) | X, Y, Z of block centres, one column of data | Block sizes, density | Blocks in 3D with volumes; tonnes with density |
+
+Extra collar columns that describe a whole hole, such as blast hole assays, can colour it from top to bottom.
 
 See `example-data/` for a complete synthetic Cu-Au dataset (narrow, steep ore shoots in barren rock).
 

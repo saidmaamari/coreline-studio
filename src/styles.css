@@ -952,3 +952,27 @@ details.advanced > label.inline { display: flex; margin: 8px 0; }
 .query-card table.grid { font-size: 12px; } .query-card table.grid :is(th, td) { padding: 5px 4px; }
 .query-card th.num { text-align: right; } .query-card td:first-child { white-space: normal; } .query-card .swatch { margin-right: 6px; vertical-align: -1px; }
 .query-card tr.sum td { font-weight: 650; border-top: 1px solid var(--line-2); } .query-card td.num { font-variant-numeric: tabular-nums; }
+
+/* Adding data: what each file needs, and what the chosen files will show */
+.dropzone.slim { flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 10px 14px; }
+.import-guide { margin-top: 14px; } .import-guide > .btn.link { padding-left: 0; }
+.guide table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.guide th { text-align: left; font-weight: 600; } .guide thead th { color: var(--text-3); font-size: 12px; font-weight: 500; }
+.guide :is(td, tbody th, thead th) { padding: 6px 12px 6px 0; vertical-align: top; } .guide td { color: var(--text-2); }
+.guide tr:not(.guide-head) > th { width: 13%; white-space: nowrap; } .guide tbody tr + tr > * { border-top: 1px solid var(--line); }
+.guide .guide-head th { padding-top: 14px; } .guide .guide-head th > span:first-child { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.guide .guide-head .hint { display: block; margin-top: 2px; font-weight: 400; }
+.outlook { margin-top: 14px; border: 1px solid var(--line-2); border-radius: var(--radius); padding: 12px 14px; background: var(--bg); }
+.outlook h3 { margin: 0 0 6px; font-size: 14px; }
+.outlook ul { list-style: none; margin: 0; padding: 0; }
+.outlook li { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 6px 0; font-size: 13px; line-height: 1.45; } .outlook li + li { border-top: 1px solid var(--line); }
+.outlook li b { margin-right: 6px; font-weight: 600; } .outlook li div > span { color: var(--text-2); } .outlook li .btn { display: flex; margin-top: 6px; }
+.outlook .tone { font-size: 12px; font-weight: 600; line-height: 1.6; } .outlook .ok .tone { color: var(--ok); } .outlook .note .tone { color: var(--text-3); } .outlook .check .tone { color: var(--warn-text); } .outlook .need .tone { color: var(--danger-text); }
+.map-groups { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-top: 8px; } .map-group { flex: 1 1 380px; min-width: 0; } .map-title { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.map-group .map-fields { margin-top: 0; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px 8px; } .data-cols .whole { flex-basis: 100%; }
+@media (max-width: 700px) {
+  .guide thead { display: none; } .guide :is(table, tbody, tr, th, td) { display: block; } .guide tr:not(.guide-head) { padding: 8px 0; border-top: 1px solid var(--line); }
+  .guide tbody tr + tr > * { border-top: none; } .guide :is(td, tbody th) { padding: 1px 0; } .guide .guide-head th { padding-top: 14px; } .guide td.none { display: none; }
+  .guide td::before { content: attr(data-label) ': '; color: var(--text-3); }
+  .map-group { flex-basis: 100%; }
+}
