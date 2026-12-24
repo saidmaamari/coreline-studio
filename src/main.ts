@@ -69,10 +69,10 @@ const projectBtn = h('button', { class: 'project-btn project-only', title: 'Swit
 
 const GITHUB_URL = 'https://github.com/saidmaamari/coreline-studio';
 
-/** Ko-fi-style Support button. A plain link to our own /support page: no third-party script runs in the app. */
+/** "Buy me a coffee" button. A plain link to our own /support page: no third-party script runs in the app. */
 function supportButton(): HTMLElement {
-  const a = h('a', { class: 'support-btn', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener', title: 'Coreline Studio is free. If it helps you, you can support it (opens a new tab).' });
-  a.innerHTML = '<svg class="cup" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 7.5h13.5v6.2A5.3 5.3 0 0 1 11.2 19H8.3A5.3 5.3 0 0 1 3 13.7Z" fill="#fff" stroke="#1f2a37" stroke-width="1.6" stroke-linejoin="round"/><path d="M16.5 9.2h1.6a2.7 2.7 0 0 1 0 5.4h-1.8" fill="none" stroke="#1f2a37" stroke-width="1.6"/><path d="M9.75 16.2s-3.1-1.9-3.1-3.9a1.6 1.6 0 0 1 3.1-.6 1.6 1.6 0 0 1 3.1.6c0 2-3.1 3.9-3.1 3.9Z" fill="#ff5e5b"/></svg><span>Support</span>';
+  const a = h('a', { class: 'support-btn', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener', 'aria-label': 'Buy me a coffee', title: 'Coreline Studio is free. If it helps you, you can buy its developer a coffee (opens a new tab).' });
+  a.innerHTML = '<svg class="cup" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 7.5h13.5v6.2A5.3 5.3 0 0 1 11.2 19H8.3A5.3 5.3 0 0 1 3 13.7Z" fill="#fff" stroke="#1f2a37" stroke-width="1.6" stroke-linejoin="round"/><path d="M16.5 9.2h1.6a2.7 2.7 0 0 1 0 5.4h-1.8" fill="none" stroke="#1f2a37" stroke-width="1.6"/><path d="M9.75 16.2s-3.1-1.9-3.1-3.9a1.6 1.6 0 0 1 3.1-.6 1.6 1.6 0 0 1 3.1.6c0 2-3.1 3.9-3.1 3.9Z" fill="#ff5e5b"/></svg><span>Buy me a coffee</span>';
   return a;
 }
 
@@ -494,7 +494,7 @@ function projectCard(s: ProjectSummary, open: () => void, gone: () => void): HTM
 function welcomeFooter(): HTMLElement {
   const gh = h('a', { class: 'foot-link', href: GITHUB_URL, target: '_blank', rel: 'noopener' });
   gh.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg><span>Open source on GitHub</span>';
-  return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, 'Support the project'));
+  return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, 'Buy me a coffee'));
 }
 
 async function loadDemo() {
