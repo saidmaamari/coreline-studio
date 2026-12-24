@@ -300,7 +300,8 @@ export class LayerTree {
 
   private modelProps(m: ModelEntry): HTMLElement {
     const w = h('div', null, m.note || m.summary ? h('div', { class: 'hint' }, m.note ?? m.summary) : null), meta = m.meta!;
-    w.append(field('Data shown', select(m.attrs.map((a) => ({ value: a.meta.field, label: a.meta.label })), meta.field, (v) => state.setAttr(m.id, v))));
+    if (!m.visible) w.append(field('Data shown', // on screen, the same choice is under its name in the list
+       select(m.attrs.map((a) => ({ value: a.meta.field, label: a.meta.label })), meta.field, (v) => state.setAttr(m.id, v))));
     if (m.kind === 'grade') w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Material classes for ${meta.label}`), classEditor(meta.field, () => this.later()));
     else w.append(h('div', { class: 'field-label', style: 'margin-top:8px' }, `Colours for ${meta.label}`), styleEditor(meta.field));
     if (m.visible) {

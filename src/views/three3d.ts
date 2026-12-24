@@ -5,23 +5,25 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { positionAt } from '../core/desurvey';
 import { rampColor, normalise, rgbToHex, hexToRgb } from '../core/color';
 import { toNumber } from '../core/intervals';
-import { state, type Target } from '../state';
+import { state, type Extent, type Target } from '../state';
 import { cursor } from '../ui/cursor';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
-import { gradeAt } from './blockDraw';
+import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import { viewCube, type CubeView } from '../ui/viewCube';
-import { addModel } from './modelMesh';
+import { addModel, type Corridor } from './modelMesh';
 import { demSample, layerBounds, projectDem } from '../core/layers';
 import { closedIn } from '../io/solids';
 import type { Collar, DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
-import type { IntervalRow } from '../core/types';
+import { fieldRef, type IntervalRow } from '../core/types';
 import { labelPoint, plannedToe } from '../core/mine';
 
+/** Name, value, and its colour when it has one. */
+type InfoRow = [string, string, string?];
 interface SegInfo { holeId: string; row: IntervalRow | null }
 
 export class ThreeView {
@@ -53,10 +55,17 @@ export class ThreeView {
   private needsRender = true;
   private raf = 0;
   private clipCorridor = false;
-  private cutKey = 'false|';
+  private cutKey = '|';
   private cube: ReturnType<typeof viewCube>;
   private tween: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; at: number } | null = null;
   private clipPlanes: THREE.Plane[] = [];
+  /** Only the level cut: blocks of a section are left out one by one, so none is sliced open. */
+  private levelPlanes: THREE.Plane[] = [];
+  /** Point the view turns about while the pointer is held, and the one the wheel zooms to. */
+  private pivot: THREE.Vector3 | null = null;
+  private wheelAt: { x: number; y: number; at: number; p: THREE.Vector3 } | null = null;
+  /** Place in the model that the details box belongs to. */
+  private infoAt: THREE.Vector3 | null = null;
   private infoEl: HTMLElement;
   private opacity = 0.75;
   private showTopo = true;
@@ -83,8 +92,8 @@ export class ThreeView {
     );
     this.scene.background = null;
     this.camera.up.set(0, 0, 1);
-    this.scene.add(new THREE.HemisphereLight(0xdde6f0, 0x2a2f36, 1.4));
-    const dl = new THREE.DirectionalLight(0xffffff, 1.6);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa3ad, 2.3)); // bright enough that colours look like those in the legend
+    const dl = new THREE.DirectionalLight(0xffffff, 1.2);
     dl.position.set(0.5, -0.8, 1.2);
     this.scene.add(dl);
     const dl2 = new THREE.DirectionalLight(0xffffff, 0.5);
@@ -93,7 +102,8 @@ export class ThreeView {
     this.world.add(this.holesGroup, this.frameGroup, this.modelGroup, this.sectionGroup, this.labelGroup);
     this.scene.add(this.world);
 
-    state.on('project', () => this.rebuildAll(true));
+    state.on('project', () => { this.hideInfo(); this.rebuildAll(true); });
+    for (const e of ['model', 'level', 'section', 'view'] as const) state.on(e, () => this.hideInfo());
     state.on('style', () => { this.buildHoles(); this.buildModel(); });
     state.on('selection', () => this.buildHoles());
     state.on('focus', () => this.focusSelected());
@@ -102,7 +112,7 @@ export class ThreeView {
     state.on('section', () => { this.buildSectionPlane(); this.updateClipping(); });
     state.on('structures', () => this.buildStructures());
     state.on('mine', () => { this.buildPlanned(); this.buildAreas(); });
-    state.on('target', () => { this.buildAreas(); this.markSolids(); });
+    state.on('target', () => { if (!state.targets.length) this.hideInfo(); this.buildAreas(); this.markSolids(); });
     state.on('level', () => this.updateClipping());
     state.on('layers', () => { this.buildTopo(); this.buildUserLayers(); this.needsRender = true; });
     onThemeChange(() => this.rebuildAll(false));
@@ -127,9 +137,11 @@ export class ThreeView {
     // The mouse follows the app's own rules; the controls keep the scroll wheel and fingers.
     this.controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: null };
     bindPointer(this.host, {
-      move: (dx, dy, kind) => (kind === 'turn' ? this.spin(dx, dy, 0.006) : this.slide(dx, dy)),
+      move: (dx, dy, kind, e) => { if (kind === 'turn') { this.pivot ??= this.under(e.clientX - dx, e.clientY - dy); this.spin(dx, dy, 0.006, this.pivot); } else this.slide(dx, dy); },
+      end: () => { this.pivot = null; },
       box: (b) => this.boxSelect(b),
     });
+    this.host.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false });
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.screenSpacePanning = true;
@@ -146,6 +158,8 @@ export class ThreeView {
       const moved = this.controls?.update() ?? false;
       if (this.needsRender || moved) {
         this.needsRender = false;
+        this.setDepth();
+        this.placeInfo();
         this.cube.turn(this.camera.matrixWorldInverse.elements);
         this.renderer!.render(this.scene, this.camera);
         this.labels!.render(this.scene, this.camera);
@@ -156,13 +170,13 @@ export class ThreeView {
     this.rebuildAll(true);
   }
 
-  /** Hole names never pile up: the selected one first, then the nearest; a name that would cover another waits. */
+  /** Hole names never pile up: the selected one first, then the nearest, then the numbers on the box; a name that would cover another waits. */
   private thinNames() {
     const W = this.host.clientWidth, H = this.host.clientHeight, v = new THREE.Vector3();
-    const all = this.labelGroup.children.filter((o): o is CSS2DObject => o.visible && o instanceof CSS2DObject).map((o) => {
+    const all = [...this.labelGroup.children, ...this.frameGroup.children].filter((o): o is CSS2DObject => o.visible && o instanceof CSS2DObject).map((o) => {
       v.setFromMatrixPosition(o.matrixWorld).project(this.camera);
-      return { el: o.element, x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, z: v.z, w: (o.element.textContent?.length ?? 0) * 3.5 + 4, first: o.element.classList.contains('sel') };
-    }).sort((a, b) => Number(b.first) - Number(a.first) || a.z - b.z);
+      return { el: o.element, x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, z: v.z, w: (o.element.textContent?.length ?? 0) * 3.5 + 4, first: o.element.classList.contains('sel') ? 2 : o.parent === this.labelGroup ? 1 : 0 };
+    }).sort((a, b) => b.first - a.first || a.z - b.z);
     const shown: typeof all = [];
     for (const a of all) {
       const free = !shown.some((b) => Math.abs(a.y - b.y) < 14 && Math.abs(a.x - b.x) < a.w + b.w);
@@ -195,8 +209,13 @@ export class ThreeView {
     if (!this.renderer) return;
     const e = state.extent();
     if (e) {
-      this.origin.set(Math.round((e.minX + e.maxX) / 2), Math.round((e.minY + e.maxY) / 2), Math.round(e.maxZ));
-      const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, e.maxZ - e.minZ, 10);
+      if (resetCamera) {
+        const was = this.origin.clone();
+        this.origin.set(Math.round((e.minX + e.maxX) / 2), Math.round((e.minY + e.maxY) / 2), Math.round(e.maxZ));
+        const by = was.sub(this.origin); by.z *= this.exag;
+        this.camera.position.add(by); this.controls?.target.add(by); // the view stays where it was, and glides from there
+      }
+      const q = state.holesExtent() ?? e, span = Math.max(q.maxX - q.minX, q.maxY - q.minY, q.maxZ - q.minZ, 10); // holes keep their size when a wider model comes in
       this.radius = Math.max(0.6, span / 320);
     }
     this.buildFrame();
@@ -213,8 +232,8 @@ export class ThreeView {
     this.needsRender = true;
   }
 
-  /** Look at the ground again after the first data came into an empty project. */
-  reframe() { this.rebuildAll(true); }
+  /** The ground covered has changed: draw the box around it again, and `look` at all of it. */
+  reframe(look = true) { this.rebuildAll(look); }
 
   private disposeGroup(g: THREE.Group) {
     g.traverse((o) => {
@@ -337,7 +356,7 @@ export class ThreeView {
     const f = state.field(ref);
     if (!p || !f) return null;
     const n = this.sides;
-    const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+    const pos: number[] = [], col: number[] = [], idx: number[] = [];
     const A = new THREE.Vector3(), B = new THREE.Vector3(), d = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), tmp = new THREE.Vector3(), side = new THREE.Vector3();
     const c3 = new THREE.Color();
     for (const c of state.shownCollars()) {
@@ -363,14 +382,16 @@ export class ThreeView {
         u.crossVectors(d, tmp).normalize();
         v.crossVectors(d, u).normalize();
         c3.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+        // The colour of the legend, only a little darker on the side away from the light.
+        const lit = (x: number, y: number, z: number) => 0.8 + 0.2 * Math.max(0, x * 0.33 - y * 0.52 + z * 0.79);
         const base = pos.length / 3;
         for (let k = 0; k < n; k++) {
           const t = (k / n) * Math.PI * 2;
           const ox = Math.cos(t), oy = Math.sin(t);
           const nx = u.x * ox + v.x * oy, ny = u.y * ox + v.y * oy, nz = u.z * ox + v.z * oy;
           pos.push(A.x + nx * r, A.y + ny * r, A.z + nz * r, B.x + nx * r, B.y + ny * r, B.z + nz * r);
-          nor.push(nx, ny, nz, nx, ny, nz);
-          col.push(c3.r, c3.g, c3.b, c3.r, c3.g, c3.b);
+          const s = lit(nx, ny, nz);
+          for (let e = 0; e < 2; e++) col.push(c3.r * s, c3.g * s, c3.b * s);
         }
         for (let k = 0; k < n; k++) {
           const k2 = (k + 1) % n;
@@ -383,10 +404,9 @@ export class ThreeView {
     if (!pos.length) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
-    return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: this.clipPlanes }));
+    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, clippingPlanes: this.clipPlanes }));
   }
 
   private buildFrame() {
@@ -502,8 +522,7 @@ export class ThreeView {
   }
 
   /** Area worth drawing terrain over: the drill holes plus a margin, or the DEM if smaller. */
-  private terrainWindow(): [number, number, number, number] | null {
-    const e = state.extent();
+  private terrainWindow(e = state.extent()): [number, number, number, number] | null {
     if (!e) return null;
     const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, 50);
     const pad = Math.max(10, span * 0.04);
@@ -519,7 +538,8 @@ export class ThreeView {
     const dem = projectDem(p.mapLayers);
     if (dem) { this.buildDemTerrain(dem, win); return; }
     if (p.collars.length < 3) return;
-    const [x0, y0, x1, y1] = win;
+    // Estimated ground stops where the collars stop.
+    const [x0, y0, x1, y1] = this.terrainWindow(state.holesExtent())!;
     const n = 70;
     const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0, n, n);
     const pa = g.getAttribute('position') as THREE.BufferAttribute;
@@ -566,7 +586,7 @@ export class ThreeView {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const m = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: dem.opacity * 0.9, side: THREE.DoubleSide, depthWrite: dem.opacity > 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const m = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: seeThrough(dem.opacity), side: THREE.DoubleSide, depthWrite: dem.opacity > 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.topo = new THREE.Mesh(g, m);
     this.topo.renderOrder = 4;
     this.topo.visible = dem.visible;
@@ -685,7 +705,7 @@ export class ThreeView {
     if (!this.renderer) return;
     this.disposeGroup(this.modelGroup);
     const m = state.activeModel();
-    if (m && state.model) addModel(this.modelGroup, m, { origin: this.origin, clip: this.clipPlanes, band: this.band(), opacity: this.opacity, blocks: this.showBlocks, corridor: this.clipCorridor });
+    if (m && state.model) addModel(this.modelGroup, m, { origin: this.origin, clip: this.clipPlanes, band: this.band(), opacity: this.opacity, blocks: this.showBlocks, corridor: this.corridorGround(), blockClip: this.levelPlanes });
     this.applyExag();
     this.needsRender = true;
   }
@@ -717,6 +737,14 @@ export class ThreeView {
     return state.cut.on && state.picked ? { lo: state.picked.lo - state.cut.below, hi: state.picked.hi + state.cut.above } : null;
   }
 
+  /** The section as a slab of ground, when only that is shown. */
+  private corridorGround(): Corridor | null {
+    const s = state.section;
+    if (!this.clipCorridor || !s) return null;
+    const a = (s.azimuth * Math.PI) / 180;
+    return { cx: s.cx, cy: s.cy, vx: Math.cos(a), vy: -Math.sin(a), half: s.halfWidth };
+  }
+
   setExag(v: number) { this.exag = v; this.applyExag(); }
   getExag(): number { return this.exag; }
   setCorridor(on: boolean) { this.clipCorridor = on && !!state.section; this.updateClipping(); }
@@ -730,7 +758,7 @@ export class ThreeView {
   }
 
   private updateClipping() {
-    this.clipPlanes.length = 0;
+    this.clipPlanes.length = 0; this.levelPlanes.length = 0;
     const s = state.section;
     if (this.clipCorridor && s) {
       const a = (s.azimuth * Math.PI) / 180;
@@ -742,12 +770,13 @@ export class ThreeView {
     }
     const band = this.band();
     if (band) {
-      this.clipPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), (band.hi - this.origin.z) * this.exag + 0.01));
-      this.clipPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(band.lo - this.origin.z) * this.exag + 0.01));
+      this.levelPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, -1), (band.hi - this.origin.z) * this.exag + 0.01));
+      this.levelPlanes.push(new THREE.Plane(new THREE.Vector3(0, 0, 1), -(band.lo - this.origin.z) * this.exag + 0.01));
+      this.clipPlanes.push(...this.levelPlanes);
     }
     // Cutting the view opens up hidden blocks, so redraw them when the cut changes.
-    const key = `${this.clipCorridor}|${band ? `${band.lo},${band.hi}` : ''}`;
-    if (key !== this.cutKey) { this.cutKey = key; if (band || this.modelGroup.getObjectByName('__blocks')) this.buildModel(); }
+    const slab = this.corridorGround(), key = `${slab ? Object.values(slab).join() : ''}|${band ? `${band.lo},${band.hi}` : ''}`;
+    if (key !== this.cutKey) { this.cutKey = key; if (band || slab || this.modelGroup.getObjectByName('__blocks')) this.buildModel(); }
     this.sectionGroup.visible = this.clipCorridor;
     const tmp = new THREE.Vector3();
     for (const o of [...this.labelGroup.children, ...this.areaGroup.children.filter((q) => q instanceof CSS2DObject)]) {
@@ -766,11 +795,10 @@ export class ThreeView {
   /** Glide to a standard view that frames everything. */
   viewPreset(kind: CubeView | 'section' | 'fit', only: ReturnType<typeof state.extent> = null) {
     if (!this.controls) return;
-    const e = only ?? state.extent();
+    const e = only ?? state.shownExtent();
     if (!e) return;
     const cx = (e.minX + e.maxX) / 2 - this.origin.x, cy = (e.minY + e.maxY) / 2 - this.origin.y, cz = ((e.minZ + e.maxZ) / 2 - this.origin.z) * this.exag;
     const span = Math.max(e.maxX - e.minX, e.maxY - e.minY, (e.maxZ - e.minZ) * this.exag, only ? 5 : 50);
-    const dist = span * (kind === 'iso' ? 1.75 : 1.45);
     const target = new THREE.Vector3(cx, cy, cz);
     let dir = new THREE.Vector3(-0.6, -0.9, 0.7);
     if (kind === 'fit') dir = this.camera.position.clone().sub(this.controls.target);
@@ -786,16 +814,81 @@ export class ThreeView {
       target.set(state.section.cx - this.origin.x, state.section.cy - this.origin.y, cz);
     }
     dir.normalize();
+    const dist = this.distanceFor(e, target, dir, span);
     const from = { p: this.camera.position.clone(), t: this.controls.target.clone() }, to = target.clone().addScaledVector(dir, dist);
-    this.camera.near = Math.max(0.5, span / 2000);
-    this.camera.far = span * 50;
-    this.camera.updateProjectionMatrix();
     if (this.framed && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.tween = { p0: from.p, p1: to, t0: from.t, t1: target, at: performance.now() };
     else { this.camera.position.copy(to); this.controls.target.copy(target); this.controls.update(); }
     this.framed = true;
     this.needsRender = true;
   }
   private framed = false;
+
+  /** How far back to stand so that every corner of this ground is on screen, whatever the shape of the window. */
+  private distanceFor(e: Extent, target: THREE.Vector3, dir: THREE.Vector3, span: number): number {
+    const right = new THREE.Vector3(-dir.y, dir.x, 0);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    const up = new THREE.Vector3().crossVectors(dir, right), t = Math.tan((this.camera.fov * Math.PI) / 360) * 0.9, tw = t * Math.max(0.2, this.camera.aspect);
+    let d = span * 0.6;
+    for (const x of [e.minX, e.maxX]) for (const y of [e.minY, e.maxY]) for (const z of [e.minZ, e.maxZ]) {
+      const c = this.local(x, y, z); c.z *= this.exag; c.sub(target);
+      d = Math.max(d, c.dot(dir) + Math.max(Math.abs(c.dot(right)) / tw, Math.abs(c.dot(up)) / t));
+    }
+    return d;
+  }
+
+  /** Nearest and farthest ground drawn: close enough to look at one sample, far enough to see everything from a distance. */
+  private setDepth() {
+    const e = state.extent();
+    if (!e || !this.controls) return;
+    const full = Math.max(e.maxX - e.minX, e.maxY - e.minY, (e.maxZ - e.minZ) * this.exag, 50), d = this.camera.position.distanceTo(this.controls.target);
+    const near = Math.max(0.1, Math.min(full / 2000, d / 100)), far = Math.max(full * 20, d * 3);
+    if (Math.abs(near / this.camera.near - 1) < 0.02 && Math.abs(far / this.camera.far - 1) < 0.02) return;
+    this.camera.near = near; this.camera.far = far;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private rayAt(clientX: number, clientY: number): THREE.Raycaster {
+    const r = this.renderer!.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), this.camera);
+    return ray;
+  }
+
+  /** The hole, block or solid under the pointer, or else the point as deep as the middle of the view. */
+  private under(clientX: number, clientY: number): THREE.Vector3 {
+    const ray = this.rayAt(clientX, clientY), { origin: o, direction: d } = ray.ray, t = this.controls!.target;
+    const kept = (p: THREE.Vector3) => this.clipPlanes.every((q) => q.distanceToPoint(p) >= -0.05);
+    const seen = [this.tubeMesh, ...this.userGroup.children.filter((c) => c.userData.solid)].filter((x): x is THREE.Mesh => !!x);
+    let k = ray.intersectObjects(seen, false).find((q) => kept(q.point))?.distance ?? Infinity;
+    // Blocks: walk along the ray through the model, which is much quicker than testing each block.
+    const m = state.activeModel(), g = m?.result?.grid;
+    if (m?.visible && g) {
+      const colour = blockColour(m), waste = m.kind === 'grade' && !this.band() && !this.clipCorridor ? state.materials(m.meta!.field).breaks[0] : -Infinity, shown = (v: number) => v >= waste && colour(v) !== null;
+      const step = Math.max(Math.min(g.dx, g.dy, g.dz * this.exag) * 0.7, 0.2), box = new THREE.Vector3(g.nx * g.dx, g.ny * g.dy, g.nz * g.dz * this.exag).length(), start = Math.max(0, o.distanceTo(this.local(g.ox, g.oy, g.oz)) - box * 1.5), end = Math.min(k, start + box * 4), p = new THREE.Vector3();
+      for (let q = start, n = 0; q < end && n < 6000; q += step, n++) {
+        p.copy(o).addScaledVector(d, q);
+        if (kept(p) && gradeAt(m, p.x + this.origin.x, p.y + this.origin.y, p.z / this.exag + this.origin.z, shown) !== null) { k = q; break; }
+      }
+    }
+    if (!Number.isFinite(k)) { const f = t.clone().sub(this.camera.position); k = f.lengthSq() / Math.max(1e-6, f.dot(d)); }
+    return o.clone().addScaledVector(d, k);
+  }
+
+  /** Scroll towards or away from what is under the pointer. */
+  private onWheel(e: WheelEvent) {
+    if (!this.controls) return;
+    e.preventDefault(); e.stopPropagation();
+    this.tween = null;
+    const w = this.wheelAt, now = performance.now();
+    if (!w || now - w.at > 400 || Math.hypot(w.x - e.clientX, w.y - e.clientY) > 6) this.wheelAt = { x: e.clientX, y: e.clientY, at: now, p: this.under(e.clientX, e.clientY) };
+    const at = this.wheelAt!; at.at = now;
+    const by = Math.max(-240, Math.min(240, e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 240 : 1) * (e.ctrlKey ? 6 : 1))), f = Math.exp(by * 0.0016);
+    const ext = state.extent(), full = ext ? Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY, 50) : 1000, t = this.controls.target, d = this.camera.position.distanceTo(t);
+    if ((f > 1 && d > full * 12) || (f < 1 && d < 0.5)) return;
+    for (const v of [this.camera.position, t]) v.sub(at.p).multiplyScalar(f).add(at.p);
+    this.controls.update();
+    this.needsRender = true;
+  }
 
   private step() {
     const w = this.tween!, k = Math.min(1, (performance.now() - w.at) / 380), e = 1 - (1 - k) ** 3;
@@ -847,13 +940,18 @@ export class ThreeView {
     state.setTargets(b.add ? [...state.targets, ...ids.filter((t) => 'id' in t && !state.isTarget('hole', t.id))] : ids);
   }
 
-  /** Turn the model by a drag on the cube: its near side follows the pointer. */
-  private spin(dx: number, dy: number, k = 0.015) {
+  /** Turn the model by a drag: its near side follows the pointer. `about` stays where it is on screen. */
+  private spin(dx: number, dy: number, k = 0.015, about: THREE.Vector3 | null = null) {
     if (!this.controls) return;
     this.tween = null;
     const t = this.controls.target, o = this.camera.position.clone().sub(t), r = o.length();
     const turn = Math.atan2(o.y, o.x) - dx * k, tilt = Math.min(Math.PI - 0.001, Math.max(0.001, Math.acos(o.z / r) - dy * k));
-    this.camera.position.set(t.x + r * Math.sin(tilt) * Math.cos(turn), t.y + r * Math.sin(tilt) * Math.sin(turn), t.z + r * Math.cos(tilt));
+    const to = new THREE.Vector3(Math.sin(tilt) * Math.cos(turn), Math.sin(tilt) * Math.sin(turn), Math.cos(tilt));
+    if (about) { // the same turn, first about the upright, then about the level line across the view
+      const a0 = Math.atan2(o.y, o.x), z = new THREE.Vector3(0, 0, 1), side = new THREE.Vector3(-Math.sin(turn), Math.cos(turn), 0), by = new THREE.Quaternion().setFromAxisAngle(side, tilt - Math.acos(o.z / r)).multiply(new THREE.Quaternion().setFromAxisAngle(z, turn - a0));
+      t.sub(about).applyQuaternion(by).add(about);
+    }
+    this.camera.position.copy(t).addScaledVector(to, r);
     this.controls.update();
     this.needsRender = true;
   }
@@ -867,9 +965,7 @@ export class ThreeView {
   /** Pointer position on the picked level, or on the ground surface when all levels are shown. */
   private track(e: PointerEvent) {
     if (!this.renderer) return;
-    const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
-    const o = ray.ray.origin, d = ray.ray.direction;
+    const ray = this.rayAt(e.clientX, e.clientY), o = ray.ray.origin, d = ray.ray.direction;
     const at = (k: number) => ({ x: o.x + d.x * k + this.origin.x, y: o.y + d.y * k + this.origin.y, z: (o.z + d.z * k) / this.exag + this.origin.z });
     const hit = (z: number) => ((z - this.origin.z) * this.exag - o.z) / d.z;
     if (Math.abs(d.z) < 1e-6) { cursor.set(null); return; }
@@ -890,64 +986,74 @@ export class ThreeView {
   }
 
   /** No hole under the pointer: try the model, and show the block that was clicked. */
-  private pickBlock(ray: THREE.Raycaster, px: number, py: number, add: boolean) {
-    this.infoEl.classList.add('hidden');
-    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint);
-    const first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= -0.05));
-    const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen);
+  private pickBlock(ray: THREE.Raycaster, add: boolean) {
+    this.hideInfo();
+    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth');
+    // Each thing is cut by its own planes: blocks of a section are kept whole.
+    const first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => (((q.object as THREE.Mesh).material as THREE.Material).clippingPlanes ?? []).every((p) => p.distanceToPoint(q.point) >= -0.05));
+    const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen.filter((c) => !c.userData.faint)) ?? first(seen.filter((c) => c.userData.faint)); // the ore that is seen, not the glassy waste in front of it
     if (solid && (!hit || solid.distance <= hit.distance)) { state.pick({ kind: 'layer', id: solid.object.userData.solid }, add); return; }
     if (add) return;
     if (!hit || !m?.result || !m.meta) { state.setTargets([]); return; }
     state.pick({ kind: 'model', id: m.id });
     const q = hit.point.clone().addScaledVector(ray.ray.direction, m.result.grid.dz * 0.05);
-    const x = q.x + this.origin.x, y = q.y + this.origin.y, z = q.z / this.exag + this.origin.z, v = gradeAt(m, x, y, z);
-    const lines: Node[] = [h('b', null, m.name)];
-    if (v !== null) {
-      const mat = m.kind === 'grade' ? state.materials(m.meta.field) : null;
-      lines.push(h('div', null, mat ? `${mat.names[classOf(mat.breaks, v)]}, ${v.toFixed(3)} ${m.meta.unit}` : m.result.categories[v] ?? ''));
+    const x = q.x + this.origin.x, y = q.y + this.origin.y, z = q.z / this.exag + this.origin.z;
+    // Everything the model holds in this block, the column on screen first.
+    const rows: InfoRow[] = [];
+    for (const a of [...m.attrs].sort((p, r) => Number(r.meta.field === m.meta!.field) - Number(p.meta.field === m.meta!.field))) {
+      const v = gradeAt({ ...m, kind: a.kind, result: a.result, meta: a.meta }, x, y, z);
+      if (v === null) continue;
+      const mat: ReturnType<typeof state.materials> | null = a.kind === 'grade' && a.meta.field === m.meta.field ? state.materials(a.meta.field) : null, i = mat ? classOf(mat.breaks, v) : 0;
+      if (a.kind === 'geology') { const c = a.result.categories[v]; rows.push([a.meta.label, c, state.project!.style.categoryColors[a.meta.field]?.[c]]); }
+      else rows.push([a.meta.label, `${+v.toPrecision(4)}${mat ? `, ${mat.names[i]}` : ''}`, mat?.colors[i]]);
     }
-    lines.push(h('div', null, `X ${x.toFixed(1)}  Y ${y.toFixed(1)}  Z ${z.toFixed(1)}`));
-    this.infoEl.replaceChildren(...lines);
-    this.infoEl.style.left = `${px + 12}px`;
-    this.infoEl.style.top = `${py + 12}px`;
+    if (m.density) { const d = gradeAt({ ...m, kind: 'grade', result: { ...m.result, values: m.density } }, x, y, z); if (d !== null) rows.push(['Density', String(+d.toPrecision(4))]); }
+    this.showInfo(m.name, `X ${x.toFixed(1)}   Y ${y.toFixed(1)}   Z ${z.toFixed(1)}`, rows, hit.point);
+  }
+
+  /** The box with details of what was clicked. It stays with that point while the view moves. */
+  private showInfo(title: string, sub: string, rows: InfoRow[], at: THREE.Vector3) {
+    const most = 14;
+    this.infoEl.replaceChildren(
+      h('div', { class: 'pick-head' }, h('b', null, title), h('button', { class: 'icon-btn', 'aria-label': 'Close details', onclick: () => this.hideInfo() }, icon('close', 12))),
+      h('div', { class: 'hint' }, sub),
+      h('dl', null, ...rows.slice(0, most).flatMap(([k, v, c]) => [h('dt', null, k), h('dd', null, c ? h('span', { class: 'swatch', style: `background:${c}` }) : null, v)])),
+      rows.length > most ? h('div', { class: 'hint' }, `and ${rows.length - most} more`) : '');
+    this.infoAt = at.clone();
     this.infoEl.classList.remove('hidden');
+    this.placeInfo();
+  }
+  private hideInfo() { this.infoAt = null; this.infoEl.classList.add('hidden'); }
+  private placeInfo() {
+    if (!this.infoAt) return;
+    const W = this.host.clientWidth, H = this.host.clientHeight, v = this.infoAt.clone().project(this.camera), x = ((v.x + 1) / 2) * W, y = ((1 - v.y) / 2) * H;
+    const off = v.z > 1 || x < 0 || y < 0 || x > W || y > H;
+    this.infoEl.classList.toggle('hidden', off);
+    if (off) return;
+    const w = this.infoEl.offsetWidth, q = this.infoEl.offsetHeight;
+    this.infoEl.style.left = `${x + 14 + w > W - 8 ? Math.max(8, x - 14 - w) : x + 14}px`;
+    this.infoEl.style.top = `${Math.max(8, Math.min(H - q - 8, y + 14))}px`;
   }
 
   private pick(e: PointerEvent) {
     if (!this.renderer) return;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, this.camera);
+    const ray = this.rayAt(e.clientX, e.clientY);
     const hits = (this.tubeMesh ? ray.intersectObject(this.tubeMesh, false) : []).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
-    if (!hits.length || hits[0].faceIndex === undefined || hits[0].faceIndex === null) {
-      this.pickBlock(ray, e.clientX - rect.left, e.clientY - rect.top, e.shiftKey);
-      return;
-    }
-    const seg = this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))];
-    if (!seg) return;
+    const seg = hits.length && typeof hits[0].faceIndex === 'number' ? this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))] : null;
+    if (!seg) { this.pickBlock(ray, e.shiftKey); return; }
     state.pick({ kind: 'hole', id: seg.holeId }, e.shiftKey);
-    const row = seg.row;
-    const lines: Node[] = [h('b', null, seg.holeId)];
-    if (row) {
-      lines.push(h('div', null, `${row.from}–${row.to} m`));
-      for (const t of state.project?.tables ?? []) {
-        const rows = state.byHole.get(t.id)?.get(seg.holeId) ?? [];
-        const mid = (row.from + row.to) / 2;
-        const hit = rows.find((r) => r.from <= mid && r.to >= mid);
-        if (!hit) continue;
-        for (const c of t.columns) {
-          const v = hit.values[c.name];
-          if (v === null || v === undefined) continue;
-          const nv = toNumber(v);
-          lines.push(h('div', null, `${c.name}: ${c.kind === 'numeric' && nv !== null ? nv : v}${c.unit ? ' ' + c.unit : ''}`));
-        }
+    const row = seg.row, rows: InfoRow[] = [], p = hits[0].point;
+    if (row) for (const t of state.project?.tables ?? []) {
+      const mid = (row.from + row.to) / 2, hit = (state.byHole.get(t.id)?.get(seg.holeId) ?? []).find((r) => r.from <= mid && r.to >= mid);
+      if (!hit) continue;
+      for (const c of t.columns) {
+        const v = hit.values[c.name], ref = fieldRef(t.id, c.name);
+        if (v === null || v === undefined || v === '') continue;
+        const nv = c.kind === 'numeric' ? toNumber(v) : null, rgb = ref === state.holeField || c.kind === 'categorical' ? state.colorOf(ref, v) : null, line: InfoRow = [c.name, `${nv ?? v}${c.unit ? ` ${c.unit}` : ''}`, rgb ? rgbToHex(rgb) : undefined];
+        if (ref === state.holeField) rows.unshift(line); else rows.push(line);
       }
     }
-    this.infoEl.replaceChildren(...lines);
-    this.infoEl.style.left = `${e.clientX - rect.left + 12}px`;
-    this.infoEl.style.top = `${e.clientY - rect.top + 12}px`;
-    this.infoEl.classList.remove('hidden');
+    this.showInfo(seg.holeId, row ? `${row.from} to ${row.to} m down the hole, Z ${(p.z / this.exag + this.origin.z).toFixed(1)}` : '', rows, p);
   }
 
   screenshot() {
@@ -971,6 +1077,9 @@ export class ThreeView {
     return out;
   }
 }
+
+/** Ground at the usual opacity lets the holes and blocks under it show; only at 100% is it solid. */
+const seeThrough = (o: number) => o ** 5;
 
 export function niceStep(raw: number): number {
   const p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-9))));

@@ -151,7 +151,7 @@ const modelLook = (p: Parameters<typeof three.modelLook>[0]) => { three.modelLoo
 
 /** The window for adding data; `layer` is the user's layer it goes into. */
 const addData = (layer: string | null = null) => { state.into = layer; openImport(undefined, false, !!layer); };
-// Each tab is one kind of work, and each tool has one home. Only Volumes and Query are in more than one, because they serve several.
+// Each tab is one kind of work, and each tool has one home. Query also measures solids, so it is in Solids too.
 /** Everything in one block model. */
 const volumes = { ...dataTool('models', 'Volumes', 'Volume and grade of every material and rock type in one model, for a bench or for all of them.', 'table'), off: () => (state.builtModels().length ? null : 'Open or build a block model first.') };
 const ribbon = new Ribbon([
@@ -249,8 +249,8 @@ const ribbon = new Ribbon([
     { label: 'Block models', tools: [
       { id: 'blocks', label: 'Open model', what: 'Open a block model saved as .csv, with all its data. Leapfrog, Datamine, Surpac and Vulcan can all save one.', icon: 'reserve', run: () => { state.into = null; void openBlockImport(); } },
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
+      volumes,
     ] },
-    { label: 'Volume and tonnes', tools: [volumes, queryTool] },
   ] },
   { id: 'mine', label: 'Mine', groups: [ // in the order the work is done
     { label: 'Plan drilling', tools: [
@@ -261,7 +261,6 @@ const ribbon = new Ribbon([
     { label: 'Drill', tools: [
       { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => addData() },
     ] },
-    { label: 'Volume and tonnes', tools: [volumes, queryTool] },
   ] },
   { id: 'layout', label: 'Layout', groups: [
     { label: 'Page', tools: [
@@ -586,14 +585,17 @@ function logoSvg(): SVGSVGElement {
 
 // ---------- Wiring ----------
 let asking: Project | null = null;
-let placed = false; // there is something to look at
+let covered: ReturnType<typeof state.extent> = null; // ground there is something to look at
 for (const e of ['model', 'layers'] as const) state.on(e, () => {
-  const was = placed;
-  placed = !!state.extent();
-  if (placed && !was && state.project) { state.startLevel(); requestAnimationFrame(() => { plan.fit(); three.reframe(); }); } // the first data in an empty project
+  const was = covered, now = covered = state.extent();
+  if (!state.project || !now || JSON.stringify(was) === JSON.stringify(now)) return;
+  if (!was) state.startLevel(); // the first data in an empty project
+  // What was just added must be on screen; when ground is only taken away, the view stays.
+  const w = was && Math.max(was.maxX - was.minX, was.maxY - was.minY) * 0.05, grown = !was || now.minX < was.minX - w! || now.maxX > was.maxX + w! || now.minY < was.minY - w! || now.maxY > was.maxY + w!;
+  requestAnimationFrame(() => { if (grown) plan.fit(); three.reframe(grown); });
 });
 state.on('project', () => {
-  placed = !!state.extent();
+  covered = state.extent();
   if (state.project !== asking) { asking = state.project; dropQuestions(); }
   const has = !!state.project;
   document.body.classList.toggle('has-project', has);
