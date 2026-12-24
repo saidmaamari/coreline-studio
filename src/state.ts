@@ -1,17 +1,19 @@
 import { orientAll, type OrientedStructure } from './core/structures';
-import { demSample, projectDem } from './core/layers';
+import { arrange, layerWith, putIn, setIdOf, type DataKey } from './core/arrange';
+import { gridBox } from './core/grid';
+import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type Team, type ToolKey } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type HoleSet, type Layer, type ToolKey } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
-import { saveProject, storageMode } from './store/db';
+import { emptyProject, newId, saveProject, storageMode } from './store/db';
 import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { scopeOf, type Scope } from './core/inside';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange';
 
 export interface SectionDef {
   cx: number;
@@ -40,9 +42,9 @@ export interface ModelEntry {
   meta: ModelMeta | null;
   settings: unknown; // owned by the model panel
   summary: string;
-  /** The reserve model came from exploration; the grade control model from the mine's own holes. One of each. */
+  /** Only in projects from before the user chose freely what to compare: which side this model was on. */
   role?: 'reserve' | 'gc';
-  /** Read from a file (e.g. the reserve model) instead of built here. */
+  /** Read from a file instead of built here. */
   imported?: boolean;
   /** Density per block, when the file has it. */
   density?: Float32Array | null;
@@ -52,6 +54,8 @@ export interface ModelEntry {
 
 export interface ModelMeta {
   field: FieldRef;
+  /** The model's own column, when it is seen with the classes and colours of another one. */
+  own?: FieldRef;
   label: string;
   unit: string;
   sg: number;
@@ -68,7 +72,7 @@ export interface FieldInfo {
 }
 
 /** The last thing clicked: what the Delete key removes. */
-export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'area' | 'planned' | 'layer' | 'model'; id: string };
+export type Target = { kind: 'section' | 'structures' | 'allPlanned' } | { kind: 'hole' | 'set' | 'area' | 'planned' | 'layer' | 'model'; id: string };
 
 /** Cut-offs people commonly start from. Only a start: every project sets its own. */
 const USUAL_CUTS: Record<string, { unit: string; cuts: number[] }> = {
@@ -76,6 +80,8 @@ const USUAL_CUTS: Record<string, { unit: string; cuts: number[] }> = {
   zn: { unit: '%', cuts: [2, 4, 8] }, pb: { unit: '%', cuts: [1, 3, 6] }, ni: { unit: '%', cuts: [0.4, 0.8, 1.2] }, fe: { unit: '%', cuts: [30, 45, 55] },
 };
 const NO_ROWS: IntervalTable = { id: 'model', name: 'Block model', role: 'other', columns: [], rows: [] };
+
+const BLANK_NAME = 'Untitled project';
 
 class AppState {
   /** Everything selected; the last one leads. */
@@ -94,10 +100,14 @@ class AppState {
   level: LevelDef = { rl: 0, thickness: 10 };
   /** What drill holes show while a model is on screen (default: hidden). */
   holesWithModel: HolesWithModel = 'off';
-  /** Drill holes switched on, for each team. */
-  shownTeams: Record<Team, boolean> = { exp: true, gc: true };
-  /** Holes of each team, by name. */
-  private teams = new Map<string, Team>();
+  /** Datasets of drill holes that are switched off. */
+  hiddenSets = new Set<string>();
+  /** Dataset of each hole, by hole name. */
+  private sets = new Map<string, string>();
+  /** Datasets drilled so close together that names and collars need less room. */
+  private close = new Set<string>();
+  /** Layer that files opened now go into, unless the user picks another. */
+  into: string | null = null;
   showPlanned = true;
   /** Open tool on the right, or none. */
   tool: ToolKey | null = null;
@@ -110,8 +120,8 @@ class AppState {
   compare: CompareSetup = { a: null, b: null, field: null, area: '*', tonnes: false };
   /** Hole log and Data show only what is inside this area; null = everything. */
   inArea: string | null = null;
-  /** Hole log and Data show only one team's holes; null = both. */
-  inTeam: Team | null = null;
+  /** Hole log and Data show only one dataset of holes; null = all. */
+  inSet: string | null = null;
   private scoped: { key: string; scope: Scope } | null = null;
   selectedPlanned: string | null = null;
   selectedHole: string | null = null;
@@ -134,7 +144,7 @@ class AppState {
   }
 
   emit(evt: AppEvent) {
-    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures' || evt === 'mine') && this.project) this.touch();
+    if ((evt === 'model' || evt === 'view' || evt === 'layers' || evt === 'structures' || evt === 'mine' || evt === 'arrange') && this.project) this.touch();
     this.listeners.get(evt)?.forEach((fn) => {
       try {
         fn();
@@ -186,34 +196,49 @@ class AppState {
   }
 
   /** Holes and models are separate layers: showing one never hides the other. */
-  holesVisible(): boolean { return (this.shownTeams.exp && this.teamCount('exp') > 0) || (this.shownTeams.gc && this.teamCount('gc') > 0); }
-  teamOf(holeId: string): Team { return this.teams.get(holeId) ?? 'exp'; }
-  holeShown(holeId: string): boolean { return this.shownTeams[this.teamOf(holeId)]; }
-  teamCount(t: Team): number { let n = 0; for (const x of this.teams.values()) if (x === t) n++; return n; }
+  holesVisible(): boolean { return this.holeSets.some((q) => !this.hiddenSets.has(q.id) && this.setCount(q.id) > 0); }
+  get holeSets(): HoleSet[] { return this.project?.holeSets ?? []; }
+  setOf(holeId: string): string { return this.sets.get(holeId) ?? ''; }
+  holeShown(holeId: string): boolean { return !this.hiddenSets.has(this.setOf(holeId)); }
+  setCount(id: string): number { let n = 0; for (const x of this.sets.values()) if (x === id) n++; return n; }
+  /** Hole in a dataset with only a few metres between holes. */
+  isClose(c: Collar): boolean { return this.close.has(setIdOf(c)); }
+  get closeSets(): string[] { return [...this.close]; }
   /** Collars drawn in the views. */
-  shownCollars(): Collar[] { return (this.project?.collars ?? []).filter((c) => this.shownTeams[c.team ?? 'exp']); }
+  shownCollars(): Collar[] { return (this.project?.collars ?? []).filter((c) => !this.hiddenSets.has(setIdOf(c))); }
 
-  setHolesShown(on: boolean, team?: Team) {
-    if (team) this.shownTeams[team] = on; else this.shownTeams = { exp: on, gc: on };
+  setHolesShown(on: boolean, set?: string) {
+    if (set) { if (on) this.hiddenSets.delete(set); else this.hiddenSets.add(set); } else this.hiddenSets = new Set(on ? [] : this.holeSets.map((q) => q.id));
     this.emit('view'); this.emit('style');
   }
 
-  reserveModel(): ModelEntry | null { return this.models.find((m) => m.role === 'reserve') ?? null; }
-  gcModel(): ModelEntry | null { return this.models.find((m) => m.role === 'gc') ?? null; }
-  /** Make this the reserve or grade control model; the one that was becomes an ordinary model. */
-  setRole(id: string, role: ModelEntry['role']) {
-    const m = this.models.find((x) => x.id === id);
-    if (role) for (const old of this.models) if (old.role === role && old !== m) {
-      old.role = undefined;
-      if (old.name !== m?.name) continue;
-      // Two models under one name could not be told apart in the lists.
-      const base = `Earlier ${old.name.charAt(0).toLowerCase()}${old.name.slice(1)}`; let n = 1, name = base;
-      while (this.models.some((x) => x.name === name)) name = `${base} ${++n}`;
-      old.name = name;
-    }
-    if (m) m.role = role;
-    this.compare.a = this.compare.b = null; // compare the two roles again
-    this.emit('model');
+  // ---------- The user's own layers ----------
+  get layers(): Layer[] { return this.project?.layers ?? []; }
+  layerOf(key: DataKey): Layer | null { return layerWith(this.layers, key); }
+  /** Name for a new layer that no other has. */
+  freeLayerName(base = 'New layer'): string { let name = base, n = 2; while (this.layers.some((l) => l.name === name)) name = `${base} ${n++}`; return name; }
+  addLayer(name: string): Layer | null {
+    if (!this.project) return null;
+    const l: Layer = { id: newId(), name, items: [] };
+    (this.project.layers ??= []).push(l);
+    this.emit('arrange');
+    return l;
+  }
+  /** Put datasets in a layer, or in none. */
+  putIn(keys: DataKey[], layerId: string | null) {
+    if (!this.project) return;
+    putIn((this.project.layers ??= []), keys, layerId);
+    this.emit('arrange');
+  }
+
+  /** A project with nothing in it. It is only stored once there is something to keep. */
+  startEmpty() { this.setProject(emptyProject(BLANK_NAME), true); }
+  private blank = false;
+  /** Still as it was opened: nothing added, nothing named. */
+  get untouched(): boolean {
+    const p = this.project;
+    if (!this.blank || !p) return false;
+    return this.blank = p.name === BLANK_NAME && !p.crs && !p.settings && !p.benching && !p.structures && !p.qc && !this.models.length && [p.collars, p.surveys, p.tables, p.layers, p.holeSets, p.mapLayers, p.areas, p.planned, p.layouts].every((l) => !l?.length);
   }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
@@ -266,9 +291,9 @@ class AppState {
     if (this.scoped?.key !== key) this.scoped = { key, scope: scopeOf(a, this.paths) };
     return this.scoped.scope;
   }
-  setInTeam(t: Team | null) { this.inTeam = t; this.emit('scope'); }
-  /** Left in by the team choice of Hole log and Data. */
-  ofTeam(holeId: string): boolean { return !this.inTeam || this.teamOf(holeId) === this.inTeam; }
+  setInSet(id: string | null) { this.inSet = id; this.emit('scope'); }
+  /** Left in by the choice of holes in Hole log and Data. */
+  inShownSet(holeId: string): boolean { return !this.inSet || this.setOf(holeId) === this.inSet; }
   setInArea(id: string | null) { this.inArea = id; this.touch(); this.emit('scope'); }
 
   get planned(): PlannedHole[] { return this.project?.planned ?? []; }
@@ -287,7 +312,7 @@ class AppState {
     for (const m of this.models) if (m.result) { const g = m.result.grid; lo = Math.min(lo, g.oz - g.dz / 2); hi = Math.max(hi, g.oz + (g.nz - 0.5) * g.dz); }
     if (hi > lo) return { lo, hi };
     const e = this.extent();
-    return e ? { lo: e.minZ, hi: e.maxZ } : { lo: 0, hi: 1 };
+    return !e ? { lo: 0, hi: 1 } : e.maxZ > e.minZ ? { lo: e.minZ, hi: e.maxZ } : { lo: e.minZ - 1, hi: e.minZ + 1 };
   }
 
   /** Elevation maps are cut at, or null to look down on the top of the model. */
@@ -322,7 +347,7 @@ class AppState {
   resetView() {
     this.cut.on = false;
     this.hiddenClasses.clear();
-    this.showPlanned = true; this.shownTeams = { exp: true, gc: true };
+    this.showPlanned = true; this.hiddenSets.clear();
     for (const a of this.areas) a.hidden = false;
     for (const l of this.mapLayers) { l.visible = true; if (l.kind === 'lines') l.hiddenGroups = []; }
     this.setTargets([]);
@@ -393,7 +418,9 @@ class AppState {
     this.emit('style');
   }
 
-  setProject(p: Project | null) {
+  setProject(p: Project | null, blank = false) {
+    this.blank = blank;
+    const grouped = !!p?.layers; // else it was saved before layers were the user's own
     this.project = p;
     this.models = [];
     this.activeModelId = null;
@@ -405,7 +432,7 @@ class AppState {
     const prefer = fields.find((f) => f.kind === 'numeric') ?? fields[0];
     this.displayField = prefer?.ref ?? null;
     this.secondary = null;
-    this.shownTeams = { exp: true, gc: true };
+    this.hiddenSets = new Set();
     this.showStructures = false;
     this.hiddenStructureTypes.clear();
     this.selectedPlanned = null;
@@ -415,7 +442,8 @@ class AppState {
     this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
     this.compare = { a: null, b: null, field: null, area: '*', tonnes: false };
     this.inArea = p?.ui?.inArea ?? null;
-    this.inTeam = null;
+    this.inSet = null;
+    this.into = null;
     if (p) this.ensureStyles();
     if (p) {
       // Restore saved models and view settings
@@ -423,11 +451,6 @@ class AppState {
       const known = new Set(this.fields().map((f) => f.ref));
       this.models = ((p.models ?? []) as ModelEntry[]).filter(Boolean).map((m) => { reopen(m); m.attrs = m.attrs.filter((a) => isModelOnly(a.meta.field) || known.has(a.meta.field)); useAttr(m, m.shown); return m; }).filter((m) => m.attrs.length);
       for (const m of this.models) this.colourAttrs(m);
-      if (!this.models.some((m) => m.role)) { // projects from before models had a role
-        const r = this.models.find((m) => m.imported), g = this.models.find((m) => !m.imported && /grade control/i.test(m.name));
-        if (r) r.role = 'reserve';
-        if (g) g.role = 'gc';
-      }
       const ui = p.ui ?? {};
       this.activeModelId = this.models.some((m) => m.id === ui.activeModelId) ? ui.activeModelId ?? null : this.models[0]?.id ?? null;
       this.displayField = fieldOk(ui.displayField) ?? this.displayField;
@@ -436,26 +459,35 @@ class AppState {
       if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
       if (ui.tool !== undefined) this.tool = (ui.tool as string) === 'layout' ? null : ui.tool; // 'layout' was a tool before it had its own tab
       if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
-      this.shownTeams = { exp: ui.showHoles ?? true, gc: ui.showGcHoles ?? true };
+      if (!grouped) { // the two models it compared by itself stay the two that are compared
+        const side = (r: ModelEntry['role']) => this.models.find((m) => m.role === r)?.id ?? null;
+        this.compare.a ??= side('reserve'); this.compare.b ??= side('gc');
+      }
+      this.hiddenSets = new Set(ui.hiddenSets ?? [...(ui.showHoles === false ? ['exp'] : []), ...(ui.showGcHoles === false ? ['gc'] : [])]);
       this.showStructures = ui.showStructures ?? false;
       this.hiddenStructureTypes = new Set(ui.hiddenStructures ?? []);
     }
-    const e = this.extent();
-    const g0 = this.models[0]?.result?.grid;
-    const mid = g0 ? g0.oz + (g0.nz * g0.dz) / 2 : e ? e.maxZ * 0.6 + e.minZ * 0.4 : 0;
-    const fl = flitchHeight(this.benching), lo = flitchFloor(this.benching, mid);
     this.picked = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : null;
-    const sl = this.picked ?? { lo, hi: lo + fl };
-    this.level = { rl: sl.hi - Math.min(sl.hi - sl.lo, fl) / 2, thickness: sl.hi - sl.lo };
+    this.startLevel();
     this.initIntercept();
     this.emit('project');
     this.emit('model');
     this.emit('section');
   }
 
+  /** The level that flat views open at: the picked one, else one in the middle of the data. */
+  startLevel() {
+    const e = this.extent(), g0 = this.models[0]?.result?.grid;
+    const mid = g0 ? g0.oz + (g0.nz * g0.dz) / 2 : e ? e.maxZ * 0.6 + e.minZ * 0.4 : 0;
+    const fl = flitchHeight(this.benching), lo = flitchFloor(this.benching, mid), sl = this.picked ?? { lo, hi: lo + fl };
+    this.level = { rl: sl.hi - Math.min(sl.hi - sl.lo, fl) / 2, thickness: sl.hi - sl.lo };
+  }
+
   rebuild() {
     const p = this.project;
-    this.teams = new Map((p?.collars ?? []).map((c) => [c.holeId, c.team ?? 'exp']));
+    if (p) arrange(p);
+    this.sets = new Map((p?.collars ?? []).map((c) => [c.holeId, setIdOf(c)]));
+    this.close = new Set(this.holeSets.filter((q) => this.setCount(q.id) > 1 && this.holeSpacing(q.id) < 20).map((q) => q.id));
     this.paths = p ? desurveyAll(p.collars, p.surveys) : new Map();
     this.oriented = null;
     this.scoped = null;
@@ -475,7 +507,7 @@ class AppState {
 
   /** Autosave (debounced): data, styles, models and view settings go to this browser's storage. */
   touch() {
-    if (!this.project) return;
+    if (!this.project || this.untouched) return;
     clearTimeout(this.saveTimer);
     const p = this.project;
     if (this.saveStatus !== 'saving') { this.saveStatus = 'saving'; this.emit('save'); }
@@ -506,7 +538,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, showHoles: this.shownTeams.exp, showGcHoles: this.shownTeams.gc, showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
@@ -617,8 +649,9 @@ class AppState {
     return m;
   }
 
+  /** Ground the project covers: its drill holes, or without any, everything else in it. */
   extent(): { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | null {
-    if (this.paths.size === 0) return null;
+    if (this.paths.size === 0) return this.otherExtent();
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of this.paths.values()) {
       for (let i = 0; i < p.md.length; i++) {
@@ -629,6 +662,20 @@ class AppState {
       }
     }
     return { minX, maxX, minY, maxY, minZ, maxZ };
+  }
+
+  private otherExtent() {
+    const x: number[] = [], y: number[] = [], z: number[] = [];
+    const box = (b: [number, number, number, number]) => { x.push(b[0], b[2]); y.push(b[1], b[3]); };
+    for (const m of this.models) { const g = m.result?.grid; if (g) { box(gridBox(g)); z.push(g.oz - g.dz / 2, g.oz + (g.nz - 0.5) * g.dz); } }
+    for (const l of this.mapLayers) { box(layerBounds(l)); if (l.kind === 'dem') z.push(l.zmin, l.zmax); else if (l.kind === 'lines' && !l.draped) z.push(l.bbox[2], l.bbox[5]); }
+    for (const a of this.areas) { for (const q of a.outline) { x.push(q[0]); y.push(q[1]); } for (const v of [a.lo, a.hi]) if (v !== undefined) z.push(v); }
+    for (const q of this.planned) { x.push(q.x); y.push(q.y); z.push(q.z, q.z - q.depth); }
+    const ok = (l: number[]) => l.filter(Number.isFinite), X = ok(x), Y = ok(y), Z = ok(z);
+    if (!X.length || !Y.length) return null;
+    if (!Z.length) Z.push(0);
+    const least = (l: number[]) => l.reduce((a, b) => Math.min(a, b)), most = (l: number[]) => l.reduce((a, b) => Math.max(a, b));
+    return { minX: least(X), maxX: most(X), minY: least(Y), maxY: most(Y), minZ: least(Z), maxZ: most(Z) };
   }
 
   /** A sensible starting section (used when drawing / "section through hole"); never applied automatically. */
@@ -647,8 +694,8 @@ class AppState {
   }
 
   /** Median nearest-neighbour collar spacing. */
-  holeSpacing(team?: Team): number {
-    const c = (this.project?.collars ?? []).filter((q) => !team || (q.team ?? 'exp') === team);
+  holeSpacing(set?: string): number {
+    const c = (this.project?.collars ?? []).filter((q) => !set || setIdOf(q) === set);
     if (c.length < 2) return 50;
     const d: number[] = [];
     const sample = c.length > 400 ? c.filter((_, i) => i % Math.ceil(c.length / 400) === 0) : c;
@@ -698,10 +745,7 @@ class AppState {
 
   addMapLayer(l: MapLayer) {
     if (!this.project) return;
-    const list = (this.project.mapLayers ??= []);
-    // One DEM drives the topography: a new DEM replaces the old one.
-    if (l.kind === 'dem') this.project.mapLayers = list.filter((x) => x.kind !== 'dem');
-    this.project.mapLayers.push(l);
+    (this.project.mapLayers ??= []).push(l); // several elevation grids can be kept; projectDem picks the ground
     this.emit('layers');
   }
 

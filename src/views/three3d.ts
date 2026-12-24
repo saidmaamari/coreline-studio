@@ -212,6 +212,9 @@ export class ThreeView {
     this.needsRender = true;
   }
 
+  /** Look at the ground again after the first data came into an empty project. */
+  reframe() { this.rebuildAll(true); }
+
   private disposeGroup(g: THREE.Group) {
     g.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -265,7 +268,7 @@ export class ThreeView {
       if (sec) this.holesGroup.add(sec);
     }
     // Collars + labels
-    const list = state.shownCollars(), names = (c: Collar) => state.showLabels && (c.team !== 'gc' || state.teamCount('gc') <= 150 || state.holeSel(c.holeId));
+    const list = state.shownCollars(), names = (c: Collar) => state.showLabels && (!state.isClose(c) || state.setCount(state.setOf(c.holeId)) <= 150 || state.holeSel(c.holeId));
     const cg = new THREE.ConeGeometry(this.radius * 2.2, this.radius * 4, 8);
     cg.rotateX(-Math.PI / 2);
     cg.translate(0, 0, this.radius * 2);
@@ -273,7 +276,7 @@ export class ThreeView {
     const inst = new THREE.InstancedMesh(cg, cm, list.length);
     const mtx = new THREE.Matrix4();
     list.forEach((c, i) => {
-      const q = c.team === 'gc' ? 0.45 : 1; // close-spaced holes get smaller collars
+      const q = state.isClose(c) ? 0.45 : 1; // close-spaced holes get smaller collars
       mtx.makeScale(q, q, q).setPosition(c.x - this.origin.x, c.y - this.origin.y, c.z - this.origin.z);
       inst.setMatrixAt(i, mtx);
       if (names(c)) {
@@ -340,7 +343,7 @@ export class ThreeView {
       const path = state.paths.get(c.holeId);
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
-      const r = this.radius * radiusFactor * (sel ? 1.6 : 1) * (c.team === 'gc' ? 0.5 : 1);
+      const r = this.radius * radiusFactor * (sel ? 1.6 : 1) * (state.isClose(c) ? 0.5 : 1);
       for (const row of state.rowsFor(ref, c.holeId)) {
         const rgb = state.colorOf(ref, row.values[f.column]);
         if (!rgb) continue;

@@ -12,7 +12,7 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
-import type { DemLayer, LinesLayer, Team } from '../core/types';
+import type { Collar, DemLayer, LinesLayer } from '../core/types';
 import { r2 } from '../compare';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
@@ -128,7 +128,7 @@ export class PlanView {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
-      this.map.on('moveend', () => { if (state.showLabels && state.shownTeams.gc && state.teamCount('gc')) { const was = this.gcNames; this.namesFit(); if (was || this.gcNames) this.draw(); } });
+      this.map.on('moveend', () => { if (state.showLabels && state.closeSets.some((q) => !state.hiddenSets.has(q))) { const was = this.closeNames; this.namesFit(); if (was || this.closeNames) this.draw(); } });
       this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
@@ -228,10 +228,14 @@ export class PlanView {
 
   fit() {
     const e = state.extent();
-    if (!this.map || !e) return;
-    if (this.poly) return;
+    if (!this.map || this.poly) return;
     if (!this.mapEl.clientWidth || !this.mapEl.clientHeight) { this.fitted = false; return; }
     this.map.invalidateSize();
+    if (!e) { // nothing in the project yet: an open sheet to look at and draw on
+      if (this.mode === 'geo') this.map.setView(this.toLL(500000, 0), 5); else this.map.fitBounds(L.latLngBounds([0, 0], [1000, 1000]));
+      this.fitted = true;
+      return;
+    }
     const pad = Math.max(20, (e.maxX - e.minX) * 0.05);
     this.map.fitBounds(L.latLngBounds(this.toLL(e.minX - pad, e.minY - pad), this.toLL(e.maxX + pad, e.maxY + pad)));
     this.fitted = true;
@@ -290,7 +294,7 @@ export class PlanView {
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
     for (const c of state.shownCollars()) {
-      const path = state.paths.get(c.holeId), gc = c.team === 'gc';
+      const path = state.paths.get(c.holeId), close = state.isClose(c);
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
       // Trace (projected)
@@ -323,9 +327,9 @@ export class PlanView {
       const col = ref ? state.colorOf(ref, v) : null;
       const m = L.circleMarker(this.toLL(c.x, c.y), {
         renderer: this.renderer,
-        radius: sel ? 8 : gc ? 3.5 : 5,
+        radius: sel ? 8 : close ? 3.5 : 5,
         color: sel ? cssVar('--c-hl') : cssVar('--c-collar-edge'),
-        weight: sel ? 4 : gc ? 0.8 : 1.2,
+        weight: sel ? 4 : close ? 0.8 : 1.2,
         fillColor: col ? rgbToHex(col) : '#9aa4b2',
         fillOpacity: 1,
       });
@@ -343,14 +347,21 @@ export class PlanView {
     }
   }
 
-  /** Which names to write: exploration holes always, grade control holes once they are far enough apart on screen. */
-  private namesFit(): (c: { team?: Team; x: number; y: number }) => boolean {
-    if (!this.map || !this.fitted || !state.teamCount('gc')) return (c) => c.team !== 'gc';
-    const o = state.project!.collars[0], s = state.holeSpacing('gc'), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
-    this.gcNames = px > 55;
-    return (c) => c.team !== 'gc' || (this.gcNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
+  /** Which names to write: wide-spaced holes always, close-spaced ones once they are far enough apart on screen. */
+  private namesFit(): (c: Collar) => boolean {
+    if (!this.map || !this.fitted || !state.closeSets.length) return (c) => !state.isClose(c);
+    const o = state.project!.collars[0], s = this.closest(), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
+    this.closeNames = px > 55;
+    return (c) => !state.isClose(c) || (this.closeNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
   }
-  private gcNames = false;
+  private closeNames = false;
+  private spacing: { of: Collar[]; n: number; m: number } | null = null;
+  /** Smallest usual distance between close-spaced holes; worked out once, as the map asks for it on every move. */
+  private closest(): number {
+    const c = state.project!.collars;
+    if (this.spacing?.of !== c || this.spacing.n !== c.length) this.spacing = { of: c, n: c.length, m: Math.min(...state.closeSets.map((q) => state.holeSpacing(q))) };
+    return this.spacing.m;
+  }
 
   /** Width of one block on screen; 0 before the map has a position. */
   private blockPx(g: GridDef): number {

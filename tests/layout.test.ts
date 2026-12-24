@@ -48,7 +48,7 @@ describe('layout pages', () => {
   });
 
   it('counts the model on the map, even when it is not one of the two compared', () => {
-    const other = { ...state.reserveModel()!, id: 'other', name: 'Third model', role: undefined, visible: true };
+    const other = { ...state.models.find((m) => m.id === 'demo-reserve')!, id: 'other', name: 'Third model', role: undefined, visible: true };
     state.models.push(other);
     state.activeModelId = other.id;
     const l = makeLayout('one'), map = l.items.find((i) => i.type === 'map') as LayoutMap, table = l.items.find((i) => i.type === 'table')!;

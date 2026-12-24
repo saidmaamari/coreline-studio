@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import type { Comparison } from '../compare';
 import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
-import type { LinesLayer, Team } from '../core/types';
+import type { LinesLayer } from '../core/types';
 import { state, type ModelEntry } from '../state';
 import { h } from '../ui/dom';
 import { bindPointer } from '../ui/move';
@@ -78,12 +78,12 @@ export class Compare3D {
   }
   private size = 100;
 
-  /** Holes the model came from: exploration for the reserve model, grade control for the mine's own. */
+  /** The drill holes that are switched on; for a model built here, only those it was built from. */
   private addHoles(to: THREE.Group, m: ModelEntry, clip: THREE.Plane[]) {
-    const team: Team | null = m.role === 'gc' ? 'gc' : m.role === 'reserve' ? 'exp' : null, ref = m.meta!.field, f = state.field(ref), pos: number[] = [], col: number[] = [], c3 = new THREE.Color(), grey = new THREE.Color(cssHex('--c-hole'));
+    const from = (m.settings as { team?: string } | null)?.team, only = from && from !== 'all' ? from : null, ref = m.meta!.own ?? m.meta!.field, f = state.field(ref), pos: number[] = [], col: number[] = [], c3 = new THREE.Color(), grey = new THREE.Color(cssHex('--c-hole'));
     const put = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, q: THREE.Color) => { pos.push(a.x - this.origin.x, a.y - this.origin.y, a.z - this.origin.z, b.x - this.origin.x, b.y - this.origin.y, b.z - this.origin.z); col.push(q.r, q.g, q.b, q.r, q.g, q.b); };
     for (const c of state.project!.collars) {
-      if (team && (c.team ?? 'exp') !== team) continue;
+      if (!state.holeShown(c.holeId) || (only && state.setOf(c.holeId) !== only)) continue;
       const path = state.paths.get(c.holeId);
       if (!path) continue;
       const rows = f?.table.rows.length ? state.rowsFor(ref, c.holeId) : [];

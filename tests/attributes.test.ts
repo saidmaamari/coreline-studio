@@ -20,6 +20,8 @@ let p: Project;
 const reserve = () => state.models.find((m) => m.id === 'demo-reserve')!;
 /** A second model on the same blocks, holding only some of the columns. */
 const second = (...fields: string[]): Entry => adopt({ ...reserve(), id: 'gc', name: 'GC', imported: false, density: null, visible: false, shown: undefined, meta: null, result: null, attrs: reserve().attrs.filter((a) => fields.includes(a.meta.field)).map((a) => ({ ...a, result: { ...a.result, values: a.result.values.slice() } })) });
+/** The user picks both sides in Compare. */
+const versus = (b: Entry) => { state.models.push(b); state.compare.a = 'demo-reserve'; state.compare.b = b.id; };
 const sum = (r: { classes: { volume: number }[] }) => r.classes.reduce((s, c) => s + c.volume, 0);
 
 beforeEach(async () => {
@@ -59,32 +61,50 @@ describe('models with several columns', () => {
 });
 
 describe('comparing like with like', () => {
-  it('offers only columns both models hold', () => {
-    state.models.push(second(CU, LITH));
+  it('offers the columns both models hold first', () => {
+    versus(second(CU, LITH));
     expect(sharedAttrs(reserve(), state.models[1]).filter((s) => s.ok).map((s) => s.field)).toEqual([CU, LITH]);
-    state.compare.field = RQD; // asked for, but only the reserve model has it
     expect(pickPair().field).toBe(CU);
-    expect(compareNow({ field: RQD })).toBe('nothing-shared');
+    expect(pickPair().note).toBeNull();
+    expect(compareNow({ field: 'assays::Nothing' })).toBe('nothing-shared');
   });
   it('counts only the heights both models cover', () => {
     const b = second(CU), g = b.attrs[0].result.grid, n = g.nx * g.ny;
     b.attrs[0].result = { ...b.attrs[0].result, grid: { ...g, oz: g.oz + 10 * g.dz, nz: g.nz - 10 }, values: b.attrs[0].result.values.slice(10 * n) };
-    adopt(b); state.models.push(b);
+    adopt(b); versus(b);
     const c = compareNow();
     if (typeof c === 'string') throw new Error(c);
     expect(c.lo).toBe(g.oz + 9.5 * g.dz);
     expect(c.ore.volume[1]).toBeCloseTo(c.ore.volume[0], 0);
   });
-  it('refuses models with nothing in common, and the same name used for numbers and codes', () => {
-    state.models.push(second(RQD));
-    state.models[1].attrs[0] = { ...state.models[1].attrs[0], kind: 'geology' };
-    expect(compareNow()).toBe('nothing-shared');
+  it('starts with nothing chosen, and never picks for the user', () => {
+    state.models.push(second(CU));
+    expect(compareNow()).toBe('not-chosen');
+    expect([pickPair().a, pickPair().b]).toEqual([null, null]);
+  });
+  it('compares any data with any data, with a note when they are different things', () => {
+    versus(second(LITH));
+    state.compare.field = CU; state.compare.fieldB = LITH;
+    const c = compareNow();
+    if (typeof c === 'string') throw new Error(c);
+    expect(c.kind).toBe('mixed');
+    expect(c.note).toContain('two different things');
+    const side = (i: 0 | 1) => c.rows.filter((r) => r.only === i);
+    expect(side(0).length).toBeGreaterThan(0); expect(side(1).length).toBeGreaterThan(0);
+    for (const i of [0, 1] as const) for (const r of side(i)) { expect(r.volume[1 - i]).toBe(0); expect(r.grade).toEqual([null, null]); }
+    expect(side(1).reduce((s, r) => s + r.volume[1], 0)).toBeGreaterThan(0);
+    state.models.pop(); versus(second('assays::Au_ppm'));
+    state.compare.fieldB = 'assays::Au_ppm';
+    const g = compareNow();
+    if (typeof g === 'string') throw new Error(g);
+    expect(g.kind).toBe('grade');
+    expect(g.note).toContain('two different things');
   });
   it('compares rock types by code, whatever order each model lists them in', () => {
     const b = second(LITH), r = b.attrs[0].result, n = r.categories.length;
     b.attrs[0].result = { ...r, categories: [...r.categories].reverse(), values: r.values.map((v) => (v < 0 ? v : n - 1 - v)) };
     adopt(b);
-    state.models.push(b);
+    versus(b);
     state.compare.field = LITH; state.compare.area = 'A';
     const c = compareNow();
     if (typeof c === 'string') throw new Error(c);
@@ -105,7 +125,7 @@ describe('areas with a top and a bottom', () => {
     expect(areaRange({}, { lo: 1, hi: 2 })).toEqual({ lo: 1, hi: 2 });
   });
   it('says so when the area is not at this level', () => {
-    state.models.push(second(CU));
+    versus(second(CU));
     state.compare.area = 'A';
     state.setSlice(400, 405);
     expect(compareNow()).toBe('off-level');

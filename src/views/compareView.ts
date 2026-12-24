@@ -1,6 +1,6 @@
 // Compare screen: the two models side by side at one level, and the volumes underneath.
 import type { Pt } from '../core/mine';
-import { change, compareNow, int, nameOf, pickPair, shortName, signed, windowOf, type Comparison, type Problem, type Row } from '../compare';
+import { change, compareNow, int, nameOf, shortName, sideNames, signed, windowOf, type Comparison, type Problem, type Row } from '../compare';
 import { state, type ModelEntry } from '../state';
 import { download, fmt, h } from '../ui/dom';
 import { cssVar, onThemeChange } from '../ui/theme';
@@ -45,25 +45,23 @@ export class CompareView {
       cv.addEventListener('pointerleave', () => { this.maps.forEach((q) => { q.read.textContent = ''; }); this.paint(); });
       return { cv, read, m };
     });
-    const legend = h('div', { class: 'map-legend' });
-    renderLegend(legend, c.a.meta!.field, c.a.meta!.label);
+    const keys = [c.a, c.b].slice(0, c.a.meta!.field === c.b.meta!.field ? 1 : 2).map((m) => { const el = h('div', { class: 'map-legend' }); renderLegend(el, m.meta!.field, m.meta!.label); return el; });
+    const side = (m: ModelEntry) => `${sideNames()[m === c.a ? 0 : 1]}, ${m.meta!.label}`;
     const pics = three
-      ? h('div', { class: 'compare-solid' }, h('div', { class: `compare-heads n${shown.length}` }, ...shown.map((m) => h('div', null, h('b', null, m.name), h('span', { class: 'hint' }, m.meta!.label)))), h('div', { class: 'c3-wrap' }, this.solid.el, legend))
-      : h('div', { class: `compare-maps n${shown.length}` }, ...this.maps.map((q) => h('figure', null, h('figcaption', null, h('b', null, q.m.name), h('span', { class: 'hint' }, q.m.meta!.label), q.read), q.cv)));
-    this.el.replaceChildren(bar, h('div', { class: 'compare-body' }, pics, this.table(c)));
+      ? h('div', { class: 'compare-solid' }, h('div', { class: `compare-heads n${shown.length}` }, ...shown.map((m) => h('div', null, h('b', null, m.name), h('span', { class: 'hint' }, side(m))))), h('div', { class: 'c3-wrap' }, this.solid.el, ...(show === 'b' ? keys.slice(-1) : keys)))
+      : h('div', { class: `compare-maps n${shown.length}` }, ...this.maps.map((q) => h('figure', null, h('figcaption', null, h('b', null, q.m.name), h('span', { class: 'hint' }, side(q.m)), q.read), q.cv)));
+    this.el.replaceChildren(bar, h('div', { class: 'compare-body' }, c.note ? h('div', { class: 'compare-note', role: 'note' }, c.note) : null, pics, this.table(c)));
     if (three) { this.solid.side = show; this.solid.show(c); }
     this.paint();
   }
 
   private empty(p: Problem): HTMLElement {
     const box = (title: string, text: string, ...btn: Node[]) => h('div', { class: 'empty-state' }, h('div', { class: 'box' }, h('h3', null, title), h('div', null, text), h('div', { class: 'btn-row' }, ...btn)));
-    const imp = h('button', { class: 'btn', onclick: () => this.actions.importModel() }, 'Import a CSV'), build = h('button', { class: 'btn primary', onclick: () => this.actions.buildModel() }, 'Build a model');
-    if (p === 'no-model') return box('Two models to compare', 'Import a block model as CSV, then build a model from your holes. They appear here side by side.', imp, build);
-    if (p === 'one-model') return box('One more model needed', `"${state.builtModels()[0].name}" is ready. Build a model from your holes, or import a second block model.`, build, imp);
-    const pair = pickPair();
-    if (p === 'nothing-shared') return box('Nothing to compare', `${pair.a?.name} and ${pair.b?.name} hold different data. Copper can only be compared with copper, and rock types with rock types. The panel on the right shows what each one has.`);
+    const imp = h('button', { class: 'btn', onclick: () => this.actions.importModel() }, 'Import a block model'), build = h('button', { class: 'btn primary', onclick: () => this.actions.buildModel() }, 'Build a model');
+    if (p === 'no-model') return box('No block models yet', 'Bring in any two models, or build them from holes, whenever you want to compare. Nothing here is needed for the rest of the software.', imp, build);
+    if (p === 'not-chosen') return box('Choose two models', 'Use the panel on the right to say which model goes on each side, and which data to look at. Any model can be compared with any other.');
     if (p === 'off-level') return box('No ground at this level', 'The chosen area is above or below the level in the bar below. Pick another level, or show all levels.', h('button', { class: 'btn primary', onclick: () => state.clearSlice() }, 'Show all levels'));
-    return box('The models do not overlap', 'They cover different places. Check the coordinates of the imported model.', imp);
+    return box('The models do not overlap', 'They cover different places. Check that both use the same coordinates, or choose another model on the right.');
   }
 
   private table(c: Comparison): HTMLElement {
@@ -72,7 +70,8 @@ export class CompareView {
     const num = (s: string, cls = '') => h('td', { class: `num ${cls}` }, s);
     const row = (r: Row, foot = false) => h('tr', { class: foot ? 'total' : '' },
       h('th', { scope: 'row' }, r.color ? h('span', { class: 'swatch', style: `background:${r.color}` }) : null, r.name),
-      num(int(val(r, 0))), graded && num(fmt(r.grade[0])), num(int(val(r, 1))), graded && num(fmt(r.grade[1])), num(signed(Math.round(val(r, 1)) - Math.round(val(r, 0)))), num(change(val(r, 0), val(r, 1))));
+      ...(r.only !== undefined ? [num(r.only === 0 ? int(val(r, 0)) : '–'), num(r.only === 1 ? int(val(r, 1)) : '–'), num('–'), num('–')] : [
+      num(int(val(r, 0))), graded && num(fmt(r.grade[0])), num(int(val(r, 1))), graded && num(fmt(r.grade[1])), num(signed(Math.round(val(r, 1)) - Math.round(val(r, 0)))), num(change(val(r, 0), val(r, 1)))]));
     const [ma, mb] = c.reports.map((r) => r.missing);
     const g = c.unit || 'grade';
     return h('div', { class: 'compare-table' },
@@ -94,7 +93,7 @@ export class CompareView {
     const graded = c.kind === 'grade';
     const head = [graded ? 'Material' : c.field, `${c.a.name} m3`, ...(graded ? [`${c.a.name} ${c.field}`] : []), `${c.b.name} m3`, ...(graded ? [`${c.b.name} ${c.field}`] : []), 'Difference m3', ...(c.byTonnes ? [`${c.a.name} t`, `${c.b.name} t`] : [])];
     const n = (v: number | null, d = 0) => (v === null ? null : Math.round(v * 10 ** d) / 10 ** d);
-    const rows = [...c.rows, c.ore].map((r) => [r.name, n(r.volume[0]), ...(graded ? [n(r.grade[0], 4)] : []), n(r.volume[1]), ...(graded ? [n(r.grade[1], 4)] : []), n(r.volume[1] - r.volume[0]), ...(c.byTonnes ? [n(r.tonnes[0]), n(r.tonnes[1])] : [])]);
+    const rows = [...c.rows, c.ore].map((r) => [r.name, r.only === 1 ? null : n(r.volume[0]), ...(graded ? [n(r.grade[0], 4)] : []), r.only === 0 ? null : n(r.volume[1]), ...(graded ? [n(r.grade[1], 4)] : []), r.only !== undefined ? null : n(r.volume[1] - r.volume[0]), ...(c.byTonnes ? [n(r.tonnes[0]), n(r.tonnes[1])] : [])]);
     rows.push([c.fair ? 'Left out: air, or not in both models' : 'No blocks (air or not estimated)', n(c.reports[0].missing), ...(graded ? [null] : []), n(c.reports[1].missing), ...(graded ? [null] : []), null, ...(c.byTonnes ? [null, null] : [])]);
     download(`comparison ${c.field} ${c.label} ${c.span}.csv`.replace(/[^\w.\- ]+/g, ''), toCsv(head, rows));
   }
@@ -131,7 +130,7 @@ export class CompareView {
   private hover(e: PointerEvent, cv: HTMLCanvasElement) {
     const b = cv.getBoundingClientRect(), { s, x0, y1 } = this.tf;
     const x = x0 + (e.clientX - b.left) / s, y = y1 - (e.clientY - b.top) / s;
-    for (const q of this.maps) { const g = gradeAt(q.m, x, y, state.mapRl); q.read.textContent = `E ${x.toFixed(0)}  N ${y.toFixed(0)}  ${g === null ? 'no block' : q.m.kind === 'geology' ? nameOf(q.m, g) : `${fmt(g)} ${this.now?.unit ?? ''}`}`; }
+    for (const q of this.maps) { const g = gradeAt(q.m, x, y, state.mapRl); q.read.textContent = `E ${x.toFixed(0)}  N ${y.toFixed(0)}  ${g === null ? 'no block' : q.m.kind === 'geology' ? nameOf(q.m, g) : `${fmt(g)} ${q.m.meta!.unit}`}`; }
     this.paint([x, y]);
   }
 }

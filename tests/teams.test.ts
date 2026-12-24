@@ -60,14 +60,16 @@ describe('adding the mine\'s results', () => {
 
 describe('the demo', () => {
   let p: Project;
+  const model = (id: string) => state.models.find((m) => m.id === id)!;
   beforeAll(async () => { p = await buildDemo(); state.setProject(p); });
-  it('has both teams, each with its own holes and model', () => {
-    expect(state.teamCount('exp')).toBe(95);
-    expect(state.teamCount('gc')).toBeGreaterThan(500);
-    expect(state.reserveModel()!.attrs.map((a) => a.meta.label)).toEqual(['Cu_pct (%)', 'Au_ppm (g/t)', 'Lith', 'Weathering']);
-    expect(state.gcModel()!.attrs).toHaveLength(7);
+  it('opens with its two sets of holes and two models, already set against each other', () => {
+    expect(state.setCount('exp')).toBe(95);
+    expect(state.setCount('gc')).toBeGreaterThan(500);
+    expect(model('demo-reserve').attrs.map((a) => a.meta.label)).toEqual(['Cu_pct (%)', 'Au_ppm (g/t)', 'Lith', 'Weathering']);
+    expect(model('demo-gc').attrs).toHaveLength(7);
     const q = pickPair();
-    expect([q.a!.role, q.b!.role]).toEqual(['reserve', 'gc']);
+    expect([q.a!.id, q.b!.id]).toEqual(['demo-reserve', 'demo-gc']);
+    expect(state.layers.map((l) => [l.name, l.items])).toEqual([['Exploration', ['set:exp', 'structures', 'model:demo-reserve']], ['Grade control', ['set:gc', 'model:demo-gc']]]);
     expect(q.attrs.filter((s) => s.ok)).toHaveLength(4);
     state.setHolesShown(false, 'gc');
     expect(state.shownCollars()).toHaveLength(95);
@@ -75,7 +77,7 @@ describe('the demo', () => {
   });
   it('shows what close drilling is for: the grade control model is nearer the true grade, on the same ground', () => {
     const at = (m: ModelEntry, x: number, y: number, z: number) => { const g = m.attrs[0].result.grid, i = Math.floor((x - g.ox) / g.dx + 0.5), j = Math.floor((y - g.oy) / g.dy + 0.5), k = Math.floor((z - g.oz) / g.dz + 0.5); return i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz ? NaN : m.attrs[0].result.values[(k * g.ny + j) * g.nx + i]; };
-    const r = state.reserveModel()!, m = state.gcModel()!, g = m.attrs[0].result.grid;
+    const r = model('demo-reserve'), m = model('demo-gc'), g = m.attrs[0].result.grid;
     let n = 0, er = 0, eg = 0;
     for (let k = 0; k < g.nz; k += 2) for (let j = 0; j < g.ny; j += 2) for (let i = 0; i < g.nx; i += 2) {
       const x = g.ox + i * g.dx, y = g.oy + j * g.dy, z = g.oz + k * g.dz, a = at(r, x, y, z), b = at(m, x, y, z);
@@ -86,15 +88,8 @@ describe('the demo', () => {
     expect(n).toBeGreaterThan(5000);
     expect(Math.sqrt(eg / n)).toBeLessThan(Math.sqrt(er / n) * 0.7);
   });
-  it('keeps a replaced reserve model, under a name that tells it apart', () => {
-    const old = state.reserveModel()!, next: ModelEntry = { ...old, id: 'next', role: undefined };
-    state.models.push(next);
-    state.setRole('next', 'reserve');
-    expect([state.reserveModel()!.id, old.role, old.name, next.name]).toEqual(['next', undefined, 'Earlier reserve model', 'Reserve model']);
-    state.models.pop(); old.name = 'Reserve model'; state.setRole(old.id, 'reserve');
-  });
   it('compares grade zones with a model that has the grade itself', () => {
-    const m = state.gcModel()!, cu = m.attrs[0], { breaks, names } = state.materials(cu.meta.field), field = ZONES + cu.meta.field;
+    const m = model('demo-gc'), cu = m.attrs[0], { breaks, names } = state.materials(cu.meta.field), field = ZONES + cu.meta.field;
     const values = cu.result.values.map((v) => (Number.isNaN(v) || v < breaks[0] ? -1 : 0)), z: ModelEntry = { ...m, id: 'z', role: undefined, attrs: [{ kind: 'geology', meta: { ...cu.meta, field, label: 'Cu_pct zones', unit: '' }, result: { ...cu.result, kind: 'geology', values, categories: [names[1]] } }] };
     state.models.push(z);
     state.compare.a = 'z'; state.compare.b = m.id;

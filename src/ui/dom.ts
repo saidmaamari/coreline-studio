@@ -137,6 +137,14 @@ const asked = new Set<() => void>();
 /** Answer every open question with no: what it asked about is gone, for example because another project was opened. */
 export function dropQuestions() { asked.forEach((no) => no()); asked.clear(); }
 
+/** A question with several answers. Resolves to the value of the button, or null when the window is just closed. */
+export function choose<T extends string>(title: string, text: string, answers: { value: T; label: string; primary?: boolean }[]): Promise<T | null> {
+  return new Promise((ok) => {
+    const close = modal(title, h('div', null, h('p', null, text)), [{ label: 'Cancel', onClick: () => ok(null) }, ...answers.map((a) => ({ label: a.label, primary: a.primary, onClick: () => ok(a.value) }))], false, () => ok(null));
+    asked.add(() => { close(); ok(null); });
+  });
+}
+
 /** A yes or no question in the app's own window. Resolves to true only when the action button is pressed. */
 export function ask(title: string, text: string, action: string): Promise<boolean> {
   return new Promise((ok) => {
@@ -171,6 +179,7 @@ export function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
   return new Promise((resolve) => {
     const i = h('input', { type: 'file', accept, multiple });
     i.addEventListener('change', () => resolve(i.files ? [...i.files] : []));
+    i.addEventListener('cancel', () => resolve([]));
     i.click();
   });
 }

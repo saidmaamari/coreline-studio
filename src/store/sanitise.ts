@@ -98,6 +98,8 @@ export function sanitiseProject(raw: unknown): Project {
     c.x = num(c.x, 0); c.y = num(c.y, 0); c.z = num(c.z, 0); c.depth = num(c.depth, 0);
     c.azimuth = numOrNull(c.azimuth); c.dip = numOrNull(c.dip);
     c.extra = cells(c.extra);
+    if (c.set !== undefined) c.set = text(c.set) || undefined;
+    if (c.team !== undefined && c.team !== 'gc' && c.team !== 'exp') delete c.team;
   }
   p.surveys = objs(p.surveys).filter((s) => numOrNull(s.depth) !== null && numOrNull(s.dip) !== null);
   for (const s of p.surveys as Obj[]) { s.holeId = text(s.holeId); s.depth = num(s.depth, 0); s.azimuth = num(s.azimuth, 0); s.dip = num(s.dip, 0); }
@@ -122,6 +124,21 @@ export function sanitiseProject(raw: unknown): Project {
 
   if (p.mapLayers !== undefined) p.mapLayers = objs(p.mapLayers).filter(mapLayer);
   if (p.models !== undefined) p.models = objs(p.models).filter(model);
+  if (p.holeSets !== undefined) {
+    p.holeSets = objs(p.holeSets).filter((q) => text(q.id));
+    for (const q of p.holeSets as Obj[]) { q.id = text(q.id); q.name = text(q.name, 'Holes'); }
+  }
+  if (p.layers !== undefined) { // left out when missing: older projects get theirs when they open
+    if (!Array.isArray(p.layers)) delete p.layers;
+    else {
+      p.layers = objs(p.layers).filter((l) => text(l.id));
+      for (const l of p.layers as Obj[]) { l.id = text(l.id); l.name = text(l.name, 'Layer'); l.items = texts(l.items); }
+    }
+  }
+  if (p.names !== undefined) {
+    if (!isObj(p.names)) delete p.names;
+    else for (const k of ['planned', 'structures']) if (p.names[k] !== undefined) p.names[k] = text(p.names[k]) || undefined;
+  }
   if (p.planned !== undefined) {
     p.planned = objs(p.planned).filter((h) => isNum(h.x) && isNum(h.y));
     for (const h of p.planned as Obj[]) {
@@ -155,5 +172,6 @@ export function sanitiseProject(raw: unknown): Project {
   }
   if (p.qc !== undefined && !(isObj(p.qc) && Array.isArray(p.qc.elements) && Array.isArray(p.qc.samples) && isObj(p.qc.originals) && Array.isArray(p.qc.certs) && isObj(p.qc.blankLimit))) delete p.qc;
   if (p.ui !== undefined && !isObj(p.ui)) delete p.ui;
+  if (isObj(p.ui) && isObj(p.ui.compare)) { const c = p.ui.compare, n = c.names; if (Array.isArray(n) && n.length === 2) c.names = texts(n); else delete c.names; }
   return p as unknown as Project;
 }

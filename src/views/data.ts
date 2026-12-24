@@ -67,7 +67,7 @@ export class DataView {
   activate() { this.render(); }
 
   /** Rows of an interval table inside the chosen area. */
-  private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s || state.inTeam ? { ...t, rows: t.rows.filter((r) => state.ofTeam(r.holeId) && (s?.has(r.holeId, r.from, r.to) ?? true)) } : t; }
+  private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s || state.inSet ? { ...t, rows: t.rows.filter((r) => state.inShownSet(r.holeId) && (s?.has(r.holeId, r.from, r.to) ?? true)) } : t; }
 
   /** Open one of the data pages. */
   open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
@@ -198,7 +198,7 @@ export class DataView {
 
   private renderData() {
     const p = state.project!;
-    const sc = this.editing ? null : state.scope(), part = !this.editing && (!!sc || !!state.inTeam), mine = (id: string) => state.ofTeam(id) && (sc?.holes.has(id) ?? true), of = (n: number, all: number) => (part ? `${n} of ${all}` : String(all));
+    const sc = this.editing ? null : state.scope(), part = !this.editing && (!!sc || !!state.inSet), mine = (id: string) => state.inShownSet(id) && (sc?.holes.has(id) ?? true), of = (n: number, all: number) => (part ? `${n} of ${all}` : String(all));
     const tabs: [string, string][] = [['collars', `Collars (${of(part ? p.collars.filter((c) => mine(c.holeId)).length : 0, p.collars.length)})`], ['surveys', `Surveys (${of(part ? p.surveys.filter((c) => mine(c.holeId)).length : 0, p.surveys.length)})`], ...p.tables.map((t) => [t.id, `${t.name} (${of(part ? this.inside(t).rows.length : 0, t.rows.length)})`] as [string, string]), ['issues', 'Validation']];
     for (const [k, label] of tabs) this.tabs.append(h('button', { class: `subtab ${k === this.active ? 'active' : ''}`, onclick: () => { this.active = k; this.page = 0; this.render(); } }, label));
     // Edit bar
@@ -413,7 +413,7 @@ export class DataView {
     }
     const f = state.field(gradeRef);
     if (f) {
-      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.ofTeam(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
+      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
       if (ints.length) {
         const b = ints[0];
         out.push(card('Best intercept', `${b.holeId}: ${fmtIntercept(b, f.unit)}.`, { label: 'Open its log', run: () => { state.select(b.holeId); document.querySelector<HTMLButtonElement>('.tab[data-key="log"]')?.click(); } }));
@@ -446,7 +446,7 @@ export class DataView {
       h('label', { class: 'inline' }, 'Max internal dilution', numInput(ip.maxDilution, (v) => { ip.maxDilution = v; rerun(); }, { style: 'width:56px' }), 'm'),
       h('label', { class: 'inline' }, 'Including ≥', numInput(ip.includeCutoff ?? 0, (v) => { ip.includeCutoff = v > 0 ? v : null; rerun(); }, { style: 'width:70px' })),
     );
-    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.ofTeam(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
+    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
     const unit = fi.unit;
     const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
     const csvRows: CellValue[][] = ints.map((i) => [i.holeId, i.from, i.to, i.length, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit)]);

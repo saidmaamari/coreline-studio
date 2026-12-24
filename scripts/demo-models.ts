@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { desurveyAll, positionAt } from '../src/core/desurvey';
 import { groupByHole, compositeCategorical, compositeNumeric } from '../src/core/intervals';
 import { demSample } from '../src/core/layers';
-import type { DemLayer, Team } from '../src/core/types';
+import type { DemLayer } from '../src/core/types';
 import { squeeze, type PackedAttr } from '../src/demo/pack';
 import { buildDemoProject } from '../src/demo/synth';
 import { autoAnisotropy, runModel, type GridDef } from '../src/model/engine';
@@ -13,7 +13,7 @@ import { autoAnisotropy, runModel, type GridDef } from '../src/model/engine';
 const p = buildDemoProject(), paths = desurveyAll(p.collars, p.surveys), dem = p.mapLayers!.find((l): l is DemLayer => l.kind === 'dem')!;
 console.log(p.collars.filter((c) => c.team === 'gc').length, 'grade control holes,', p.tables[0].rows.length, 'assays');
 
-function build(team: Team, size: [number, number, number], reach: number, fields: [string, string][], zLow: number) {
+function build(team: 'exp' | 'gc', size: [number, number, number], reach: number, fields: [string, string][], zLow: number) {
   const holes = p.collars.filter((c) => (c.team ?? 'exp') === team), at = holes.flatMap((c) => { const q = paths.get(c.holeId)!; return [0, 0.5, 1].map((t) => positionAt(q, q.depth * t)); });
   const [dx, dy, dz] = size, snap = (v: number, d: number, up: number) => (up ? Math.ceil(v / d) : Math.floor(v / d)) * d, r = (k: 'x' | 'y' | 'z') => [Math.min(...at.map((q) => q[k])) - reach, Math.max(...at.map((q) => q[k])) + reach];
   const [x0, x1] = r('x'), [y0, y1] = r('y'), z0 = Math.max(zLow, r('z')[0]), z1 = r('z')[1] - reach + dz, X = snap(x0, dx, 0), Y = snap(y0, dy, 0), Z = snap(z0, dz, 0);
