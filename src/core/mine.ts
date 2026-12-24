@@ -1,6 +1,6 @@
-// Mine-side geometry and maths: benches and flitches, areas, exact volume comparison of block grids, hole patterns.
+// Mine-side geometry and maths: benches and flitches, areas, exact volumes of block grids, hole patterns.
 import type { GridDef } from '../model/engine';
-import { fromGrid, toGrid } from './grid';
+import { toGrid } from './grid';
 import type { Area, Benching, PlannedHole } from './types';
 
 export type Pt = [number, number];
@@ -197,63 +197,6 @@ export function volumeByClass(m: BlockSource, outline: Pt[], lo: number, hi: num
     }
   }
   return { classes, total, missing: Math.max(0, total - covered) };
-}
-
-/**
- * Exact volumes per class of two models on the ground both of them have, whatever their block sizes.
- * The ground is cut along the sides of both sets of blocks, so every piece lies in exactly one block of each.
- */
-export function volumePair(a: BlockSource, b: BlockSource, outline: Pt[], lo: number, hi: number, breaks: number[]): [VolumeReport, VolumeReport] {
-  // Everything is measured in the frame of the first model, where its blocks are square to the axes.
-  const poly = outline.map(([x, y]) => toGrid(a.grid, x, y)), same = Math.abs((a.grid.rot ?? 0) - (b.grid.rot ?? 0)) < 1e-9;
-  if (same && a.grid.rot) { const [ox, oy] = toGrid(a.grid, b.grid.ox, b.grid.oy); b = { ...b, grid: { ...b.grid, ox, oy, rot: undefined } }; }
-  const [bx0, by0, bx1, by1] = bbox(poly), empty = (): ClassTotal[] => Array.from({ length: breaks.length + 1 }, () => ({ volume: 0, metal: 0, mass: 0, massVolume: 0, massMetal: 0 }));
-  const cuts = (p0: number, p1: number, k: 0 | 1 | 2) => {
-    const at: number[] = [p0, p1];
-    for (const { grid: g } of [a, b]) { const o = [g.ox, g.oy, g.oz][k], d = [g.dx, g.dy, g.dz][k], n = [g.nx, g.ny, g.nz][k], e = o - d / 2; for (let i = Math.max(0, Math.floor((p0 - e) / d)); i <= n; i++) { const v = e + i * d; if (v >= p1) break; if (v > p0) at.push(v); } }
-    at.sort((x, y) => x - y);
-    const lines = at.filter((v, i) => !i || v - at[i - 1] > 1e-6);
-    return lines.slice(1).map((v, i) => { const m = (v + lines[i]) / 2, find = (g: GridDef) => { const o = [g.ox, g.oy, g.oz][k], d = [g.dx, g.dy, g.dz][k], q = Math.floor((m - o) / d + 0.5); return q >= 0 && q < [g.nx, g.ny, g.nz][k] ? q : -1; }; return { lo: lines[i], hi: v, a: find(a.grid), b: find(b.grid) }; }).filter((q) => q.a >= 0 && q.b >= 0);
-  };
-  const Z = cuts(lo, hi, 2), out = [empty(), empty()], total = polyArea(poly) * Math.max(0, hi - lo);
-  let both = 0;
-  /** Count a piece of ground of one column of blocks in each model. */
-  const count = (area: number, ca: number, cb: number) => {
-    for (const z of Z) {
-      const i = z.a * a.grid.nx * a.grid.ny + ca, j = z.b * b.grid.nx * b.grid.ny + cb, va = a.values[i], vb = b.values[j];
-      if (Number.isNaN(va) || Number.isNaN(vb)) continue;
-      const vol = area * (z.hi - z.lo);
-      both += vol;
-      for (const [k, v, d] of [[0, va, a.density?.[i]], [1, vb, b.density?.[j]]] as const) {
-        const c = out[k][classOf(breaks, v)];
-        c.volume += vol; c.metal += vol * v;
-        if (d !== undefined && d > 0) { c.mass += vol * d; c.massVolume += vol; c.massMetal += vol * d * v; }
-      }
-    }
-  };
-  if (same) {
-    const X = cuts(bx0, bx1, 0), Y = cuts(by0, by1, 1);
-    for (const y of Y) for (const x of X) {
-      const area = clipArea(poly, x.lo, y.lo, x.hi, y.hi);
-      if (area > 0) count(area, y.a * a.grid.nx + x.a, y.b * b.grid.nx + x.b);
-    }
-  } else {
-    // Turned against each other: each block of the first is cut by the blocks of the second that it touches.
-    const g = a.grid, q = b.grid, ex = g.ox - g.dx / 2, ey = g.oy - g.dy / 2, fx = q.ox - q.dx / 2, fy = q.oy - q.dy / 2;
-    const span = (p0: number, p1: number, e: number, d: number, n: number): [number, number] => [Math.max(0, Math.floor((p0 - e) / d)), Math.min(n - 1, Math.floor((p1 - e) / d))];
-    const [i0, i1] = span(bx0, bx1, ex, g.dx, g.nx), [j0, j1] = span(by0, by1, ey, g.dy, g.ny);
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const piece = clipConvex(poly, boxPts(ex + i * g.dx, ey + j * g.dy, ex + (i + 1) * g.dx, ey + (j + 1) * g.dy)).map(([x, y]) => toGrid(q, ...fromGrid(g, x, y)));
-      if (piece.length < 3) continue;
-      const w = bbox(piece), [k0, k1] = span(w[0], w[2], fx, q.dx, q.nx), [l0, l1] = span(w[1], w[3], fy, q.dy, q.ny);
-      for (let l = l0; l <= l1; l++) for (let k = k0; k <= k1; k++) {
-        const area = clipArea(piece, fx + k * q.dx, fy + l * q.dy, fx + (k + 1) * q.dx, fy + (l + 1) * q.dy);
-        if (area > 0) count(area, j * g.nx + i, l * q.nx + k);
-      }
-    }
-  }
-  const missing = Math.max(0, total - both);
-  return [{ classes: out[0], total, missing }, { classes: out[1], total, missing }];
 }
 
 export interface Range { lo: number; hi: number }

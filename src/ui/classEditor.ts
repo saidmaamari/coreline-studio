@@ -1,4 +1,4 @@
-// The one editor for grade classes: cut-off, name and colour. Holes, models, Compare and Layout all use the result.
+// The one editor for grade classes: cut-off, name and colour. Holes, models, Query and Layout all use the result.
 import { RAMP_NAMES, hexToRgb, rampColor, rampCss, rgbToHex } from '../core/color';
 import { defaultMaterialNames, state } from '../state';
 import { h, numInput } from './dom';

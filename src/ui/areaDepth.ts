@@ -1,5 +1,5 @@
 // Top and bottom of an area. The outline gives X and Y; this gives Z.
-import { levelText, r2, int } from '../compare';
+import { levelText, r2, int } from '../measure';
 import { bbox, benchesFor, hasDepth, labelPoint, polyArea, type Pt, type Range } from '../core/mine';
 import type { Area } from '../core/types';
 import { state } from '../state';

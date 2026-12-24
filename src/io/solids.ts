@@ -1,4 +1,4 @@
-// Closed wireframes (ore zones, rock units) turned into blocks, so a reserve model that arrives as a DXF or OBJ can be measured and compared.
+// Closed wireframes (ore zones, rock units) turned into blocks, so a reserve model that arrives as a DXF or OBJ can be measured.
 import type { LinesLayer } from '../core/types';
 import { toGrid } from '../core/grid';
 import { classOf, type BlockSource, type VolumeReport } from '../core/mine';

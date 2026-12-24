@@ -5,7 +5,7 @@ import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type HoleSet, type Layer, type ToolKey } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
@@ -42,7 +42,7 @@ export interface ModelEntry {
   meta: ModelMeta | null;
   settings: unknown; // owned by the model panel
   summary: string;
-  /** Only in projects from before the user chose freely what to compare: which side this model was on. */
+  /** Only in the demo and in older projects, which kept their models in two groups. */
   role?: 'reserve' | 'gc';
   /** Read from a file instead of built here. */
   imported?: boolean;
@@ -54,8 +54,6 @@ export interface ModelEntry {
 
 export interface ModelMeta {
   field: FieldRef;
-  /** The model's own column, when it is seen with the classes and colours of another one. */
-  own?: FieldRef;
   label: string;
   unit: string;
   sg: number;
@@ -117,7 +115,8 @@ class AppState {
   cut = { on: false, above: 0, below: 0 };
   /** Material classes and rock units switched off: `${field}|${class index or rock code}`. */
   hiddenClasses = new Set<string>();
-  compare: CompareSetup = { a: null, b: null, field: null, area: '*', tonnes: false };
+  /** Volumes of a block model are shown in tonnes. */
+  tonnes = false;
   /** Hole log and Data show only what is inside this area; null = everything. */
   inArea: string | null = null;
   /** Hole log and Data show only one dataset of holes; null = all. */
@@ -420,7 +419,6 @@ class AppState {
 
   setProject(p: Project | null, blank = false) {
     this.blank = blank;
-    const grouped = !!p?.layers; // else it was saved before layers were the user's own
     this.project = p;
     this.models = [];
     this.activeModelId = null;
@@ -440,7 +438,7 @@ class AppState {
     this.picked = null;
     this.cut = { on: false, above: 0, below: 0 };
     this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
-    this.compare = { a: null, b: null, field: null, area: '*', tonnes: false };
+    this.tonnes = p?.ui?.tonnes ?? p?.ui?.compare?.tonnes ?? false;
     this.inArea = p?.ui?.inArea ?? null;
     this.inSet = null;
     this.into = null;
@@ -457,12 +455,10 @@ class AppState {
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
       if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
-      if (ui.tool !== undefined) this.tool = (ui.tool as string) === 'layout' ? null : ui.tool; // 'layout' was a tool before it had its own tab
-      if (ui.compare) this.compare = { ...this.compare, ...ui.compare };
-      if (!grouped) { // the two models it compared by itself stay the two that are compared
-        const side = (r: ModelEntry['role']) => this.models.find((m) => m.role === r)?.id ?? null;
-        this.compare.a ??= side('reserve'); this.compare.b ??= side('gc');
-      }
+      if (ui.tool !== undefined) this.tool = ['plan', 'model', 'query'].includes(ui.tool as string) ? ui.tool : null; // earlier versions had other tools
+      // Layout tables that put two models side by side now count one: the first of the two, or the one the table was about.
+      const was = (k: 'a' | 'b') => (this.models.find((m) => m.id === ui.compare?.[k]) ?? this.models.find((m) => m.role === (k === 'a' ? 'reserve' : 'gc')))?.id;
+      for (const i of (p.layouts ?? []).flatMap((l) => l.items)) if (i.type === 'table') { i.model ??= was((i.models as string) === 'b' ? 'b' : 'a'); i.models = 'a'; } else if (i.type === 'text' && i.text === 'Model comparison, {level}') i.text = 'Level plan, {level}'; // the title such a page was given
       this.hiddenSets = new Set(ui.hiddenSets ?? [...(ui.showHoles === false ? ['exp'] : []), ...(ui.showGcHoles === false ? ['gc'] : [])]);
       this.showStructures = ui.showStructures ?? false;
       this.hiddenStructureTypes = new Set(ui.hiddenStructures ?? []);
@@ -538,7 +534,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], compare: this.compare, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
