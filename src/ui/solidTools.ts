@@ -1,0 +1,108 @@
+// The Solids tools: make solids in the app from outlines and block models, turn them into blocks, and save them for other software.
+import { areaKey, mapKey, modelKey } from '../core/arrange';
+import { aroundBlocks, link, raise, solidLayer } from '../core/makeSolid';
+import { hasDepth, type Pt } from '../core/mine';
+import type { Area, LinesLayer } from '../core/types';
+import { classesOf, int, r2 } from '../compare';
+import { closedIn, solidsDxf } from '../io/solids';
+import { state } from '../state';
+import { newId } from '../store/db';
+import { askArea } from './areaDepth';
+import { download, h, modal, toast } from './dom';
+import { menu } from './menu';
+import { keepUndo } from './remove';
+import { openSolids } from './solidImport';
+
+export interface SolidHost { drawOutline(): Promise<Pt[] | null>; /** The user's layer that is selected. */ here(): string | null; /** Bring the 3D view up, on the thing just made. */ show(): void }
+const COLOURS = ['#e0a458', '#5fa8a0', '#c97b84', '#8fae5d', '#6d9bc9', '#a98bc4'];
+
+export const solidLayers = (): LinesLayer[] => state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && closedIn(l).length > 0);
+export const noSolids = () => (solidLayers().length ? null : 'Make or open a solid first.');
+export const solidVolume = (l: LinesLayer) => closedIn(l).reduce((s, q) => s + q.volume, 0);
+const freeName = (base: string) => { let n = base, i = 2; while (state.mapLayers.some((l) => l.name === n)) n = `${base} ${i++}`; return n; };
+
+function add(host: SolidHost, made: { name: string; tris: Float64Array; layer: string | null }[], how: string, say = '') {
+  const p = state.project;
+  if (!p || !made.length) return;
+  const list = made.map((m, i) => {
+    const l = solidLayer(newId(), freeName(m.name), m.tris, COLOURS[(state.mapLayers.length + i) % COLOURS.length], how);
+    (p.mapLayers ??= []).push(l);
+    if (m.layer) state.putIn([mapKey(l.id)], m.layer);
+    return l;
+  });
+  const ids = new Set(list.map((l) => l.id)), what = list.length === 1 ? list[0].name : `${list.length} solids`;
+  state.emit('layers');
+  keepUndo(what, () => { p.mapLayers = state.mapLayers.filter((l) => !ids.has(l.id)); state.setTargets([]); state.emit('layers'); });
+  state.setTargets(list.map((l) => ({ kind: 'layer', id: l.id })));
+  host.show();
+  const open = list.some((l) => !closedIn(l).length);
+  toast(open ? `${what} made, but its surface crosses itself, so it has no certain volume.` : `${what} made, ${int(list.reduce((s, l) => s + solidVolume(l), 0))} m³.${say}`, open ? 'info' : 'ok', 7000);
+}
+
+/** Give the selected areas a height, or draw a new outline when none is selected. */
+export async function fromOutline(host: SolidHost) {
+  const picked = state.areas.filter((a) => state.isTarget('area', a.id));
+  if (!picked.length) {
+    const o = await host.drawOutline(), z = o && state.project ? await ask(freeName('Solid 1'), o) : null;
+    if (o && z) add(host, [{ name: z.name, tris: raise(o, z.lo, z.hi), layer: host.here() }], 'Made from an outline');
+    return;
+  }
+  const made: Parameters<typeof add>[1] = [];
+  for (const a of picked) {
+    const o = a.outline as Pt[], z = hasDepth(a) ? { name: `${a.name} solid`, lo: a.lo, hi: a.hi } : await ask(`${a.name} solid`, o);
+    if (z) made.push({ name: z.name, tris: raise(o, z.lo, z.hi), layer: state.layerOf(areaKey(a.id))?.id ?? null });
+  }
+  add(host, made, 'Made from an outline');
+}
+const ask = (name: string, o: Pt[]) => askArea(name, o, 'New solid', 'Make the solid', 'The outline is raised from the bottom to the top.');
+
+/** Join areas drawn at different levels, such as one outline of the ore on each bench. */
+export function linkAreas(host: SolidHost) {
+  const list = state.areas.filter((a): a is Area & { lo: number; hi: number } => hasDepth(a)).sort((a, b) => b.lo + b.hi - a.lo - a.hi);
+  const start = list.filter((a) => state.isTarget('area', a.id)), on = new Set((start.length > 1 ? start : list).map((a) => a.id));
+  const rows = list.map((a) => { const c = h('input', { type: 'checkbox', checked: on.has(a.id) }); c.addEventListener('change', () => { if (c.checked) on.add(a.id); else on.delete(a.id); }); return h('label', { class: 'inline' }, c, `${a.name}, RL ${r2(a.lo)} to ${r2(a.hi)}`); });
+  modal('Link areas into a solid', h('div', { class: 'btn-col' }, h('div', { class: 'hint' }, 'Tick areas at different levels. The solid follows each outline and is straight in between, from the bottom of the lowest to the top of the highest.'), ...rows), [
+    { label: 'Cancel', onClick: () => {} },
+    { label: 'Make the solid', primary: true, onClick: () => {
+      const use = list.filter((a) => on.has(a.id));
+      if (use.length < 2) { toast('Tick at least two areas', 'info'); return false; }
+      const top = use[0], low = use[use.length - 1], at = (a: typeof top) => (a === top ? a.hi : a === low ? a.lo : (a.lo + a.hi) / 2), z = use.map(at);
+      if (z.some((v, i) => i > 0 && z[i - 1] - v < 0.01)) { toast('Two of these areas are at the same level. Give them different levels, or tick only one of them.', 'error', 6000); return false; }
+      add(host, [{ name: `${low.name} to ${top.name}`, tris: link(use.map((a, i) => ({ outline: a.outline as Pt[], z: z[i] }))), layer: state.layerOf(areaKey(low.id))?.id ?? null }], 'Linked from areas');
+      return true;
+    } },
+  ]);
+}
+export const cannotLink = () => (state.areas.filter(hasDepth).length > 1 ? null : 'Draw two or more areas at different levels first.');
+
+/** A solid around the blocks of the shown model that are above a cut-off, or of one rock type. */
+export function fromModel(host: SolidHost, btn: HTMLElement) {
+  const m = state.activeModel();
+  if (!m?.visible || !m.result || !m.meta) return;
+  const r = m.result, meta = m.meta, k = classesOf(m), g = r.grid, block = g.dx * g.dy * g.dz, layer = state.layerOf(modelKey(m.id))?.id ?? null;
+  const make = (name: string, pick: { from: number } | { code: number }) => {
+    const t = aroundBlocks(r, pick);
+    if (!t) { toast('No block is that rich.', 'info'); return; }
+    let n = 0;
+    for (const v of r.values) if ('code' in pick ? v === pick.code : v >= pick.from) n++;
+    add(host, [{ name, tris: t, layer }], `Made from ${m.name}`, ` The blocks themselves hold ${int(n * block)} m³; a smooth surface rounds their corners.`);
+  };
+  menu(btn, m.kind === 'grade'
+    ? k.breaks.map((c, i) => ({ label: `${meta.label} above ${c}`, hint: `${k.names[i + 1]}${i + 2 < k.names.length ? ' and richer' : ''}`, run: () => make(`${m.name}, above ${c}`, { from: c }) }))
+    : r.categories.map((c, i) => ({ label: c, run: () => make(`${m.name}, ${c}`, { code: i }) })));
+}
+export const noModel = () => (state.model ? null : 'Tick a block model in the Layers list first.');
+
+/** The solid a tool works on: the selected one, the only one, or one chosen from a list. */
+export function withSolid(btn: HTMLElement, run: (l: LinesLayer) => void) {
+  const all = solidLayers(), picked = all.filter((l) => state.isTarget('layer', l.id)), list = picked.length ? picked : all;
+  if (list.length === 1) run(list[0]); else menu(btn, list.map((l) => ({ label: l.name, hint: `${int(solidVolume(l))} m³`, run: () => run(l) })));
+}
+export const toBlocks = (btn: HTMLElement) => withSolid(btn, (l) => openSolids(l.name, closedIn(l), () => {}, (keys) => { const to = state.layerOf(mapKey(l.id)); if (to) state.putIn(keys, to.id); }));
+export function saveSolids() {
+  const all = solidLayers(), picked = all.filter((l) => state.isTarget('layer', l.id)), list = picked.length ? picked : all;
+  if (!list.length) return;
+  const parts = list.flatMap((l) => { const c = closedIn(l); return c.map((s) => ({ name: c.length > 1 ? `${l.name}_${s.name}` : l.name, tris: s.tris })); });
+  download(`${(list.length === 1 ? list[0].name : `${state.project?.name ?? 'project'} solids`).replace(/[^\w.\- ]+/g, '').trim() || 'solids'}.dxf`, solidsDxf(parts), 'application/dxf');
+  toast(`${parts.length === 1 ? '1 solid' : `${parts.length} solids`} saved as DXF`, 'ok');
+}

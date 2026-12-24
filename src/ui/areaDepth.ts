@@ -41,19 +41,19 @@ function depthForm(o: Pt[], start: Range, done: (z: Range) => void): HTMLElement
 }
 
 /** Asked as soon as an outline is finished, so an area never exists without a depth. Resolves to null when cancelled. */
-export function askArea(name: string, outline: Pt[]): Promise<{ name: string; lo: number; hi: number } | null> {
+export function askArea(name: string, outline: Pt[], title = 'New area', action = 'Save area', hint = 'Volumes are counted between the top and the bottom. You can change them later in the Layers list.'): Promise<{ name: string; lo: number; hi: number } | null> {
   return new Promise((ok) => {
     let z = { ...presets(outline)[0].z };
     const n = h('input', { type: 'text', value: name });
     let settled = false;
     const end = (v: { name: string; lo: number; hi: number } | null) => { if (!settled) { settled = true; seen.disconnect(); ok(v); } };
-    const body = h('div', { class: 'btn-col' }, field('Name', n), depthForm(outline, z, (q) => { z = q; }), h('div', { class: 'hint' }, 'Volumes are counted between the top and the bottom. You can change them later in the Layers list.'));
+    const body = h('div', { class: 'btn-col' }, field('Name', n), depthForm(outline, z, (q) => { z = q; }), h('div', { class: 'hint' }, hint));
     const save = () => {
       (document.activeElement as HTMLElement | null)?.blur(); // take in a number still being typed
       if (body.querySelector('.warn-text')) return false;
       end({ name: n.value.trim() || name, ...z }); return true;
     };
-    modal('New area', body, [{ label: 'Cancel', onClick: () => end(null) }, { label: 'Save area', primary: true, onClick: save }]);
+    modal(title, body, [{ label: 'Cancel', onClick: () => end(null) }, { label: action, primary: true, onClick: save }]);
     body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && save()) body.closest('.modal-wrap')?.remove(); });
     // Closed with the cross, Esc or a click outside.
     const seen = new MutationObserver(() => { if (!body.isConnected) end(null); });
