@@ -2,12 +2,16 @@
 
 export type CellValue = number | string | null;
 
-/** Who drilled a hole or made a model: the exploration team, or the mine's grade control. */
-export type Team = 'exp' | 'gc';
+/** Drill holes that belong together, under a name the user gives them. */
+export interface HoleSet { id: string; name: string }
+/** A layer the user makes and names. It holds datasets of any kind (see arrange.ts for how they are written). */
+export interface Layer { id: string; name: string; items: string[] }
 
 export interface Collar {
-  /** Missing = exploration. */
-  team?: Team;
+  /** Dataset these holes belong to (see HoleSet). */
+  set?: string;
+  /** Only in projects and demo data from before datasets had names. */
+  team?: 'exp' | 'gc';
   holeId: string;
   x: number; // Easting
   y: number; // Northing
@@ -60,7 +64,7 @@ export interface NumericStyle {
   breaks?: number[];
   /** breaks.length + 1 colours: [below first cut-off, ≥ breaks[0], ≥ breaks[1], …] */
   colors?: string[];
-  /** Material names for the classes (same order as colors), used by Compare and Layout. */
+  /** Material names for the classes (same order as colors), used by Query and Layout. */
   names?: string[];
 }
 
@@ -73,7 +77,7 @@ export interface Benching {
   naming?: 'rl' | 'ul';
 }
 
-/** Outline drawn on the map (project coordinates). Also used as a dig block. */
+/** An outline with a top and a bottom (project coordinates). The app no longer makes these; projects that have them keep them. */
 export interface Area {
   id: string;
   name: string;
@@ -108,6 +112,8 @@ export interface ProjectSettings {
   holePrefix?: string;
   holeDepth?: number;
   holeType?: string;
+  /** Tonnes per cubic metre used where a block model has no density of its own. */
+  density?: number;
 }
 
 /** One thing on a layout page. Position and size in millimetres from the top left of the paper. */
@@ -130,7 +136,7 @@ export interface LayoutText extends OnPage { type: 'text'; text: string; /** Let
 export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
 export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
 export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'compass' | 'simple' }
-export interface LayoutTable extends OnPage { type: 'table'; models: 'both' | 'a' | 'b'; /** Counts this model, whichever two are being compared. */ model?: string; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
+export interface LayoutTable extends OnPage { type: 'table'; /** Only for earlier versions of the app. */ models: 'a'; /** The model it counts; missing = the first one. */ model?: string; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
 export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
 export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
 export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
@@ -146,8 +152,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'compare';
-export interface CompareSetup { a: string | null; b: string | null; /** Column compared. */ field?: string | null; /** Count every block, even where the other model has none. Off: only the ground both models have. */ allGround?: boolean; /** How the comparison is looked at. */ view?: 'map' | '3d'; show?: 'both' | 'a' | 'b'; area: string; tonnes: boolean }
+export type ToolKey = 'plan' | 'model' | 'query';
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
@@ -244,13 +249,18 @@ export interface Project {
   structures?: StructureData;
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
+  /** The user's own layers, in order. Missing = saved before there were any. */
+  layers?: Layer[];
+  holeSets?: HoleSet[];
+  /** The user's names for planned holes and structures. */
+  names?: { planned?: string; structures?: string };
   benching?: Benching;
   settings?: ProjectSettings;
   areas?: Area[];
   planned?: PlannedHole[];
   layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; compare?: CompareSetup; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; showStructures?: boolean; hiddenStructures?: string[] };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;

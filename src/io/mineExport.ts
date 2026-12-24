@@ -1,7 +1,6 @@
-// Files for the field: planned holes (CSV), dig plan (DXF) and a one-image PDF.
+// Files for the field: planned holes (CSV) and a one-image PDF.
 import { toCsv } from './parse';
 import type { PlannedHole } from '../core/types';
-import type { Pt } from '../core/mine';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -12,25 +11,6 @@ export function plannedCsv(holes: PlannedHole[], dipDown: 'negative' | 'positive
     collar: toCsv(['HoleID', 'Easting', 'Northing', 'RL', 'Depth', 'Azimuth', 'Dip', 'Type'], holes.map((p) => [p.name, r3(p.x), r3(p.y), r3(p.z), r3(p.depth), r3(p.azimuth), dip(p), p.type])),
     survey: toCsv(['HoleID', 'Depth', 'Azimuth', 'Dip'], holes.map((p) => [p.name, 0, r3(p.azimuth), dip(p)])),
   };
-}
-
-export interface DigBlock { number: string; outline: Pt[]; label: Pt; lines: string[] }
-
-/** DXF R12 (read by every CAD and survey package): closed outlines and text, in mine coordinates at the flitch floor. */
-export function digPlanDxf(blocks: DigBlock[], rl: number, textHeight: number): string {
-  const o: (string | number)[] = [0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 0, 'ENDSEC', 0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 70, 3];
-  for (const [name, col] of [['DIG_OUTLINE', 1], ['DIG_NUMBER', 7], ['DIG_GRADE', 3]] as const) o.push(0, 'LAYER', 2, name, 70, 0, 62, col, 6, 'CONTINUOUS');
-  o.push(0, 'ENDTAB', 0, 'ENDSEC', 0, 'SECTION', 2, 'ENTITIES');
-  const text = (layer: string, x: number, y: number, h: number, s: string) => o.push(0, 'TEXT', 8, layer, 10, r3(x), 20, r3(y), 30, r3(rl), 40, h, 1, s.replace(/[^\x20-\x7e]/g, ''));
-  for (const b of blocks) {
-    o.push(0, 'POLYLINE', 8, 'DIG_OUTLINE', 66, 1, 10, 0, 20, 0, 30, r3(rl), 70, 1);
-    for (const [x, y] of b.outline) o.push(0, 'VERTEX', 8, 'DIG_OUTLINE', 10, r3(x), 20, r3(y), 30, r3(rl));
-    o.push(0, 'SEQEND', 8, 'DIG_OUTLINE');
-    text('DIG_NUMBER', b.label[0], b.label[1], textHeight * 1.4, b.number);
-    b.lines.forEach((s, i) => text('DIG_GRADE', b.label[0], b.label[1] - textHeight * 1.7 * (i + 1), textHeight, s));
-  }
-  o.push(0, 'ENDSEC', 0, 'EOF');
-  return o.join('\r\n') + '\r\n';
 }
 
 /** Minimal PDF holding one JPEG that fills the page. */

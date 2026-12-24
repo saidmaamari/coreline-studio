@@ -3,6 +3,10 @@
   // No server code runs; user data never leaves the browser.
   "name": "coreline-studio",
   "compatibility_date": "2025-06-01",
+  // One address per job: production is only https://coreline-studio.uk (set in the Cloudflare dashboard),
+  // previews are only on https://<branch>-coreline-studio.saeedalmamari387.workers.dev.
+  "workers_dev": false,
+  "preview_urls": true,
   "assets": {
     "directory": "./dist",
     "not_found_handling": "single-page-application"

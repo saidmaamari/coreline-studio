@@ -58,12 +58,10 @@ const P = {
   blocks: cubes(16, 30.5, 4.8, 3, (i, j, k) => (k === 2 && i === 0 && j === 0 ? null : k === 2 && i + j === 1 ? (i ? 1 : null) : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0)),
   model: '<path class="s thin x" d="M16 2l12 6.9v14L16 30 4 22.9v-14zM4 8.9l12 7 12-7M16 15.9V30" opacity=".6"/><path class="gr o" d="M8 20c-1.5-4 1.5-6.5 4.5-7.5 2.5-.9 3-4 6.5-4.5 4-.5 6.5 3 5 7-1.2 3.2-4 3.5-6 6-2.3 2.8-8.3 3.5-10-1z"/><path class="f5" d="M10.5 22.3c3 .5 5-.6 6.6-2.6 2-2.5 5-2.7 6.3-5.7.4 4.5-3.4 4.7-5.4 7.2-1.8 2.3-5.5 3.1-7.5 1.1z" opacity=".7"/>',
   reserve: `${cubes(13, 30, 4.6, 3, (i, j, k) => (k === 2 && i + j < 2 ? null : (i * 2 + j + k * 2) % 4 === 1 ? 1 : (i + j * 2 + k) % 5 === 2 ? 2 : 0))}${arrow(25, 8, 180, 1.2)}`,
-  compare: `${cubes(9, 25, 4.3, 2, (i, j, k) => (i + k) % 2)}${cubes(23, 25, 4.3, 2, (i, j, k) => (k === 1 && !i && !j ? null : (j + k) % 2 ? 2 : 0))}<path class="s thin x" d="M16 4v24" stroke-dasharray="2 2"/>`,
   // Mine
   drill: '<path class="f5 o" d="M4 25.5h17a2.3 2.3 0 0 1 0 4.5H4a2.3 2.3 0 0 1 0-4.5z"/><g class="f2"><circle cx="5" cy="27.75" r="1.2"/><circle cx="10" cy="27.75" r="1.2"/><circle cx="15" cy="27.75" r="1.2"/><circle cx="20" cy="27.75" r="1.2"/></g><path class="gb o" d="M3 19h13v6.5H3z"/><path class="ga o" d="M9 13h7v8H9z"/><path class="f5" d="M10.5 14.5h4v3.5h-4z"/><path class="f2 o" d="M20 2h5v26h-5z"/><path class="s thin" d="M20 7l5-5M20 12l5-5M20 17l5-5M20 22l5-5M20 27l5-5"/><path class="gb o" d="M19 9h7v4h-7z"/><path class="xf" d="M21.7 13h1.6v17h-1.6z"/><path class="s x" d="M16 16l4-4"/>',
   pattern: (() => { const at = (i: number, j: number): P2 => [16 + (i - j) * 3.9, 21.7 - (i + j) * 2.25]; let o = box(16, 27, 16, 16, 4, 'ga o', 'f3 o', 'f4 o'); for (let j = 2; j >= 0; j--) for (let i = 2; i >= 0; i--) { const [x, y] = at(i, j); o += `<path class="f6" d="M${n(x - 0.9)} ${n(y - 5)}h1.8v5h-1.8z"/><ellipse class="f5" cx="${n(x)}" cy="${n(y)}" rx="1.9" ry="1"/><ellipse class="f1 o" cx="${n(x)}" cy="${n(y - 5)}" rx="1.5" ry=".8"/>`; } return o; })(),
   area: '<path class="f5 o" d="M4 15l9-7 14 3 1 8v4l-13 6-11-8z"/><path class="ga o" d="M4 15l9-7 14 3 1 8-13 6z"/><g class="f6 h"><path d="M2.3 13.3h3.4v3.4H2.3zM11.3 6.3h3.4v3.4h-3.4zM25.3 9.3h3.4v3.4h-3.4zM26.3 17.3h3.4v3.4h-3.4zM13.3 23.3h3.4v3.4h-3.4z"/></g>',
-  digplan: `${box(16, 30, 16, 16, 4, 'f3 o', 'f4 o', 'f5 o')}${box(16, 26, 10, 16, 5, 'ga o', 'f3 o', 'f5 o')}${box(8.5, 16.5, 6, 6, 4, 'f5 o', 'f5 o', 'f6 o')}<path class="s thin" d="M12 22l8-4.6" stroke-dasharray="2 1.5"/>${arrow(24, 9, 55, 1.05)}`,
   // Share
   sheet: '<path class="f5" d="M4.5 7H30v21.5H4.5z" opacity=".45"/><path class="f1 o" d="M2.5 4.5h26v22h-26z"/><path class="f3 o" d="M5 7h14v12H5z"/><path class="f5" d="M7.5 16.5l3-6.5 5 1.5 1.5 4-5 2.5z"/><path class="s thin" d="M21.5 8h4.5M21.5 11h4.5M21.5 14h4.5M5 22h14M5 24.3h9"/><path class="f4 o" d="M20.5 19h6v5.5h-6z"/>',
   image: `<path class="f1 o" d="M2.5 5h27v22h-27z"/><g clip-path="url(#ic-im)"><path class="ga" d="M5 7.5h22v17H5z"/>${land(24)}</g><path class="o" d="M5 7.5h22v17H5z"/>`,
@@ -92,6 +90,29 @@ const P = {
   frame: '<path class="gb o" fill-rule="evenodd" d="M3 5h26v22H3zM7.5 9.5v13h17v-13z"/><path class="s thin" d="M3 5l4.5 4.5M29 5l-4.5 4.5M3 27l4.5-4.5M29 27l-4.5-4.5"/>',
   fileBlank: page(''),
   copy: '<path class="f3 o" d="M4 3h15v20H4z"/><path class="ga o" d="M11 9h11l5 5v15.5H11z"/><path class="f3 o" d="M22 9v5h5z"/>',
+  // Everyday tools
+  paste: '<path class="gb o" d="M4 5h19v24H4z"/><path class="f5 o" d="M9 2.5h9v5H9z"/><path class="f1 o" d="M12 11h11l5 5v14H12z"/><path class="f3 o" d="M23 11v5h5z"/><path class="s thin" d="M15 20h10M15 23h10M15 26h7"/>',
+  cut: '<path class="ga o" d="M8 2.5l10.5 18-2.6 1.5L7 5.5z"/><path class="f3 o" d="M24 2.5l-10.5 18 2.6 1.5L25 5.5z"/><path class="f5" fill-rule="evenodd" d="M10 19a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8zM22 19a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8z"/>',
+  duplicate: `${box(11, 22, 9, 9, 9, 'f2 o', 'f3 o', 'f4 o')}${box(20, 30, 9, 9, 9, 'ga o', 'f4 o', 'f5 o')}`,
+  erase: '<path class="ga o" d="M13 5l14 8-7 12.5-14-8z"/><path class="f5 o" d="M6 17.500l14 8-1.800 3H11L4.600 24.500c-1-.6-1.300-1.700-.8-2.700z"/><path class="s x" d="M4 29.500h24"/>',
+  undoBig: '<path class="s bold" d="M11 5L4.500 11.500 11 18"/><path class="s bold" d="M5 11.500h13a8 8 0 0 1 0 16h-7"/>',
+  selectAll: `${box(16, 23, 8, 8, 7)}<path class="s x" stroke-dasharray="3 2.500" d="M3 3h26v26H3z"/>`,
+  deselect: '<path class="s" stroke-dasharray="3 2.500" d="M3 3h26v26H3z"/><path class="s bold" d="M11 11l10 10M21 11L11 21"/>',
+  move: `<path class="gb o" d="M12 12h8v8h-8z"/>${arrow(16, 6.5, 0)}${arrow(25.5, 16, 90)}${arrow(16, 25.5, 180)}${arrow(6.5, 16, -90)}`,
+  measure: '<path class="s x" d="M6 25L26 7"/><g class="ga o"><circle cx="6" cy="25" r="3.600"/><circle cx="26" cy="7" r="3.600"/></g><path class="s thin" d="M10.500 17.500l3 3.300M14.500 14l3 3.300M18.500 10.400l3 3.300"/>',
+  query: `${box(12, 29, 11, 11, 9, 'f1 o', 'f3 o', 'f4 o')}<path class="f6 h" d="M20 2.500h9.500v15H20z"/><path class="ga o" d="M19 1.500h11v16H19z"/><path class="s thin" d="M21.500 5h6M21.500 8.200h6M21.500 11.400h6M21.500 14.600h4"/>`,
+  // Showing
+  hide: '<path class="ga o" d="M2.500 16c4-6.500 8.500-9 13.500-9s9.500 2.500 13.500 9c-4 6.500-8.500 9-13.500 9S6.500 22.500 2.500 16z"/><circle class="f5 o" cx="16" cy="16" r="5.200"/><path class="s bold" d="M6 27L26 5"/>',
+  showAll: '<path class="ga o" d="M2.500 16c4-6.500 8.500-9 13.500-9s9.500 2.500 13.500 9c-4 6.500-8.500 9-13.500 9S6.500 22.500 2.500 16z"/><circle class="f5 o" cx="16" cy="16" r="5.200"/><path class="hl" d="M13 15a3.200 3.200 0 0 1 3-2.500v1.400a2 2 0 0 0-1.700 1.400z"/>',
+  isolate: `<g opacity=".3">${box(7, 20, 6, 6, 6)}${box(25, 20, 6, 6, 6)}</g>${box(16, 29, 9, 9, 9, 'ga o', 'f4 o', 'f6 o')}`,
+  fitSel: `${box(14, 21, 7, 7, 6.500)}<circle class="s x" cx="14" cy="14" r="11"/><path class="s bold" d="M22.500 22.500l6.500 6.500"/>`,
+  sides: `${box(14, 28, 11, 11, 10.500, 'f1 o', 'f5 o', 'f3 o')}<path class="s x" d="M21 5a12 12 0 0 1 8 9"/><path class="xf" d="M30.500 11l-.8 6-4.500-3.500z"/>`,
+  ghost: `<g opacity=".4">${box(16, 30, 15, 15, 14.500, 'f1 o', 'f2 o', 'f3 o')}</g>${box(16, 23, 6.500, 6.500, 6.500, 'f4 o', 'f5 o', 'f6 o')}`,
+  // Solids
+  solid: '<path class="f1 o" d="M9 5l12-2 8 9-13 4z"/><path class="f3 o" d="M9 5l7 11-5 13-8-14z"/><path class="f5 o" d="M16 16l13-4-5 14-13 3z"/><path class="s thin" d="M16 16l8 10"/>',
+  raise: `<path class="s thin" stroke-dasharray="2 1.500" d="M3 24l11-6 11 4"/>${box(14, 30, 11, 11, 11, 'ga o', 'f4 o', 'f5 o')}${arrow(26, 9, 0, 1.2)}`,
+  link: '<path class="f3" d="M3 24l7-15 12 1 7 14-13 6z" opacity=".75"/><path class="f5" d="M16 30l-2-17 8-3 7 14z" opacity=".6"/><path class="f4 o" d="M3 24l12-5 14 5-13 6z"/><path class="ga o" d="M10 9l7-4 5 5-8 3z"/><path class="s thin" d="M3 24l7-15M16 30l-2-17M29 24l-7-14"/>',
+  shell: `<g opacity=".55">${cubes(16, 31, 4.8, 3, () => 0)}</g><path class="f6 o" d="M9 17c0-5 4-7 8-6s8 3 6 8-7 6-10 4-4-3-4-6z"/><path class="hl" d="M12 15c1-2 3-2.500 5-2l-.5 1.500c-1.500-.3-2.800.2-3.400 1.300z"/>`,
   // Layers
   holes: rod(6.5, 4, 24, 4.5) + rod(15, 4, 26, 4.5, -8, '<path class="f6" d="M12.75 14h4.5v7h-4.5z"/>') + rod(23, 4, 25, 4.5, -14, '<path class="f5" d="M20.75 9h4.5v5h-4.5z"/>'),
   disc: `${rod(16, 2.5, 27, 6)}<g transform="rotate(-24 16 16)"><ellipse class="f6" cx="16" cy="17.5" rx="13" ry="4.6"/><ellipse class="ga o" cx="16" cy="16" rx="13" ry="4.6"/><path class="gc" d="M13.5 8h5.5v7.5h-5.5z" opacity="0"/></g><path class="gc o" d="M13 3h6v11.8c-1.6.9-4 1.6-6 1.9z"/><ellipse class="f1 o" cx="16" cy="3" rx="3" ry="1.2"/>`,

@@ -1,7 +1,7 @@
 // Bottom bar: where the pointer is, which bench and flitch you are on, and how the view is cut.
 import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
 import { crsOptions } from '../core/crs';
-import { r2 } from '../compare';
+import { r2 } from '../measure';
 import { state } from '../state';
 import { blockColour, gradeAt } from '../views/blockDraw';
 import { describe } from './remove';
@@ -24,7 +24,7 @@ export class LevelBar {
   /** The cut is only seen in 3D, so the shell goes there. */
   onCut: () => void = () => {};
 
-  private setCut(on: boolean) {
+  setCut(on: boolean) {
     if (on && !state.picked) { const b = state.benching, f = flitchHeight(b), lo = flitchFloor(b, state.level.rl); state.setSlice(lo, lo + f); }
     state.cut.on = on;
     state.emit('level');

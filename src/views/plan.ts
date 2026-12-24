@@ -12,11 +12,12 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
-import type { DemLayer, LinesLayer, Team } from '../core/types';
-import { r2 } from '../compare';
+import type { Collar, DemLayer, LinesLayer } from '../core/types';
+import { r2 } from '../measure';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
+import { freeLabels } from './labels';
 import { GroundImage } from './groundImage';
 import type { GridDef } from '../model/engine';
 
@@ -27,6 +28,7 @@ export class PlanView {
   private map: L.Map | null = null;
   private mapEl: HTMLElement;
   private layer = L.layerGroup();
+  private nameLayer = L.layerGroup();
   private sectionLayer = L.layerGroup();
   private userLayers = L.layerGroup();
   private blockLayer = L.layerGroup();
@@ -56,7 +58,7 @@ export class PlanView {
     this.el = h('div', { class: 'view plan-view' },
       h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
         h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
-          nav('fit', 'Fit', 'Bring all holes back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
+          nav('fit', 'Fit', 'Bring everything that is switched on back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
@@ -90,7 +92,7 @@ export class PlanView {
 
   private build() {
     // The map background shows its provider where the project is, so it is asked for again in each project.
-    if (state.project?.id !== this.projectId) { this.projectId = state.project?.id; this.basemap = 'none'; }
+    if (state.project?.id !== this.projectId) { this.finishOutline(true); this.dropKept(); this.projectId = state.project?.id; this.basemap = 'none'; }
     const crs = state.project?.crs ?? null;
     this.proj = projector(crs);
     const mode = this.proj ? 'geo' : 'local';
@@ -113,12 +115,15 @@ export class PlanView {
       this.map.createPane('userLines').style.zIndex = '360';
       this.lineRenderer = L.canvas({ pane: 'userLines', padding: 0.3 });
       this.map.createPane('blocks').style.zIndex = '345';
-      this.map.createPane('areas').style.zIndex = '420';
+      const above = this.map.createPane('areas').style;
+      above.zIndex = '420';
+      above.pointerEvents = 'none'; // only drawn on: it lies over the holes and outlines, which are what gets clicked
       this.userLayers = L.layerGroup().addTo(this.map);
       this.blockLayer = L.layerGroup().addTo(this.map);
       this.areaLayer = L.layerGroup().addTo(this.map);
       this.plannedLayer = L.layerGroup().addTo(this.map);
       this.layer.addTo(this.map);
+      this.nameLayer.addTo(this.map);
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
@@ -128,7 +133,7 @@ export class PlanView {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
-      this.map.on('moveend', () => { if (state.showLabels && state.shownTeams.gc && state.teamCount('gc')) { const was = this.gcNames; this.namesFit(); if (was || this.gcNames) this.draw(); } });
+      this.map.on('moveend', () => this.drawNames());
       this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
@@ -226,15 +231,19 @@ export class PlanView {
 
   zoom(d: number) { this.map?.setZoom(this.map.getZoom() + d); }
 
-  fit() {
-    const e = state.extent();
-    if (!this.map || !e) return;
-    if (this.poly) return;
+  fit(e = state.shownExtent()) {
+    if (!this.map || this.poly) return;
     if (!this.mapEl.clientWidth || !this.mapEl.clientHeight) { this.fitted = false; return; }
     this.map.invalidateSize();
-    const pad = Math.max(20, (e.maxX - e.minX) * 0.05);
+    if (!e) { // nothing in the project yet: an open sheet to look at and draw on
+      if (this.mode === 'geo') this.map.setView(this.toLL(500000, 0), 5); else this.map.fitBounds(L.latLngBounds([0, 0], [1000, 1000]));
+      this.fitted = true;
+      return;
+    }
+    const pad = Math.max(20, Math.max(e.maxX - e.minX, e.maxY - e.minY) * 0.05);
     this.map.fitBounds(L.latLngBounds(this.toLL(e.minX - pad, e.minY - pad), this.toLL(e.maxX + pad, e.maxY + pad)));
     this.fitted = true;
+    this.drawNames(); // the first fit ends before the map counts as placed
   }
 
   /** Ground on screen: min x, min y, max x, max y. Null before the map was ever shown. */
@@ -282,15 +291,14 @@ export class PlanView {
   draw() {
     if (!this.map) return;
     this.layer.clearLayers();
+    this.drawNames();
     const p = state.project;
     if (!p || !state.holesVisible()) return;
-    // Hundreds of close-spaced holes would hide the map under their names, so those names wait until they fit.
-    const named = this.namesFit();
     const ref = state.holeField;
     const f = state.field(ref);
     const sum = ref ? this.summary(ref) : null;
     for (const c of state.shownCollars()) {
-      const path = state.paths.get(c.holeId), gc = c.team === 'gc';
+      const path = state.paths.get(c.holeId), close = state.isClose(c);
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
       // Trace (projected)
@@ -323,9 +331,9 @@ export class PlanView {
       const col = ref ? state.colorOf(ref, v) : null;
       const m = L.circleMarker(this.toLL(c.x, c.y), {
         renderer: this.renderer,
-        radius: sel ? 8 : gc ? 3.5 : 5,
+        radius: sel ? 8 : close ? 3.5 : 5,
         color: sel ? cssVar('--c-hl') : cssVar('--c-collar-edge'),
-        weight: sel ? 4 : gc ? 0.8 : 1.2,
+        weight: sel ? 4 : close ? 0.8 : 1.2,
         fillColor: col ? rgbToHex(col) : '#9aa4b2',
         fillOpacity: 1,
       });
@@ -333,24 +341,26 @@ export class PlanView {
       m.bindTooltip(`<b>${esc(c.holeId)}</b><br>${esc(c.depth)} m · az ${esc(c.azimuth ?? '–')} / dip ${esc(c.dip ?? '–')}<br>${f ? esc(f.column) + ': ' + esc(String(valTxt)) : ''}`, { direction: 'top', offset: [0, -6] });
       m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'hole', id: c.holeId }, e.originalEvent.shiftKey); });
       m.addTo(this.layer);
-      if (state.showLabels && (named(c) || sel)) {
-        L.marker(this.toLL(c.x, c.y), {
-          icon: L.divIcon({ className: 'hole-label' + (sel ? ' sel' : ''), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
-          interactive: false,
-          keyboard: false,
-        }).addTo(this.layer);
-      }
     }
   }
 
-  /** Which names to write: exploration holes always, grade control holes once they are far enough apart on screen. */
-  private namesFit(): (c: { team?: Team; x: number; y: number }) => boolean {
-    if (!this.map || !this.fitted || !state.teamCount('gc')) return (c) => c.team !== 'gc';
-    const o = state.project!.collars[0], s = state.holeSpacing('gc'), px = this.map.latLngToContainerPoint(this.toLL(o.x, o.y)).distanceTo(this.map.latLngToContainerPoint(this.toLL(o.x + s, o.y))), w = this.window();
-    this.gcNames = px > 55;
-    return (c) => c.team !== 'gc' || (this.gcNames && !!w && c.x >= w[0] && c.x <= w[2] && c.y >= w[1] && c.y <= w[3]);
+  /** Hole names, as many as fit without covering each other; zooming in brings out the rest. Picked holes come first; close-spaced ones come last and never cover their neighbours. */
+  private drawNames() {
+    this.nameLayer.clearLayers();
+    const w = this.window();
+    if (!this.map || !this.fitted || !w || !state.project || !state.showLabels || !state.holesVisible()) return;
+    const map = this.map, rank = (c: Collar) => (state.holeSel(c.holeId) ? 0 : state.isClose(c) ? 2 : 1);
+    const holes = state.shownCollars().filter((c) => state.paths.has(c.holeId)).map((c) => ({ c, r: rank(c) })).sort((a, b) => a.r - b.r);
+    const free = freeLabels(holes.map(({ c, r }) => { const q = map.latLngToContainerPoint(this.toLL(c.x, c.y)); return { x: q.x, y: q.y, text: c.holeId, shy: r === 2 }; }));
+    holes.forEach(({ c, r }, i) => {
+      if (r && !free[i] || c.x < w[0] || c.x > w[2] || c.y < w[1] || c.y > w[3]) return;
+      L.marker(this.toLL(c.x, c.y), {
+        icon: L.divIcon({ className: 'hole-label' + (r ? '' : ' sel'), html: esc(c.holeId), iconSize: [0, 0], iconAnchor: [-7, 6] }),
+        interactive: false,
+        keyboard: false,
+      }).addTo(this.nameLayer);
+    });
   }
-  private gcNames = false;
 
   /** Width of one block on screen; 0 before the map has a position. */
   private blockPx(g: GridDef): number {
@@ -376,9 +386,9 @@ export class PlanView {
     state.areas.forEach((a, i) => {
       if (a.hidden) return;
       const here = !state.picked || !!areaRange(a, state.picked); // an area above or below the picked level is only a faint dashed line
-      const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
+      const sel = state.isTarget('area', a.id);
       const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'area', id: a.id }, e.originalEvent.shiftKey); };
-      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (on ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (sel ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : sel ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
       // A wide unseen edge makes the outline easy to click without covering the holes inside it.
       L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
       const [x, y] = labelPoint(a.outline);
@@ -431,18 +441,45 @@ export class PlanView {
   }
 
   // ---------- Outline drawing ----------
-  private poly: { pts: Pt[]; line: L.Polyline; dots: L.LayerGroup; done: (p: Pt[] | null) => void } | null = null;
+  private poly: { pts: Pt[]; line: L.Polyline; dots: L.LayerGroup; done: (p: Pt[] | null) => void; /** A line instead of an outline. */ path?: { most: number; keep: boolean; say: (p: Pt[]) => string } } | null = null;
+  /** A measured line that stays on the map until it is closed. */
+  private kept: { line: L.Polyline; dots: L.LayerGroup } | null = null;
 
-  /** Click corner by corner; Enter, double-click or a click on the first corner closes the outline. */
-  drawOutline(): Promise<Pt[] | null> {
+  private dropKept() { this.kept?.line.remove(); this.kept?.dots.remove(); this.kept = null; }
+
+  /** Click along a line. `say` writes the message over the map as it grows; it ends by itself after `most` points. */
+  private drawPath(path: { most: number; keep: boolean; say: (p: Pt[]) => string }): Promise<Pt[] | null> {
+    const out = this.drawOutline();
+    if (this.poly) { this.poly.path = path; this.sayPath(this.poly.pts); this.onDrawing(); }
+    return out;
+  }
+  private sayPath(p: Pt[]) { this.say(this.poly!.path!.say(p), ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]); }
+
+  /** From one point to another, for moving things by eye. */
+  pickMove(): Promise<Pt[] | null> {
+    return this.drawPath({ most: 2, keep: false, say: (p) => (p.length ? `Click where that point should go.   ${lineText(p)}` : 'Click a point to move from.') });
+  }
+
+  get measuring(): boolean { return !!this.poly?.path?.keep; }
+  async measure() {
+    if (this.measuring) { this.finishOutline(true); return; }
+    const p = await this.drawPath({ most: Infinity, keep: true, say: (q) => (q.length ? lineText(q) : 'Click two or more points to measure between them. Press Enter to finish.') });
+    if (p) this.say(`${lineText(p)}   Ground ${state.topoAt(...p[p.length - 1]) >= state.topoAt(...p[0]) ? 'rises' : 'falls'} ${Math.abs(state.topoAt(...p[p.length - 1]) - state.topoAt(...p[0])).toFixed(1)} m`, ['Measure again', () => void this.measure()], ['Close', () => { this.dropKept(); this.say(null); }]);
+  }
+
+
+  /** Click corner by corner; Enter, double-click or a click on the first corner closes the outline. `under`: outlines to show meanwhile. */
+  drawOutline(under: Pt[][] = []): Promise<Pt[] | null> {
     this.finishOutline(true);
+    this.dropKept();
     if (!this.map) return Promise.resolve(null);
     if (this.isDrawing) this.stopDraw();
     const map = this.map;
     map.doubleClickZoom.disable();
+    const guides = L.layerGroup(under.map((o) => L.polygon(o.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar('--c-area'), weight: 1.5, dashArray: '3 6', fill: false, interactive: false }))).addTo(map);
     return new Promise((done) => {
-      this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done };
-      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
+      this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done: (o) => { guides.remove(); done(o); } };
+      this.say('Click the corners of the outline. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
       this.syncCursor();
     });
   }
@@ -452,12 +489,13 @@ export class PlanView {
     if (!d || !map) return;
     const px = map.latLngToContainerPoint(ll);
     const near = (q: Pt) => map.latLngToContainerPoint(this.toLL(q[0], q[1])).distanceTo(px);
-    if (d.pts.length >= 3 && near(d.pts[0]) < 12) { this.finishOutline(false); return; }
+    if (!d.path && d.pts.length >= 3 && near(d.pts[0]) < 12) { this.finishOutline(false); return; }
     if (d.pts.length && near(d.pts[d.pts.length - 1]) < 4) return; // second click of a double-click
     const [x, y] = this.toXY(ll);
     d.pts.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
     L.circleMarker(ll, { pane: 'areas', radius: d.pts.length === 1 ? 7 : 4, color: cssVar('--c-area'), fillColor: cssVar('--bg-2'), fillOpacity: 1, weight: 2, interactive: false }).addTo(d.dots);
     d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
+    if (d.path && d.pts.length >= d.path.most) this.finishOutline(false); else if (d.path) this.sayPath(d.pts);
   }
 
   /** Take back the last corner. */
@@ -492,13 +530,16 @@ export class PlanView {
   private finishOutline(cancel: boolean) {
     const d = this.poly;
     if (!d) return;
-    if (!cancel && d.pts.length < 3) { toast('An area needs at least three corners', 'error'); return; }
-    if (!cancel && selfIntersects(d.pts)) { toast('The outline crosses itself. Press Esc and draw it again.', 'error', 6000); return; }
-    d.line.remove(); d.dots.remove();
+    if (!cancel && d.path && d.pts.length < 2) { toast('Click at least two points', 'error'); return; }
+    if (!cancel && !d.path && d.pts.length < 3) { toast('An outline needs at least three corners', 'error'); return; }
+    if (!cancel && !d.path && selfIntersects(d.pts)) { toast('The outline crosses itself. Press Esc and draw it again.', 'error', 6000); return; }
+    d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
+    if (!cancel && d.path?.keep) this.kept = { line: d.line, dots: d.dots }; else { d.line.remove(); d.dots.remove(); }
     this.poly = null;
     this.map?.doubleClickZoom.enable();
     this.say(null);
     this.syncCursor();
+    this.onDrawing();
     d.done(cancel ? null : d.pts);
   }
 
@@ -645,9 +686,9 @@ export class PlanView {
       if (state.tool === 'plan' && this.onPlace) { const [x, y] = this.toXY(e.latlng); this.onPlace(Math.round(x * 100) / 100, Math.round(y * 100) / 100); }
       else if ((state.target || state.selectedHole) && !e.originalEvent.shiftKey) state.setTargets([]);
     });
-    map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= 3) this.finishOutline(false); });
+    map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= (this.poly.path ? 2 : 3)) this.finishOutline(false); });
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
-      if (this.poly?.pts.length) this.poly.line.setLatLngs([...this.poly.pts.map((q) => this.toLL(q[0], q[1])), e.latlng]);
+      if (this.poly?.pts.length) { this.poly.line.setLatLngs([...this.poly.pts.map((q) => this.toLL(q[0], q[1])), e.latlng]); if (this.poly.path) this.banner.firstChild!.textContent = this.poly.path.say([...this.poly.pts, this.toXY(e.latlng)]); }
     });
     if (this.keysBound) return;
     this.keysBound = true;
@@ -661,4 +702,12 @@ export class PlanView {
 
 function esc(s: string | number): string {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+}
+
+/** Length and direction of a line; with more than two points also its last leg. */
+function lineText(p: Pt[]): string {
+  const legs = p.slice(1).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1])), total = legs.reduce((s, v) => s + v, 0);
+  if (!legs.length) return 'Click the next point.';
+  const a = p[p.length - 2], b = p[p.length - 1], az = ((Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI + 360) % 360, way = `azimuth ${az.toFixed(1)}°`;
+  return legs.length === 1 ? `${total.toFixed(1)} m, ${way}` : `${total.toFixed(1)} m in all. Last leg ${legs[legs.length - 1].toFixed(1)} m, ${way}`;
 }

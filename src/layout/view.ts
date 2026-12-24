@@ -8,7 +8,7 @@ import { closeMenu, menu } from '../ui/menu';
 import { bindPointer, boxTakes } from '../ui/move';
 import { clearOffers, isTyping } from '../ui/remove';
 import { jpegPdf } from '../io/mineExport';
-import { levelText, pickPair } from '../compare';
+import { levelText } from '../measure';
 import { COORD_BELOW, COORD_LEFT, drawItem, FIELDS, fillFields, legendRows, levelOf, mapFor, modelOf, pageCanvas, paperOf, SCALES, textHeight, viewOf } from './draw';
 import { makeItem, makeLayout, type Start } from './make';
 
@@ -41,7 +41,7 @@ export class LayoutView {
   onSpace: (inLayout: boolean) => void = () => {};
   /** Ground the model window shows. */
   modelWindow: () => Layout['view'] = () => null;
-  capture: (what: '3d' | 'section' | 'compare') => HTMLCanvasElement | null = () => null;
+  capture: (what: '3d' | 'section') => HTMLCanvasElement | null = () => null;
 
   constructor() {
     this.stage.append(this.paper);
@@ -99,7 +99,6 @@ export class LayoutView {
 
   startMenu(anchor: HTMLElement) {
     menu(anchor, [
-      { label: 'Two models and a table', hint: 'Side by side, with legend, scale and title', icon: 'compare', run: () => this.add('compare') },
       { label: 'One map', hint: 'With legend, scale, table and title', icon: 'map', run: () => this.add('one') },
       { label: 'Blank page', hint: 'Add only what you want', icon: 'fileBlank', run: () => this.add('blank') },
     ]);
@@ -196,10 +195,9 @@ export class LayoutView {
       c.drawImage(cv, 0, 0, out.width, out.height);
       const mm = w > 1.6 * q ? 180 : 90; this.insert('picture', { src: out.toDataURL(png ? 'image/png' : 'image/jpeg', 0.9), w: w >= q ? mm : (mm * w) / q, h: w >= q ? (mm * q) / w : mm });
     };
-    const view = (what: '3d' | 'section' | 'compare') => () => { const cv = this.capture(what); if (cv) put(cv, cv.width, cv.height, false); else toast(what === 'compare' ? 'Open Compare in Model first, set it to 3D, then add it here.' : `Open the ${what === '3d' ? '3D' : 'Section'} view once in Model first, then add it here.`, 'info', 5000); };
+    const view = (what: '3d' | 'section') => () => { const cv = this.capture(what); if (cv) put(cv, cv.width, cv.height, false); else toast(`Open the ${what === '3d' ? '3D' : 'Section'} view once in Model first, then add it here.`, 'info', 5000); };
     menu(anchor, [
       { label: '3D view', hint: 'As it looks now', icon: 'cube', run: view('3d') },
-      { label: '3D comparison', hint: 'Both models, as Compare shows them', icon: 'compare', run: view('compare') },
       { label: 'Section view', hint: 'As it looks now', icon: 'crosscut', run: view('section') },
       { label: 'Picture or logo', hint: '.png  .jpg', icon: 'image', run: () => void pickFiles('.png,.jpg,.jpeg,.svg', false).then(([f]) => {
         if (!f) return;
@@ -478,8 +476,8 @@ export class LayoutView {
       h('div', { class: 'row2' },
         field('Paper', select((['A4', 'A3', 'A2', 'A1'] as PaperSize[]).map((v) => ({ value: v, label: v })), l.paper, (v) => { l.paper = v as PaperSize; change(); })),
         field('Turned', select([{ value: 'l', label: 'Landscape' }, { value: 'p', label: 'Portrait' }], l.portrait ? 'p' : 'l', (v) => { l.portrait = v === 'p'; change(); }))),
-      field('Area shown', select([{ value: '*', label: 'Default, the model window' }, ...(state.areas.length > 1 ? [{ value: 'all', label: `All ${state.areas.length} areas` }] : []), ...state.areas.map((a) => ({ value: a.id, label: a.name }))], state.areas.some((a) => a.id === l.area) || l.area === 'all' ? l.area : '*', (v) => { l.area = v; change(); }), 'Maps and tables on this page follow it.'),
-      l.area === '*' ? h('div', null, h('button', { class: 'btn small', onclick: () => { const v = this.modelWindow(); if (!v) { toast('Open the map in Model first', 'info'); return; } l.view = v; for (const i of l.items) if (i.type === 'map') i.fit = true; change(); } }, 'Take the model window as it is now')) : h('span', { class: 'hidden' }),
+      state.areas.length ? field('Area shown', select([{ value: '*', label: 'Default, the model window' }, ...(state.areas.length > 1 ? [{ value: 'all', label: `All ${state.areas.length} areas` }] : []), ...state.areas.map((a) => ({ value: a.id, label: a.name }))], state.areas.some((a) => a.id === l.area) || l.area === 'all' ? l.area : '*', (v) => { l.area = v; change(); }), 'Maps and tables on this page follow it.') : h('span', { class: 'hidden' }),
+      l.area === '*' || !state.areas.length ? h('div', null, h('button', { class: 'btn small', onclick: () => { const v = this.modelWindow(); if (!v) { toast('Open the map in Model first', 'info'); return; } l.view = v; for (const i of l.items) if (i.type === 'map') i.fit = true; change(); } }, 'Take the model window as it is now')) : h('span', { class: 'hidden' }),
       h('div', null, this.check(`Keep this page at ${lv ? levelText(lv.lo, lv.hi, true) : 'all levels'}`, !!l.level, (v) => { if (v && !state.picked) toast('Pick a bench or flitch in the bar below first', 'info'); l.level = v ? state.picked : null; change(); }), h('div', { class: 'hint' }, l.level ? 'It no longer follows the level bar.' : 'Now it follows the bench and flitch in the bar below.')),
       this.card('On this page', l.items.length ? list : h('div', { class: 'hint' }, 'Nothing yet. Add a map, text or scale from the tools above.')),
       h('div', { class: 'hint' }, 'Click an item to change it, drag it to move it, drag its corners to resize it. Double-click a map to move the ground inside it.'),
@@ -510,13 +508,13 @@ export class LayoutView {
         h('div', { class: 'row2' },
           h('button', { class: `btn ${this.inside === i.id ? 'active' : ''}`, onclick: () => { this.inside = this.inside ? null : i.id; this.marks(); this.renderSide(); } }, this.inside === i.id ? 'Done moving' : 'Move the ground'),
           h('button', { class: 'btn', disabled: i.fit, onclick: () => { this.set(i, { fit: true }, 'fit'); this.renderSide(); } }, 'Fit the area')),
-        this.card('Show', h('div', { class: 'checks' }, ...PARTS.map(([k, label]) => this.check(label, i.show[k], (on) => this.set(i, { show: { ...i.show, [k]: on } }, `show-${k}`))))),
+        this.card('Show', h('div', { class: 'checks' }, ...PARTS.filter(([k]) => state.areas.length || (k !== 'areas' && k !== 'labels')).map(([k, label]) => this.check(label, i.show[k], (on) => this.set(i, { show: { ...i.show, [k]: on } }, `show-${k}`))))),
       );
     } else if (i.type === 'text') {
       const t = h('textarea', { rows: 5, 'data-main': '' });
       t.value = i.text;
       t.addEventListener('input', () => this.set(i, { text: t.value }, 'text'));
-      const put = h('button', { class: 'btn small', onclick: () => menu(put, FIELDS.map((f) => ({ label: f.label, hint: f.get(l) || 'empty for now, see Settings', run: () => { const a = t.selectionStart; t.value = `${t.value.slice(0, a)}{${f.key}}${t.value.slice(t.selectionEnd)}`; this.set(i, { text: t.value }, 'text'); } }))) }, 'Insert a value ▾');
+      const put = h('button', { class: 'btn small', onclick: () => menu(put, FIELDS.filter((f) => f.key !== 'area' || state.areas.length).map((f) => ({ label: f.label, hint: f.get(l) || 'empty for now, see Settings', run: () => { const a = t.selectionStart; t.value = `${t.value.slice(0, a)}{${f.key}}${t.value.slice(t.selectionEnd)}`; this.set(i, { text: t.value }, 'text'); } }))) }, 'Insert a value ▾');
       out.push(h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Words'), t), h('div', null, put, h('div', { class: 'hint', style: 'margin-top:6px' }, 'Values in { } fill in and update by themselves.')),
         h('div', { class: 'row2' }, field('Letter height, mm', numInput(i.size, (v) => { if (v > 0.5) this.set(i, { size: v }, 'size'); }, { step: '0.5' })), field('Placed', select([{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'right', label: 'Right' }], i.align, (v) => this.set(i, { align: v as 'left' }, 'align')))),
         h('div', { class: 'checks' }, this.check('Bold', i.bold, (v) => this.set(i, { bold: v }, 'bold')), this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame'))));
@@ -532,12 +530,11 @@ export class LayoutView {
     } else if (i.type === 'north') {
       out.push(field('Style', select([{ value: 'arrow', label: 'Arrow' }, { value: 'compass', label: 'Compass' }, { value: 'simple', label: 'Simple line' }], i.style, (v) => this.set(i, { style: v as 'arrow' }, 'style'))), h('div', { class: 'hint' }, 'Grid north. Maps on the page always have north at the top.'));
     } else if (i.type === 'table') {
-      const { a, b } = pickPair(), own = i.model ? state.models.find((m) => m.id === i.model) : null, others = state.builtModels().filter((m) => m.id !== a?.id && m.id !== b?.id);
-      const now = !i.model ? i.models : i.model === a?.id ? 'a' : i.model === b?.id ? 'b' : i.model, gone = i.model && !own ? [{ value: i.model, label: 'Removed model' }] : [];
-      const data = [...new Map((own ? [own] : [a, b]).flatMap((m) => m?.attrs ?? []).map((q) => [q.meta.field, q.meta.label] as const))];
-      out.push(field('Numbers from', select([{ value: 'both', label: 'Both models, compared' }, { value: 'a', label: a?.name ?? 'First model' }, ...(b ? [{ value: 'b', label: b.name }] : []), ...others.map((m) => ({ value: m.id, label: m.name })), ...gone], now, (v) => { const pick = v === 'both' ? undefined : v === 'a' ? a?.id : v === 'b' ? b?.id : v; this.set(i, { models: v === 'both' || v === 'b' ? v : 'a', model: pick }, 'models'); this.renderSide(); }), 'Both models are the two chosen in Compare.'),
+      const models = state.builtModels(), own = i.model ? state.models.find((m) => m.id === i.model) : models[0], gone = i.model && !own ? [{ value: i.model, label: 'Removed model' }] : [];
+      const data = [...new Map((own?.attrs ?? []).map((q) => [q.meta.field, q.meta.label] as const))];
+      out.push(field('Numbers from', select([...models.map((m) => ({ value: m.id, label: m.name })), ...gone], own?.id ?? i.model ?? '', (v) => { this.set(i, { model: v }, 'models'); this.renderSide(); })),
         field('Data', select([{ value: '', label: 'Same as the first map' }, ...data.map(([value, label]) => ({ value, label }))], i.attr ?? '', (v) => this.set(i, { attr: v || undefined }, 'attr'))),
-        h('div', { class: 'checks' }, this.check('Show tonnes, if a model has density', i.tonnes, (v) => this.set(i, { tonnes: v }, 'tonnes')), this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame'))));
+        h('div', { class: 'checks' }, this.check('Show tonnes, if the model has density', i.tonnes, (v) => this.set(i, { tonnes: v }, 'tonnes')), this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame'))));
     } else if (i.type === 'picture') out.push(this.check('Frame around it', i.frame, (v) => this.set(i, { frame: v }, 'frame')), h('div', { class: 'hint' }, 'A 3D or section picture stays as it was when you added it.'));
     else out.push(field('Line thickness, mm', numInput(i.line, (v) => this.set(i, { line: Math.max(0.05, v) }, 'line'), { step: '0.1' })));
     const num = (k: 'x' | 'y' | 'w' | 'h', label: string) => field(label, numInput(r1(i[k]), (v) => this.set(i, { [k]: k === 'w' || k === 'h' ? Math.max(4, v) : v } as Partial<LayoutItem>, k), { 'data-k': k, step: '1' }));

@@ -3,100 +3,129 @@ import { crsOptions } from '../core/crs';
 import { validateProject } from '../core/validate';
 import { addIntervals } from '../core/merge';
 import { recomputeFormulas } from '../core/formula';
-import type { ColumnKind, Project, Team } from '../core/types';
-import { autoMap, buildCollars, buildIntervalTable, buildSurveys, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
+import { setIdOf, setKey } from '../core/arrange';
+import { layerPick } from './layerPick';
+import type { Collar, ColumnKind, Project } from '../core/types';
+import { autoMap, buildCollars, buildIntervalTable, buildSurveys, collarsFromIntervals, guessField, wholeHoles, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
+import { EXTRA, FIELD_NAME, isSamples, missingFields, NEEDED, outlook } from '../io/outlook';
+import { importGuide, outlookList } from './importGuide';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
 import { openBlockImport } from './blockImport';
-import { download, h, modal, pickFiles, select, toast } from './dom';
+import { choose, download, field, h, keepFocus, modal, select, toast } from './dom';
 import { icon } from './icons';
 
 interface Item { raw: RawTable; map: TableMapping; file: File }
 
-const KIND_LABEL: Record<TableKind, string> = { collar: 'Collars', survey: 'Surveys', assay: 'Assays (numeric intervals)', lithology: 'Lithology / logging (categorical)', interval: 'Other interval data', ignore: 'Skip' };
+const KIND_LABEL: Record<TableKind, string> = { collar: 'Collars: where holes start', survey: 'Survey: how holes lean and bend', assay: 'Assays: numbers by depth', lithology: 'Logging: codes by depth', interval: 'Other data by depth', ignore: 'Leave this file out' };
 
-const REQUIRED: Record<TableKind, FieldKey[]> = {
-  collar: ['holeId', 'x', 'y', 'z', 'depth', 'azimuth', 'dip'],
-  survey: ['holeId', 'depth', 'azimuth', 'dip'],
-  assay: ['holeId', 'from', 'to'],
-  lithology: ['holeId', 'from', 'to'],
-  interval: ['holeId', 'from', 'to'],
-  ignore: [],
-};
-
-const FIELD_LABEL: Record<FieldKey, string> = { holeId: 'Hole ID', x: 'Easting (X)', y: 'Northing (Y)', z: 'Elevation (Z/RL)', depth: 'Depth', azimuth: 'Azimuth', dip: 'Dip', from: 'From', to: 'To' };
-
-/** `asTable`: read these files as drill hole tables even if they look like blocks. */
-export function openImport(files?: File[], asTable = false, add = false, team: Team = 'exp') {
+/** The one window for adding data. Without files it shows what each kind of file needs. `asTable`: read these files as drill hole tables even if they look like blocks. */
+export function openImport(files?: File[], asTable = false, add = false) {
   const items: Item[] = [];
   const list = h('div', { class: 'import-list' });
   const drop = h('div', { class: 'dropzone' },
-    h('div', { class: 'drop-title' }, 'Drop CSV / TXT / XLSX files here'),
-    h('div', { class: 'hint' }, 'Collars, surveys, assays, lithology: one file each, or one Excel workbook with a sheet per table. Files are read on this computer only.'),
-    h('button', { class: 'btn', onclick: () => pick() }, 'Choose files…'),
-    h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example CSVs'),
+    h('div', { class: 'drop-title' }, 'Drop your files here'),
+    h('button', { class: 'btn primary', onclick: () => pick() }, 'Choose files'),
+    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
   );
+  const guide = h('details', { class: 'advanced import-guide', open: true }, h('summary', null, 'What each file needs'), importGuide(), h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example drill hole files'));
+  const ahead = h('div');
   const p = state.project;
-  const target = h('select', null, h('option', { value: 'new' }, 'Create a new project'), p ? h('option', { value: 'add' }, `Add to "${p.name}"`) : null);
-  const whose = select([{ value: 'exp', label: 'Exploration' }, { value: 'gc', label: 'Grade control' }], team, (v) => { team = v as Team; });
-  const name = h('input', { type: 'text', value: 'My drilling project', placeholder: 'Project name' });
+  // An empty project is the one being started, so its name can still be chosen here.
+  const fresh = !p || state.untouched;
+  const target = h('select', { 'aria-label': 'Import into' }, h('option', { value: 'new' }, 'A new project'), p && !fresh ? h('option', { value: 'add' }, `This project, ${p.name}`) : null);
+  const name = h('input', { type: 'text', value: '', placeholder: 'Untitled project' });
+  const setName = h('input', { type: 'text', value: '', placeholder: 'Drill holes' });
+  const empty = state.holeSets.find((q) => !state.setCount(q.id));
+  const set = select([{ value: '', label: 'A new dataset' }, ...state.holeSets.map((q) => ({ value: q.id, label: q.name }))], empty?.id ?? '', () => sync());
+  const into = layerPick();
   const crs = select(crsOptions(), p?.crs ?? '', () => {});
-  const opts = h('div', { class: 'import-opts' },
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Import into'), target),
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'These holes are from'), whose),
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Project name'), name),
-    h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Coordinate system (for online basemaps only)'), crs),
-  );
+  const rows = { target: field('Import into', target), name: field('Project name', name), set: field('Add the holes to', set), setName: field('Call these holes', setName), crs: field('Coordinate system (for online basemaps only)', crs) };
+  const opts = h('div', { class: 'import-opts' }, rows.target, rows.name, rows.set, rows.setName, into.el, rows.crs);
   // Files added to an open project belong to it, unless it is only the demo.
-  if (p && (add || !p.name.startsWith('Demo:'))) { target.value = 'add'; name.disabled = true; }
-  target.addEventListener('change', () => { name.disabled = target.value === 'add'; });
-  const body = h('div', { class: 'import' }, drop, list, opts);
+  if (p && !fresh && (add || !p.name.startsWith('Demo:'))) target.value = 'add';
+  /** Only what matters for these files is asked: samples join the holes they belong to by hole name. */
+  const sync = () => {
+    opts.classList.toggle('hidden', !items.length);
+    const here = target.value === 'add', holes = !items.length || items.some((it) => it.map.kind === 'collar' || (isSamples(it.map.kind) && it.map.fields.x !== undefined && !p?.collars.length)) || !here || !p?.collars.length;
+    rows.target.classList.toggle('hidden', fresh || add);
+    rows.name.classList.toggle('hidden', here);
+    rows.set.classList.toggle('hidden', !here || !holes || !state.holeSets.length);
+    const naming = holes && !(here && set.value);
+    rows.setName.classList.toggle('hidden', !naming);
+    into.el.classList.toggle('hidden', !naming || (!here && !fresh));
+  };
+  target.addEventListener('change', sync);
+  const body = h('div', { class: 'import' }, drop, ahead, list, opts, guide);
 
+  /** Files are added to this project, or to an empty one. */
+  const joins = () => !!state.project && (target.value === 'add' || state.untouched);
+  const look = () => ahead.replaceChildren(...(items.length ? [outlookList(outlook(items, joins() ? state.project! : { collars: [], surveys: [], tables: [] }), (l) => { l.whole!.map.whole = true; render(); })] : []));
+  target.addEventListener('change', look);
   const render = () => {
+    drop.classList.toggle('slim', items.length > 0);
+    drop.querySelector('.drop-title')!.textContent = items.length ? 'Add more files' : 'Drop your files here';
+    drop.querySelector('.btn')!.classList.toggle('primary', !items.length);
+    look();
     list.replaceChildren(...items.map((it, idx) => card(it, idx)));
+    sync();
   };
 
   const card = (it: Item, idx: number): HTMLElement => {
     const { raw, map } = it;
     const colOpts = [{ value: '', label: 'Not used' }, ...raw.headers.map((hd, i) => ({ value: String(i), label: hd }))];
-    const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k as string, label: KIND_LABEL[k] })).concat(state.project && /\.(csv|txt)$/i.test(it.file.name) ? [{ value: 'blocks', label: 'Block model' }] : []), map.kind, (v) => {
+    const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k as string, label: KIND_LABEL[k] })).concat(/\.(csv|txt)$/i.test(it.file.name) ? [{ value: 'blocks', label: 'Block model' }] : []), map.kind, (v) => {
       if (v === 'blocks') { closeModal(); toBlocks(it.file); return; }
       const k = v as TableKind;
       map.kind = k;
       if (k === 'collar') map.name = 'Collars';
       if (k === 'survey') map.name = 'Surveys';
-      if (['assay', 'lithology', 'interval'].includes(k)) {
+      // Fill in what this kind needs and the file seems to have.
+      const taken = new Set<number>();
+      for (const fk of [...NEEDED[k], ...(isSamples(k) ? [] : EXTRA[k])]) { const at = map.fields[fk] ?? guessField(raw.headers, fk, taken); if (at !== undefined) { map.fields[fk] = at; taken.add(at); } }
+      for (const fk of Object.keys(map.fields) as FieldKey[]) if (!NEEDED[k].includes(fk) && !EXTRA[k].includes(fk)) delete map.fields[fk];
+      map.whole = false;
+      if (isSamples(k) || k === 'collar') {
         const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
         map.dataColumns = raw.headers.map((_, i) => i).filter((i) => !used.has(i));
       }
       render();
     });
-    const fields = h('div', { class: 'map-fields' }, ...REQUIRED[map.kind].map((fk) => {
-      const s = select(colOpts, map.fields[fk] !== undefined ? String(map.fields[fk]) : '', (v) => {
-        map.fields[fk] = v === '' ? undefined : parseInt(v, 10);
-        if (['assay', 'lithology', 'interval'].includes(map.kind)) {
-          const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
+    const pickField = (fk: FieldKey, needed: boolean) => h('label', { class: `field small ${needed && map.fields[fk] === undefined ? 'missing' : ''}` }, h('span', { class: 'field-label' }, FIELD_NAME[fk]),
+      select(colOpts, map.fields[fk] !== undefined ? String(map.fields[fk]) : '', (v) => {
+        const was = map.fields[fk], now = v === '' ? undefined : parseInt(v, 10);
+        map.fields[fk] = now;
+        const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
+        if (isSamples(map.kind) || map.kind === 'collar') {
           map.dataColumns = map.dataColumns.filter((i) => !used.has(i));
+          if (was !== undefined && !used.has(was)) map.dataColumns.push(was);
         }
-        render();
-      });
-      const optional = ['z', 'depth', 'azimuth', 'dip'].includes(fk) && map.kind === 'collar';
-      return h('label', { class: `field small ${map.fields[fk] === undefined && !optional ? 'missing' : ''}` }, h('span', { class: 'field-label' }, FIELD_LABEL[fk] + (optional ? '' : ' *')), s);
-    }));
+        keepFocus(list, render);
+      }));
+    // Coordinates on a sample table only matter when nothing else says where the holes are.
+    const alone = map.fields.x !== undefined || map.fields.y !== undefined || !(items.some((q) => q.map.kind === 'collar') || (joins() && state.project!.collars.length));
+    const extra = isSamples(map.kind) && !alone ? [] : EXTRA[map.kind];
+    const fields = h('div', { class: 'map-groups' },
+      h('div', { class: 'map-group' }, h('div', { class: 'map-title' }, 'Needed'), h('div', { class: 'map-fields' }, ...NEEDED[map.kind].map((fk) => pickField(fk, true)))),
+      extra.length ? h('div', { class: 'map-group' }, h('div', { class: 'map-title' }, isSamples(map.kind) ? 'Optional, if the collar is in this file too' : 'Optional'), h('div', { class: 'map-fields' }, ...extra.map((fk) => pickField(fk, false)))) : null);
     let dataCols: HTMLElement | null = null;
     if (['assay', 'lithology', 'interval', 'collar'].includes(map.kind) && raw.headers.length > Object.values(map.fields).filter((v) => v !== undefined).length) {
       const used = new Set(Object.entries(map.fields).filter(([, v]) => v !== undefined).map(([, v]) => v as number));
-      dataCols = h('div', { class: 'data-cols' }, h('span', { class: 'field-label' }, map.kind === 'collar' ? 'Extra columns to keep' : 'Data columns'),
+      const box = h('input', { type: 'checkbox', checked: !!map.whole });
+      box.addEventListener('change', () => { map.whole = box.checked; keepFocus(list, render); });
+      const whole = h('label', { class: 'inline whole' }, box, 'Colour the whole hole by these, as for blast holes');
+      dataCols = h('div', { class: 'data-cols' }, h('span', { class: 'field-label' }, map.kind === 'collar' ? 'Other columns to keep' : 'Data to colour by'),
         ...raw.headers.map((hd, i) => {
           if (used.has(i)) return null;
           const cb = h('input', { type: 'checkbox', checked: map.dataColumns.includes(i) });
-          cb.addEventListener('change', () => { map.dataColumns = cb.checked ? [...map.dataColumns, i] : map.dataColumns.filter((x) => x !== i); });
-          const kindSel2 = select([{ value: 'numeric', label: '123' }, { value: 'categorical', label: 'abc' }], map.kinds[i], (v) => { map.kinds[i] = v as ColumnKind; }, { class: 'tiny', title: 'Numeric or categorical' });
-          return h('label', { class: 'chip' }, cb, hd, map.kind === 'collar' ? null : kindSel2);
+          cb.addEventListener('change', () => { map.dataColumns = cb.checked ? [...map.dataColumns, i] : map.dataColumns.filter((x) => x !== i); look(); });
+          const kindSel2 = select([{ value: 'numeric', label: 'Numbers' }, { value: 'categorical', label: 'Codes' }], map.kinds[i], (v) => { map.kinds[i] = v as ColumnKind; }, { class: 'tiny', title: 'Numeric or categorical' });
+          return h('label', { class: 'chip' }, cb, hd, map.kind === 'collar' && !map.whole ? null : kindSel2);
         }),
+        map.kind === 'collar' && map.fields.depth !== undefined ? whole : null,
       );
     }
     const nameIn = h('input', { type: 'text', value: map.name, style: 'width:160px', 'aria-label': 'Table name' });
@@ -108,10 +137,10 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
     return h('div', { class: `import-card kind-${map.kind}` },
       h('div', { class: 'card-head' },
         h('b', null, raw.source),
-        h('span', { class: 'hint' }, `${raw.rows.length} rows`),
+        h('span', { class: 'hint' }, `${raw.rows.length.toLocaleString('en-US')} rows`),
         h('span', { class: 'spacer' }),
-        h('label', { class: 'inline' }, 'Use as', kindSel),
-        ['assay', 'lithology', 'interval'].includes(map.kind) ? nameIn : null,
+        h('label', { class: 'inline' }, 'This file holds', kindSel),
+        isSamples(map.kind) ? nameIn : null,
         h('button', { class: 'icon-btn', title: 'Remove', onclick: () => { items.splice(idx, 1); render(); } }, icon('close', 14)),
       ),
       map.kind === 'ignore' ? null : fields,
@@ -120,21 +149,21 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
     );
   };
 
-  const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add, team));
+  const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add));
   const addFiles = async (all: File[]) => {
-    // DEM / orthophoto / DXF are map layers, not tables: hand them to the Map layers panel.
-    const layerFiles = all.filter((f) => isLayerFile(f.name));
-    if (layerFiles.length) {
-      if (state.project) void importLayerFiles(layerFiles);
-      else toast('DEM, orthophoto and DXF files are added after your drill holes: import the tables first, then add them as layers.', 'info', 7000);
-    }
-    const fs = all.filter((f) => !isLayerFile(f.name));
+    // Elevation, pictures and CAD files are not tables: they have their own window.
+    const odd = all.find((f) => !isLayerFile(f.name) && !/\.(csv|txt|tsv|xlsx)$/i.test(f.name));
+    if (odd) toast(cannotOpen(odd.name), 'error', 7000);
+    all = all.filter((f) => isLayerFile(f.name) || /\.(csv|txt|tsv|xlsx)$/i.test(f.name));
+    if (!all.length) return;
+    const layerFiles = all.filter((f) => isLayerFile(f.name)), fs = all.filter((f) => !isLayerFile(f.name));
+    if (layerFiles.length) { if (!fs.length && !items.length) closeModal(); void importLayerFiles(layerFiles); }
     for (const f of fs) {
       try {
         if (!asTable && /\.(csv|txt)$/i.test(f.name) && looksLikeBlockModel(openBlockCsv(await f.slice(0, 60_000).text()))) {
-          if (state.project) { closeModal(); toBlocks(f, fs.filter((x) => x !== f && /\.txt$/i.test(x.name))); return; }
-          toast(`${f.name} is a block model. Import your drill holes first, then add it as a layer.`, 'info', 7000);
-          continue;
+          if (!items.length) closeModal();
+          toBlocks(f, fs.filter((x) => x !== f && /\.txt$/i.test(x.name)));
+          return;
         }
         const tables = await parseFile(f);
         for (const raw of tables) items.push({ raw, map: autoMap(raw), file: f });
@@ -142,80 +171,134 @@ export function openImport(files?: File[], asTable = false, add = false, team: T
         toast(e instanceof Error ? e.message : String(e), 'error', 6000);
       }
     }
-    // Suggest a project name from the first file
-    if (items.length && name.value === 'My drilling project') name.value = items[0].raw.source.split(/[›.]/)[0].replace(/[_-]?(collars?|assays?|surveys?)$/i, '').trim() || name.value;
+    if (items.length) guide.open = false;
+    // The first file suggests the names; both can be typed over.
+    const from = items[0]?.raw.source.split(/[›.]/)[0].trim() ?? '', start = from.replace(/[ _-]?(collars?|assays?|surveys?|litho(logy)?|logging)$/i, '').trim() || from;
+    if (!name.value) name.value = start;
+    if (!setName.value) setName.value = start;
     render();
   };
   const pick = () => {
-    const i = h('input', { type: 'file', multiple: true, accept: '.csv,.txt,.tsv,.xlsx' });
+    const i = h('input', { type: 'file', multiple: true, accept: ANY_FILE });
     i.addEventListener('change', () => i.files && void addFiles([...i.files]));
     i.click();
   };
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer?.files) void addFiles([...e.dataTransfer.files]); });
-  const closeModal = modal('Import CSV or Excel', body, [
+  const closeModal = modal('Add data', body, [
     { label: 'Cancel', onClick: () => {} },
     {
       label: 'Import',
       primary: true,
       onClick: async () => {
         const usable = items.filter((i) => i.map.kind !== 'ignore');
-        if (!usable.length) { toast('Add at least one file', 'error'); return false; }
+        if (!usable.length) { toast(items.length ? 'Choose what your file holds first.' : 'Choose a file first.', 'error'); return false; }
         for (const it of usable) {
-          const missing = REQUIRED[it.map.kind].filter((k) => it.map.fields[k] === undefined && !(it.map.kind === 'collar' && ['z', 'depth', 'azimuth', 'dip'].includes(k)));
-          if (missing.length) { toast(`${it.raw.source}: map ${missing.map((m) => FIELD_LABEL[m]).join(', ')}`, 'error', 5000); return false; }
+          const missing = missingFields(it.map);
+          if (missing.length) { toast(`${it.raw.source}: choose the column for ${missing.map((m) => FIELD_NAME[m]).join(', ')}`, 'error', 5000); return false; }
         }
-        const proj: Project = target.value === 'add' && state.project ? state.project : emptyProject(name.value.trim() || 'Untitled project');
+        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject('');
+        const built = new Map(usable.filter((it) => it.map.kind === 'collar').map((it) => [it, buildCollars(it.raw, it.map)])), coming = [...built.values()].flatMap((x) => x.collars);
+        // Holes whose samples carry the coordinates, when no collar gives them.
+        const own = new Map<Item, Collar[]>();
+        {
+          const seen = new Set([...proj.collars, ...coming].map((c) => c.holeId));
+          for (const it of usable) if (isSamples(it.map.kind)) {
+            const more = collarsFromIntervals(it.raw, it.map).collars.filter((c) => !seen.has(c.holeId));
+            for (const c of more) seen.add(c.holeId);
+            if (more.length) { own.set(it, more); coming.push(...more); }
+          }
+        }
+        if (built.size && !coming.length) { toast('No collars could be read. Check the hole ID, X and Y columns.', 'error', 6000); return false; }
+        const joined = target.value === 'add' ? set.value : '';
+        // One name, one hole. When another dataset already has the name, the user says what should happen.
+        const asNew = new Map<string, string>(), taken = new Set(proj.collars.map((c) => c.holeId)), theirs = new Map(proj.collars.filter((c) => setIdOf(c) !== joined).map((c) => [c.holeId, c]));
+        const clash = [...new Set(coming.map((c) => c.holeId))].filter((id) => theirs.has(id));
+        let update = false;
+        if (clash.length) {
+          const what = await choose('Same hole names', `${clash[0]}${clash.length > 1 ? ` and ${clash.length - 1} more are` : ' is'} already in this project, in another dataset.`, [{ value: 'update', label: 'Update those holes' }, { value: 'both', label: 'Keep both, add “-2” to the new ones', primary: true }]);
+          if (!what) return false;
+          update = what === 'update';
+          for (const c of coming) taken.add(c.holeId);
+          if (!update) for (const id of clash) { let n = 2; while (taken.has(`${id}-${n}`)) n++; asNew.set(id, `${id}-${n}`); taken.add(`${id}-${n}`); }
+        }
+        const renamed = <T extends { holeId: string }>(list: T[]): T[] => { if (asNew.size) for (const x of list) x.holeId = asNew.get(x.holeId) ?? x.holeId; return list; };
+        if (!reuse || state.untouched) proj.name = name.value.trim() || 'Untitled project';
         proj.crs = crs.value || null;
+        // Holes need a dataset; samples for holes that are here already do not.
+        let made: string | null = null;
+        const home = () => { if (joined) return joined; if (!made) { made = newId(); (proj.holeSets ??= []).push({ id: made, name: setName.value.trim() || 'Drill holes' }); } return made; };
+        if (coming.some((c) => !(update && theirs.has(c.holeId))) || !proj.collars.length && !proj.holeSets?.length) home();
+        const place = (c: Collar) => { const old = update ? theirs.get(c.holeId) : undefined; c.set = old ? setIdOf(old) : home(); if (c.set === 'gc') c.team = 'gc'; }; // versions before datasets had names read team
+        const asRead = coming.map((c) => ({ ...c })); // surveys look holes up by the names in the files
         const notes: string[] = [];
-        // One name, one hole: results must never overwrite a hole of the other team.
-        const theirs = new Set(proj.collars.filter((c) => (c.team ?? 'exp') !== team).map((c) => c.holeId));
-        const clash = usable.filter((it) => it.map.kind === 'collar').flatMap((it) => buildCollars(it.raw, it.map).collars).filter((c) => theirs.has(c.holeId));
-        if (clash.length) { toast(`${clash[0].holeId}${clash.length > 1 ? ` and ${clash.length - 1} more` : ''} already exist as ${team === 'gc' ? 'exploration' : 'grade control'} holes. Choose the right team, or rename them in the file.`, 'error', 9000); return false; }
+        for (const more of own.values()) { more.forEach(place); proj.collars.push(...more); }
         for (const it of [...usable].sort((a, b) => Number(b.map.kind === 'collar') - Number(a.map.kind === 'collar'))) { // collars first: surveys may need them
           if (it.map.kind === 'collar') {
-            const { collars, dipFlipped } = buildCollars(it.raw, it.map);
-            if (team === 'gc') for (const c of collars) c.team = 'gc';
+            const { collars, dipFlipped } = built.get(it)!;
+            collars.forEach(place);
+            renamed(collars);
             const ids = new Set(collars.map((c) => c.holeId));
             proj.collars = [...proj.collars.filter((c) => !ids.has(c.holeId)), ...collars];
             if (dipFlipped) notes.push('Collar dips were positive-down; converted to negative-down.');
           } else if (it.map.kind === 'survey') {
-            const { surveys, dipFlipped } = buildSurveys(it.raw, it.map, proj.collars);
+            const { surveys, dipFlipped } = buildSurveys(it.raw, it.map, [...proj.collars.filter((c) => !asRead.some((q) => q.holeId === c.holeId)), ...asRead]);
+            renamed(surveys);
             const ids = new Set(surveys.map((s) => s.holeId));
             proj.surveys = [...proj.surveys.filter((s) => !ids.has(s.holeId)), ...surveys];
             if (dipFlipped) notes.push('Survey dips were positive-down; converted to negative-down.');
           } else {
-            const m = addIntervals(proj.tables, buildIntervalTable(it.raw, it.map, newId()));
+            const t = buildIntervalTable(it.raw, it.map, newId());
+            renamed(t.rows);
+            const m = addIntervals(proj.tables, t);
             if (m.into) notes.push(`${it.raw.source} was added to ${m.into.name}${m.added.length ? `, with new data: ${m.added.join(', ')}` : ''}.`);
             for (const c of m.changed) notes.push(`Changed ${c} to match your other data.`);
           }
         }
-        for (const t of proj.tables) recomputeFormulas(t); // new holes and changed samples get their calculated fields too
         // Holes without a collar depth: use deepest interval
         const maxTo = new Map<string, number>();
         for (const t of proj.tables) for (const r of t.rows) maxTo.set(r.holeId, Math.max(maxTo.get(r.holeId) ?? 0, r.to));
         for (const s of proj.surveys) maxTo.set(s.holeId, Math.max(maxTo.get(s.holeId) ?? 0, s.depth));
         for (const c of proj.collars) if (!(c.depth > 0)) c.depth = maxTo.get(c.holeId) ?? 0;
-        if (!proj.collars.length) { toast('No collars found. A collar table (hole ID + X/Y) is required', 'error', 6000); return false; }
+        for (const [it, { collars }] of built) if (it.map.whole && it.map.dataColumns.length) {
+          const names = new Set(collars.map((c) => c.holeId)), t = wholeHoles(it.map, it.raw, proj.collars.filter((c) => names.has(c.holeId)), newId());
+          if (t.rows.length) addIntervals(proj.tables, t);
+        }
+        for (const t of proj.tables) recomputeFormulas(t); // new holes and changed samples get their calculated fields too
         state.snapshotInto(proj);
         await state.save(proj);
         state.setProject(proj);
-        state.setHolesShown(true, team); // what was just brought in must be on screen
+        const now = made ?? joined;
+        if (now) state.setHolesShown(true, now); // what was just brought in must be on screen
+        if (made) into.put([setKey(made)]);
+        if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
         const issues = validateProject(proj);
         const errs = issues.filter((i) => i.severity === 'error').length;
         const warns = issues.filter((i) => i.severity === 'warning').length;
-        toast(`${proj.collars.length} holes in the project${errs || warns ? `, ${errs} errors, ${warns} warnings (see Data › Validation)` : ', no issues found'}`, errs ? 'error' : 'ok', 6000);
+        toast(`${proj.collars.length.toLocaleString('en-US')} ${proj.collars.length === 1 ? 'hole' : 'holes'} in the project. ${errs || warns ? `${[errs ? `${errs} ${errs === 1 ? 'error' : 'errors'}` : '', warns ? `${warns} ${warns === 1 ? 'warning' : 'warnings'}` : ''].filter(Boolean).join(' and ')} to check in Data, under Validation.` : 'No problems found.'}`, errs ? 'error' : 'ok', 6000);
         for (const n of notes) toast(n, 'info', 6000);
         return true;
       },
     },
   ], true);
+  render();
   if (files?.length) void addFiles(files);
 }
 
-/** Straight to the file window, then the mapping. */
-export async function pickTables(add = false, team: Team = 'exp') { const f = await pickFiles('.csv,.txt,.tsv,.xlsx', true); if (f.length) openImport(f, false, add || team === 'gc', team); }
+const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
+/** Any files the app reads, sorted to the right window. `layer`: the user's layer they go into, or null. */
+export async function openFiles(files: File[], openProject: (f: File) => Promise<void>, layer: string | null = null): Promise<void> {
+  state.into = layer;
+  const known = files.filter((f) => isLayerFile(f.name) || /\.(csv|txt|tsv|xlsx|json)$/i.test(f.name));
+  if (known.length < files.length) toast(cannotOpen(files.find((f) => !known.includes(f))!.name), 'error', 7000);
+  if (!known.length) return;
+  const saved = known.find((f) => /\.json$/i.test(f.name));
+  if (saved) return openProject(saved);
+  if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
+  openImport(known, false, !!layer);
+}
+const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only

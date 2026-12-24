@@ -1,20 +1,20 @@
 // Closed solids from a DXF or OBJ become a column of a block model: rock types, or grade zones.
-import { int } from '../compare';
+import { int } from '../measure';
 import { blocksFrom, gridAround, type Solid } from '../io/solids';
 import { modelOnlyRef, useAttr, ZONES, type ModelAttr } from '../models';
 import { state, type ModelEntry } from '../state';
 import { newId } from '../store/db';
-import { rolePick } from './blockImport';
+import { modelKey, type DataKey } from '../core/arrange';
 import { field, h, modal, numInput, select, toast } from './dom';
 
 const close = (a: string, b: string) => { const q = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ''); return q(a) === q(b) || (q(b).length > 1 && q(a).split(/[0-9]+$/)[0].endsWith(q(b))); };
 
-export function openSolids(name: string, all: Solid[], done: () => void) {
+export function openSolids(name: string, all: Solid[], done: () => void, place: (keys: DataKey[]) => void = () => {}) {
   const solids = all.filter((s) => s.closed), open = all.filter((s) => !s.closed), fields = state.fields();
-  const rocks = fields.filter((f) => f.kind === 'categorical'), grades = fields.filter((f) => f.kind === 'numeric'), had = state.reserveModel();
+  const rocks = fields.filter((f) => f.kind === 'categorical'), grades = fields.filter((f) => f.kind === 'numeric'), hosts = state.models.filter((m) => m.imported && m.result);
   // Names that match logged rock codes are rock types; otherwise they are most likely grade zones.
   const best = rocks.map((f) => ({ f, n: solids.filter((s) => state.categories(f.ref).some((c) => close(s.name, c))).length })).sort((a, b) => b.n - a.n)[0];
-  let holds = best?.n ? best.f.ref : grades.length ? ZONES + grades[0].ref : '', into = had ? had.id : '', role: ModelEntry['role'] = 'reserve', size = Math.max(1, Math.min(10, state.benching.height / state.benching.flitches));
+  let holds = best?.n ? best.f.ref : grades.length ? ZONES + grades[0].ref : '', into = '', size = Math.max(1, Math.min(10, state.benching.height / state.benching.flitches));
   let codes: string[] = [];
   const choices = () => (holds.startsWith(ZONES) ? state.materials(holds.slice(ZONES.length)).names : holds ? state.categories(holds) : []);
   const guess = () => {
@@ -25,7 +25,7 @@ export function openSolids(name: string, all: Solid[], done: () => void) {
     codes = solids.map((s) => { const w = words.find(([a]) => a.test(s.name)), v = parseFloat(/(\d+(?:\.\d+)?)(?!.*\d)/.exec(s.name)?.[1] ?? ''), i = cuts.filter((q) => v >= q).length; return (w && c.find((q) => w[1].test(q))) ?? (Number.isFinite(v) && i ? c[i] : c[c.length > 1 ? 1 : 0]); });
   };
   guess();
-  const list = h('div', { class: 'import-cols' }), nameIn = h('input', { type: 'text', value: 'Reserve model' });
+  const list = h('div', { class: 'import-cols' }), nameIn = h('input', { type: 'text', value: name });
   const draw = () => {
     const c = choices(), fixed = holds.startsWith(ZONES);
     list.replaceChildren(h('div', { class: 'import-row solid head' }, h('span', null, 'Solid in the file'), h('span', { class: 'num' }, 'Volume, m³'), h('span', null, fixed ? 'Material' : 'Code')),
@@ -34,13 +34,13 @@ export function openSolids(name: string, all: Solid[], done: () => void) {
       ...open.map((s) => h('div', { class: 'import-row solid off' }, h('b', null, s.name), h('span', { class: 'num' }, 'open'), h('span', { class: 'hint' }, 'Left out: its surface has gaps, so it has no inside'))));
   };
   draw();
-  const sizeBox = field('Block size, m', numInput(size, (v) => { if (v > 0) size = v; })), nameBox = field('Name', nameIn), roleBox = rolePick(role, (r) => { role = r; });
-  const sync = () => { for (const b of [sizeBox, nameBox, roleBox]) b.classList.toggle('hidden', !!into); };
+  const sizeBox = field('Block size, m', numInput(size, (v) => { if (v > 0) size = v; })), nameBox = field('Name', nameIn);
+  const sync = () => { for (const b of [sizeBox, nameBox]) b.classList.toggle('hidden', !!into); };
   sync();
   modal(name, h('div', { class: 'block-import' },
-    had ? field('Put them in', select([{ value: had.id, label: `${had.name}, on its own blocks` }, { value: '', label: 'A new block model' }], into, (v) => { into = v; sync(); })) : null,
-    h('div', { class: 'row2' }, nameBox, sizeBox), roleBox,
-    field('These solids show', select([...rocks.map((f) => ({ value: f.ref, label: f.label })), ...grades.map((f) => ({ value: ZONES + f.ref, label: `Zones of ${f.label}, by material class` })), { value: '', label: 'Something else' }], holds, (v) => { holds = v; guess(); draw(); }), 'Matched to the data in your holes, so it can be compared with a model built from them.'),
+    hosts.length ? field('Put them in', select([{ value: '', label: 'A new block model' }, ...hosts.map((m) => ({ value: m.id, label: `${m.name}, on its own blocks` }))], into, (v) => { into = v; sync(); })) : null,
+    h('div', { class: 'row2' }, nameBox, sizeBox),
+    field('These solids show', select([...rocks.map((f) => ({ value: f.ref, label: f.label })), ...grades.map((f) => ({ value: ZONES + f.ref, label: `Zones of ${f.label}, by material class` })), { value: '', label: 'Something else' }], holds, (v) => { holds = v; guess(); draw(); }), 'Matching them to other data gives both the same colours and classes. It is optional.'),
     list), [{ label: 'Cancel', onClick: done }, { label: 'Import', primary: true, onClick: () => {
     try {
       const names = [...new Set(codes.filter(Boolean))];
@@ -56,7 +56,7 @@ export function openSolids(name: string, all: Solid[], done: () => void) {
       else { m = { id: newId(), kind: 'geology', name: nameIn.value.trim() || name, visible: false, imported: true, density: null, settings: null, summary: '', attrs: [attr], result: null, meta: null, note: `${name}, ${solids.length} solids on blocks of ${size} m` }; state.models.push(m); }
       useAttr(m, ref);
       state.colourAttrs(m);
-      if (!host && role) state.setRole(m.id, role);
+      if (!host) place([modelKey(m.id)]);
       state.showModel(m.id);
       const real = solids.reduce((s, q, i) => s + (codes[i] ? q.volume : 0), 0), made = values.reduce((s, v) => s + (v >= 0 ? 1 : 0), 0) * grid.dx * grid.dy * grid.dz;
       toast(`${label} added to ${m.name}. ${int(made)} m³ in blocks, ${int(real)} m³ in the solids${Math.abs(made / real - 1) > 0.05 ? '. They differ where solids overlap, or because the blocks are large' : ''}.`, 'ok', 9000);

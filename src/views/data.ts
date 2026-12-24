@@ -4,7 +4,7 @@ import { validateProject } from '../core/validate';
 import type { CellValue, Intercept } from '../core/types';
 import { toCsv } from '../io/parse';
 import { desurveyedCsv } from '../io/export';
-import { r2 } from '../compare';
+import { r2 } from '../measure';
 import { hasDepth } from '../core/mine';
 import { areaFilter } from '../ui/areaFilter';
 import { state } from '../state';
@@ -12,10 +12,11 @@ import { ask, download, fluid, fmt, h, keepFocus, modal, numInput, select, toast
 import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
 import { renderStructures } from './structures';
+import { renderModelReport } from './modelReport';
 import { openCalcField } from '../ui/calcField';
 import { recomputeFormulas } from '../core/formula';
 
-export type Section = 'data' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
+export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
 
 interface Grid {
   headers: string[];
@@ -25,12 +26,14 @@ interface Grid {
   remove: (indices: Set<number>) => void;
 }
 
+// Named and ordered as the tools that open them.
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
-  { key: 'data', label: 'Original data', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
-  { key: 'analysis', label: 'Analysis', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
+  { key: 'data', label: 'Tables', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
+  { key: 'analysis', label: 'Statistics', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
   { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
+  { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
 ];
 
 export class DataView {
@@ -57,23 +60,29 @@ export class DataView {
     state.on('project', () => {
       const p = state.project;
       if (!p || !(this.active === 'collars' || this.active === 'surveys' || this.active === 'issues' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
-    for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && !state.inArea) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
-    state.on('style', () => { if (this.section === 'analysis' && this.el.offsetParent) this.render(); });
+    for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
+    state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
+    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if (this.section === 'models' && this.el.offsetParent) this.render(); });
   }
 
   /** Set by the shell. */
-  onDrawArea: () => void = () => {};
+  onPage: () => void = () => {};
+  models = { importModel: () => {}, buildModel: () => {} };
 
   activate() { this.render(); }
 
   /** Rows of an interval table inside the chosen area. */
-  private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s || state.inTeam ? { ...t, rows: t.rows.filter((r) => state.ofTeam(r.holeId) && (s?.has(r.holeId, r.from, r.to) ?? true)) } : t; }
+  private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s || state.inSet ? { ...t, rows: t.rows.filter((r) => state.inShownSet(r.holeId) && (s?.has(r.holeId, r.from, r.to) ?? true)) } : t; }
 
   /** Open one of the data pages. */
-  open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); }
+  open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); this.onPage(); }
   get page_(): Section { return this.section; }
 
-  render() { keepFocus(this.top, () => this.draw()); }
+  render() {
+    const at = this.section === 'models' ? this.body.scrollTop : 0; // moving from bench to bench keeps the table being read in place
+    if (this.section === 'models') keepFocus(this.el, () => this.draw()); else keepFocus(this.top, () => this.draw());
+    if (at) this.body.scrollTop = at;
+  }
 
   private draw() {
     const p = state.project;
@@ -85,13 +94,14 @@ export class DataView {
     this.top.append(
       h('div', { class: 'section-line' }, h('div', { class: 'section-switch', role: 'group', 'aria-label': 'Data pages' }, ...SECTIONS.map((s) => h('button', { class: s.key === this.section ? 'active' : '', onclick: () => {
         if (this.editing && s.key !== 'data' && !this.leaveEditing()) return;
-        this.section = s.key; this.render();
+        this.section = s.key; this.render(); this.onPage();
       } }, s.label))),
-        this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', () => this.onDrawArea(), this.editing) : null),
+        this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', this.editing) : null),
       h('div', { class: 'section-sub' }, cur.sub),
     );
-    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' ? null : state.scope();
+    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' ? null : state.scope();
     if (sc) this.top.append(h('div', { class: 'scope-note' }, h('span', null, `Showing ${sc.area.name} only${hasDepth(sc.area) ? `, RL ${r2(sc.area.lo)} to ${r2(sc.area.hi)} m` : ''}. ${this.section === 'data' ? 'Collars and surveys of the holes that pass through it, and the samples and logging inside it.' : this.section === 'analysis' ? 'Only samples inside it are counted.' : 'Runs whose middle is inside it.'}`), h('button', { class: 'btn link', onclick: () => state.setInArea(null) }, 'Show all data')));
+    if (this.section === 'models') { this.body.append(renderModelReport({ redraw: () => this.render(), ...this.models })); return; }
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();
     if (this.section === 'qaqc') { this.body.append(renderQaqc(() => this.render())); return; }
@@ -198,7 +208,7 @@ export class DataView {
 
   private renderData() {
     const p = state.project!;
-    const sc = this.editing ? null : state.scope(), part = !this.editing && (!!sc || !!state.inTeam), mine = (id: string) => state.ofTeam(id) && (sc?.holes.has(id) ?? true), of = (n: number, all: number) => (part ? `${n} of ${all}` : String(all));
+    const sc = this.editing ? null : state.scope(), part = !this.editing && (!!sc || !!state.inSet), mine = (id: string) => state.inShownSet(id) && (sc?.holes.has(id) ?? true), of = (n: number, all: number) => (part ? `${n} of ${all}` : String(all));
     const tabs: [string, string][] = [['collars', `Collars (${of(part ? p.collars.filter((c) => mine(c.holeId)).length : 0, p.collars.length)})`], ['surveys', `Surveys (${of(part ? p.surveys.filter((c) => mine(c.holeId)).length : 0, p.surveys.length)})`], ...p.tables.map((t) => [t.id, `${t.name} (${of(part ? this.inside(t).rows.length : 0, t.rows.length)})`] as [string, string]), ['issues', 'Validation']];
     for (const [k, label] of tabs) this.tabs.append(h('button', { class: `subtab ${k === this.active ? 'active' : ''}`, onclick: () => { this.active = k; this.page = 0; this.render(); } }, label));
     // Edit bar
@@ -413,7 +423,7 @@ export class DataView {
     }
     const f = state.field(gradeRef);
     if (f) {
-      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.ofTeam(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
+      const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
       if (ints.length) {
         const b = ints[0];
         out.push(card('Best intercept', `${b.holeId}: ${fmtIntercept(b, f.unit)}.`, { label: 'Open its log', run: () => { state.select(b.holeId); document.querySelector<HTMLButtonElement>('.tab[data-key="log"]')?.click(); } }));
@@ -446,7 +456,7 @@ export class DataView {
       h('label', { class: 'inline' }, 'Max internal dilution', numInput(ip.maxDilution, (v) => { ip.maxDilution = v; rerun(); }, { style: 'width:56px' }), 'm'),
       h('label', { class: 'inline' }, 'Including ≥', numInput(ip.includeCutoff ?? 0, (v) => { ip.includeCutoff = v > 0 ? v : null; rerun(); }, { style: 'width:70px' })),
     );
-    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.ofTeam(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
+    const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
     const unit = fi.unit;
     const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
     const csvRows: CellValue[][] = ints.map((i) => [i.holeId, i.from, i.to, i.length, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit)]);

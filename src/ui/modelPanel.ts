@@ -5,7 +5,6 @@ import { positionAt } from '../core/desurvey';
 import { autoAnisotropy, type Aniso, type GridDef, type ModelRequest, type ModelResult } from '../model/engine';
 import { runModelAsync } from '../model/client';
 import { removeTarget } from './remove';
-import type { Team } from '../core/types';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
@@ -14,7 +13,7 @@ import { blockCentre, fromGrid, toGrid } from '../core/grid';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
-import { int, r2 } from '../compare';
+import { int, r2 } from '../measure';
 import { classSolids, codeSolids } from '../views/shells';
 
 type Res = 'draft' | 'standard' | 'fine';
@@ -52,8 +51,10 @@ interface Plan {
   /** 'auto' = size from Resolution; 'match' = exactly the blocks of the imported model; 'size' = blockSize metres. */
   blocks: 'auto' | 'match' | 'size';
   blockSize: number;
-  /** Whose holes are used. */
-  team: Team | 'all';
+  /** Model whose blocks are copied when blocks is 'match'. */
+  like?: string;
+  /** Dataset of holes that is used, or 'all'. */
+  team: string;
   /** Only use holes whose name starts with this (empty = all). */
   holePrefix: string;
   per: Record<string, Settings>;
@@ -107,7 +108,7 @@ export class ModelPanel {
 
   private changed() { state.touch(); state.emit('style'); }
 
-  /** Material classes: the same names, cut-offs and colours are used for shells, holes, Compare and Layout. */
+  /** Material classes: the same names, cut-offs and colours are used for shells, holes, Query and Layout. */
   private gradeColours(ref: string): HTMLElement {
     return h('div', { class: 'field colour-box' }, h('span', { class: 'field-label' }, `Material classes for ${state.field(ref)?.label ?? ''}`), classEditor(ref));
   }
@@ -164,7 +165,7 @@ export class ModelPanel {
   /** Median length of the intervals of a column. */
   private usualLength(ref: string, team: Plan['team']): number {
     const f = state.field(ref), lens: number[] = [];
-    for (const r of f?.table.rows ?? []) { if (team !== 'all' && state.teamOf(r.holeId) !== team) continue; if (lens.push(r.to - r.from) >= 5000) break; }
+    for (const r of f?.table.rows ?? []) { if (team !== 'all' && state.setOf(r.holeId) !== team) continue; if (lens.push(r.to - r.from) >= 5000) break; }
     lens.sort((a, b) => a - b);
     return lens[Math.floor(lens.length / 2)] ?? 2;
   }
@@ -189,9 +190,10 @@ export class ModelPanel {
     };
   }
 
-  private importedModel(): ModelEntry | null {
+  /** Model whose blocks can be copied: the one the user picked, else the first that came from a file. */
+  private blocksFrom(p: Plan): ModelEntry | null {
     const all = state.models.filter((m) => m.imported && m.result);
-    return all.find((m) => m.role === 'reserve') ?? all[0] ?? null;
+    return all.find((m) => m.id === p.like) ?? all[0] ?? null;
   }
 
   private freeName(base: string): string {
@@ -201,9 +203,8 @@ export class ModelPanel {
   }
 
   private newDraft(): ModelEntry {
-    // The mine's own model comes from its own holes; without any, from whatever holes there are.
-    const gc = state.teamCount('gc') > 0, p: Plan = { fields: [], res: 'standard', blocks: this.importedModel() ? 'match' : 'auto', blockSize: 5, holePrefix: '', team: gc ? 'gc' : 'all', per: {} };
-    return { id: newId(), kind: 'grade', name: this.freeName(gc ? 'Grade control model' : 'Block model'), visible: false, attrs: [], result: null, meta: null, settings: p, summary: '' };
+    const p: Plan = { fields: [], res: 'standard', blocks: 'auto', blockSize: 5, holePrefix: '', team: 'all', per: {} };
+    return { id: newId(), kind: 'grade', name: this.freeName('Block model'), visible: false, attrs: [], result: null, meta: null, settings: p, summary: '' };
   }
 
   // ---------- Rendering ----------
@@ -219,7 +220,7 @@ export class ModelPanel {
     el.append(this.form(m, built));
   }
 
-  private uses(p: Plan, holeId: string): boolean { return (p.team === 'all' || state.teamOf(holeId) === p.team) && (!p.holePrefix || holeId.startsWith(p.holePrefix)); }
+  private uses(p: Plan, holeId: string): boolean { return (p.team === 'all' || state.setOf(holeId) === p.team) && (!p.holePrefix || holeId.startsWith(p.holePrefix)); }
 
   /** Samples behind a column, in the holes this model uses. */
   private count(ref: string, p: Plan): number {
@@ -258,15 +259,16 @@ export class ModelPanel {
     });
     wrap.append(h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Data to model'), pick, h('span', { class: 'hint' }, 'Tick everything this model should hold. It all shares the same blocks.')));
 
-    const imp = this.importedModel(), g0 = imp?.result?.grid;
+    const files = state.models.filter((q) => q.imported && q.result), imp = this.blocksFrom(p);
     const how = p.blocks === 'match' && !imp ? 'auto' : p.blocks;
     wrap.append(field('Blocks', select([
-      ...(imp && g0 ? [{ value: 'match', label: `Same as ${imp.name} (${[g0.dx, g0.dy, g0.dz].map(r2).join(' × ')} m)` }] : []),
       { value: 'auto', label: 'Automatic size' }, { value: 'size', label: 'My own size' },
-    ], how, (v) => { p.blocks = v as Plan['blocks']; rerender(); })));
+      ...files.map((q) => { const g = q.result!.grid; return { value: `=${q.id}`, label: `Same as ${q.name} (${[g.dx, g.dy, g.dz].map(r2).join(' × ')} m)` }; }),
+    ], how === 'match' ? `=${imp!.id}` : how, (v) => { if (v[0] === '=') { p.blocks = 'match'; p.like = v.slice(1); } else p.blocks = v as Plan['blocks']; rerender(); })));
     if (how === 'size') wrap.append(field('Block size, m', numInput(p.blockSize, (v) => { if (v > 0) p.blockSize = v; })));
     if (how === 'auto') wrap.append(field('Detail', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], p.res, (v) => { p.res = v as Res; })));
-    if (state.teamCount('gc') && state.teamCount('exp')) holes.append(field('Holes used', select([{ value: 'gc', label: `Grade control holes (${state.teamCount('gc')})` }, { value: 'exp', label: `Exploration holes (${state.teamCount('exp')})` }, { value: 'all', label: 'All holes together' }], p.team, (v) => { p.team = v as Plan['team']; p.per = {}; p.fields = p.fields.filter((f) => this.count(f, p) >= LEAST); rerender(); })));
+    const sets = state.holeSets.filter((q) => state.setCount(q.id));
+    if (sets.length > 1) holes.append(field('Holes used', select([{ value: 'all', label: 'All holes together' }, ...sets.map((q) => ({ value: q.id, label: `${q.name} (${state.setCount(q.id)})` }))], p.team, (v) => { p.team = v as Plan['team']; p.per = {}; p.fields = p.fields.filter((f) => this.count(f, p) >= LEAST); rerender(); })));
     const pre = h('input', { type: 'text', value: p.holePrefix, placeholder: 'All of them' });
     pre.addEventListener('change', () => { p.holePrefix = pre.value.trim(); for (const s of Object.values(p.per)) s.anisoSet = false; rerender(); });
     wrap.append(field('Only holes whose name starts with', pre));
@@ -402,7 +404,7 @@ export class ModelPanel {
 
   /** The one block grid every column of the model is estimated on. */
   private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
-    const imp = p.blocks === 'match' ? this.importedModel() : null, ref = imp?.result?.grid;
+    const imp = p.blocks === 'match' ? this.blocksFrom(p) : null, ref = imp?.result?.grid;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, reach = -Infinity;
     for (const { smp, s } of all) {
       const pad = s.maxDist; // room for all the ground within reach, so no side is cut flat
@@ -419,7 +421,7 @@ export class ModelPanel {
       const x = minX + ((maxX - minX) * i) / 60, y = minY + ((maxY - minY) * j) / 60, z = state.topoAt(...(ref ? fromGrid(ref, x, y) : [x, y] as [number, number]));
       if (z > ground) ground = z;
     }
-    const maxZ = Math.max(state.extent()!.maxZ + 2, Math.min(reach, ground + 2));
+    const maxZ = Math.max(state.holesExtent()!.maxZ + 2, Math.min(reach, ground + 2));
     let grid: GridDef;
     if (ref) {
       // The imported model's blocks, carried on past its edge where these holes reach further.
@@ -494,8 +496,7 @@ export class ModelPanel {
     this.running = null; this.progress = null;
     if (m === this.draft) { state.models.push(m); this.draft = null; } else if (!state.models.includes(m)) return; // deleted meanwhile
     m.attrs = made;
-    if (p.team === 'gc' && !state.gcModel()) m.role = 'gc';
-    m.summary = `Built from ${p.team === 'gc' ? 'grade control' : p.team === 'exp' ? 'exploration' : 'all'} holes${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
+    m.summary = `Built from ${p.team === 'all' ? 'all holes' : state.holeSets.find((q) => q.id === p.team)?.name ?? 'some holes'}${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
     useAttr(m, this.cur);
     this.open = m.id;
     state.showModel(m.id);

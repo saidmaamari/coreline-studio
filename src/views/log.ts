@@ -21,8 +21,10 @@ export class LogView {
   private picker: HTMLSelectElement;
   private empty: HTMLElement;
   private none: HTMLElement;
+  private noneTitle = h('h3');
+  private noneText = h('div');
+  private noneRow: HTMLElement;
   /** Set by the shell. */
-  onDrawArea: () => void = () => {};
 
   constructor() {
     this.canvas = h('canvas', { class: 'log-canvas' });
@@ -37,9 +39,8 @@ export class LogView {
       state.select(ids[(i + d + ids.length) % ids.length]);
     };
     this.none = h('div', { class: 'empty-state hidden' }, h('div', { class: 'box' }, icon('log', 48),
-      h('h3', null, 'No holes to show'),
-      h('div', null, 'No hole fits the choice of holes and area.'),
-      h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => { if (state.inTeam) state.setInTeam(null); if (state.inArea) state.setInArea(null); } }, 'Show all holes'))));
+      this.noneTitle, this.noneText,
+      this.noneRow = h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => { if (state.inSet) state.setInSet(null); if (state.inArea) state.setInArea(null); } }, 'Show all holes'))));
     this.empty = h('div', { class: 'empty-state' }, h('div', { class: 'box' }, icon('log', 48),
       h('h3', null, 'Pick a hole to see its log'),
       h('div', null, 'Every column of the hole, drawn down its length. Choose one from the list above, or click a hole on the map, in 3D or on a section.'),
@@ -77,9 +78,9 @@ export class LogView {
   activate() { this.resize(); }
 
   /** Holes to choose from: all, or those that pass through the chosen area. */
-  private ids(): string[] { const s = state.scope(); return (state.project?.collars.map((c) => c.holeId) ?? []).filter((id) => state.ofTeam(id) && (!s || s.holes.has(id))); }
+  private ids(): string[] { const s = state.scope(); return (state.project?.collars.map((c) => c.holeId) ?? []).filter((id) => state.inShownSet(id) && (!s || s.holes.has(id))); }
   /** When the open hole is outside the area just chosen, open the first one inside. */
-  private keepInside() { const ok = new Set(this.ids()); if ((state.scope() || state.inTeam) && !(state.selectedHole && ok.has(state.selectedHole)) && this.el.classList.contains('active')) state.select(this.ids()[0] ?? null); }
+  private keepInside() { const ok = new Set(this.ids()); if ((state.scope() || state.inSet) && !(state.selectedHole && ok.has(state.selectedHole)) && this.el.classList.contains('active')) state.select(this.ids()[0] ?? null); }
 
   private resetDepth() {
     const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
@@ -119,10 +120,14 @@ export class LogView {
     const id = state.selectedHole;
     const bare = !this.ids().length;
     this.empty.classList.toggle('hidden', bare || (!!id && !!state.project)); this.none.classList.toggle('hidden', !bare || !!id);
+    const any = !!state.project?.collars.length;
+    this.noneTitle.textContent = any ? 'No holes to show' : 'No drill holes yet';
+    this.noneText.textContent = any ? 'No hole fits your choice.' : 'The log of a hole shows here once this project has some.';
+    this.noneRow.classList.toggle('hidden', !any);
     if (!id || !state.project) return;
     const top = 46, bottom = H - 10;
     const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);
-    // Only what was measured in this hole: the two teams do not send the lab the same list.
+    // Only what was measured in this hole: datasets are not all assayed for the same things.
     const fields = state.fields().filter((f) => state.rowsFor(f.ref, id).some((r) => { const v = r.values[f.column]; return v !== null && v !== undefined && v !== ''; }));
     const cats = fields.filter((f) => f.kind === 'categorical').slice(0, 4);
     const nums = fields.filter((f) => f.kind === 'numeric').slice(0, 8);
@@ -224,7 +229,7 @@ export class LogView {
     s.replaceChildren();
     if (!state.project) return;
     const id = state.selectedHole, ids = this.ids(), sc = state.scope();
-    s.append(areaFilter('All holes', () => this.onDrawArea()));
+    s.append(areaFilter('All holes'));
     if (sc) s.append(h('div', { class: 'hint' }, `${ids.length} of ${state.project.collars.length} holes pass through ${sc.area.name}. The bar beside the depths marks the part inside.`),
       h('div', { class: 'hole-list' }, ...ids.map((x) => h('button', { class: `hole-item ${x === id ? 'sel' : ''}`, onclick: () => state.select(x) }, h('span', { class: 'hole-name' }, x), h('span', { class: 'hint' }, `${sc.runs.get(x)!.reduce((t, [a, b]) => t + b - a, 0).toFixed(1)} m inside`)))));
     const c = state.project.collars.find((x) => x.holeId === id);
