@@ -3,7 +3,7 @@ import { areaKey, mapKey, modelKey } from '../core/arrange';
 import { aroundBlocks, link, raise, solidLayer } from '../core/makeSolid';
 import { hasDepth, type Pt } from '../core/mine';
 import type { Area, LinesLayer } from '../core/types';
-import { classesOf, int, r2 } from '../compare';
+import { classesOf, int, r2 } from '../measure';
 import { closedIn, solidsDxf } from '../io/solids';
 import { state } from '../state';
 import { newId } from '../store/db';
@@ -13,7 +13,7 @@ import { menu } from './menu';
 import { keepUndo } from './remove';
 import { openSolids } from './solidImport';
 
-export interface SolidHost { drawOutline(): Promise<Pt[] | null>; /** The user's layer that is selected. */ here(): string | null; /** Bring the 3D view up, on the thing just made. */ show(): void }
+export interface SolidHost { /** `under`: outlines to show while drawing. */ drawOutline(under?: Pt[][]): Promise<Pt[] | null>; /** The user's layer that is selected. */ here(): string | null; /** Bring the 3D view up, on the thing just made. */ show(): void }
 const COLOURS = ['#e0a458', '#5fa8a0', '#c97b84', '#8fae5d', '#6d9bc9', '#a98bc4'];
 
 export const solidLayers = (): LinesLayer[] => state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && closedIn(l).length > 0);
@@ -56,24 +56,49 @@ export async function fromOutline(host: SolidHost) {
 }
 const ask = (name: string, o: Pt[]) => askArea(name, o, 'New solid', 'Make the solid', 'The outline is raised from the bottom to the top.');
 
-/** Join areas drawn at different levels, such as one outline of the ore on each bench. */
-export function linkAreas(host: SolidHost) {
-  const list = state.areas.filter((a): a is Area & { lo: number; hi: number } => hasDepth(a)).sort((a, b) => b.lo + b.hi - a.lo - a.hi);
-  const start = list.filter((a) => state.isTarget('area', a.id)), on = new Set((start.length > 1 ? start : list).map((a) => a.id));
-  const rows = list.map((a) => { const c = h('input', { type: 'checkbox', checked: on.has(a.id) }); c.addEventListener('change', () => { if (c.checked) on.add(a.id); else on.delete(a.id); }); return h('label', { class: 'inline' }, c, `${a.name}, RL ${r2(a.lo)} to ${r2(a.hi)}`); });
-  modal('Link areas into a solid', h('div', { class: 'btn-col' }, h('div', { class: 'hint' }, 'Tick areas at different levels. The solid follows each outline and is straight in between, from the bottom of the lowest to the top of the highest.'), ...rows), [
-    { label: 'Cancel', onClick: () => {} },
-    { label: 'Make the solid', primary: true, onClick: () => {
-      const use = list.filter((a) => on.has(a.id));
-      if (use.length < 2) { toast('Tick at least two areas', 'info'); return false; }
-      const top = use[0], low = use[use.length - 1], at = (a: typeof top) => (a === top ? a.hi : a === low ? a.lo : (a.lo + a.hi) / 2), z = use.map(at);
-      if (z.some((v, i) => i > 0 && z[i - 1] - v < 0.01)) { toast('Two of these areas are at the same level. Give them different levels, or tick only one of them.', 'error', 6000); return false; }
-      add(host, [{ name: `${low.name} to ${top.name}`, tris: link(use.map((a, i) => ({ outline: a.outline as Pt[], z: z[i] }))), layer: state.layerOf(areaKey(low.id))?.id ?? null }], 'Linked from areas');
-      return true;
-    } },
-  ]);
+interface Flat { id: string; name: string; outline: Pt[]; lo: number; hi: number; layer: string | null }
+/** Draw outlines at different levels and join them, such as one outline of the ore on each bench. Areas an older project has can be used too. */
+export async function linkOutlines(host: SolidHost) {
+  const p = state.project;
+  if (!p) return;
+  const layer = host.here(), list: Flat[] = state.areas.filter((a): a is Area & { lo: number; hi: number } => hasDepth(a)).map((a) => ({ id: a.id, name: a.name, outline: a.outline as Pt[], lo: a.lo, hi: a.hi, layer: state.layerOf(areaKey(a.id))?.id ?? null }));
+  const on = new Set(list.filter((a) => state.isTarget('area', a.id)).map((a) => a.id));
+  let drawn = 0;
+  for (;;) {
+    const use = await chooseLinked(list, on);
+    if (!use || state.project !== p) return;
+    if (use !== 'draw') {
+      const top = use[0], low = use[use.length - 1];
+      add(host, [{ name: `${low.name} to ${top.name}`, tris: link(use.map((a, i) => ({ outline: a.outline, z: levelIn(use, i) }))), layer: low.layer }], 'Linked from outlines');
+      return;
+    }
+    const o = await host.drawOutline(list.map((a) => a.outline)), n = drawn + 1;
+    if (state.project !== p) return;
+    const z = o && await askArea(`Outline ${n}`, o, 'New outline', 'Add the outline', 'Give each outline its own level, such as one bench.');
+    if (state.project !== p) return;
+    if (o && z) { const id = newId(); drawn++; list.push({ id, outline: o, ...z, layer }); on.add(id); }
+  }
 }
-export const cannotLink = () => (state.areas.filter(hasDepth).length > 1 ? null : 'Draw two or more areas at different levels first.');
+/** Where an outline sits in the solid: the top of the highest, the bottom of the lowest, the middle of the others. */
+const levelIn = (use: Flat[], i: number) => (i === 0 ? use[i].hi : i === use.length - 1 ? use[i].lo : (use[i].lo + use[i].hi) / 2);
+
+function chooseLinked(list: Flat[], on: Set<string>): Promise<Flat[] | 'draw' | null> {
+  return new Promise((ok) => {
+    list.sort((a, b) => b.lo + b.hi - a.lo - a.hi);
+    const rows = list.map((a) => { const c = h('input', { type: 'checkbox', checked: on.has(a.id) }); c.addEventListener('change', () => { if (c.checked) on.add(a.id); else on.delete(a.id); }); return h('label', { class: 'inline' }, c, `${a.name}, RL ${r2(a.lo)} to ${r2(a.hi)}`); });
+    modal('Link outlines into a solid', h('div', { class: 'btn-col' }, h('div', { class: 'hint' }, 'Draw an outline at each level. The solid follows them and is straight in between, from the bottom of the lowest to the top of the highest.'), ...rows), [
+      { label: 'Cancel', onClick: () => ok(null) },
+      { label: list.length ? 'Draw another outline' : 'Draw the first outline', primary: list.length < 2, onClick: () => ok('draw') },
+      ...(list.length < 2 ? [] : [{ label: 'Make the solid', primary: true, onClick: () => {
+        const use = list.filter((a) => on.has(a.id));
+        if (use.length < 2) { toast('Tick at least two outlines', 'info'); return false; }
+        if (use.some((_, i) => i > 0 && levelIn(use, i - 1) - levelIn(use, i) < 0.01)) { toast('Two of these outlines are at the same level. Give them different levels, or tick only one of them.', 'error', 6000); return false; }
+        ok(use);
+        return true;
+      } }]),
+    ], false, () => ok(null));
+  });
+}
 
 /** A solid around the blocks of the shown model that are above a cut-off, or of one rock type. */
 export function fromModel(host: SolidHost, btn: HTMLElement) {

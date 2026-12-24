@@ -13,7 +13,7 @@ import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { Collar, DemLayer, LinesLayer } from '../core/types';
-import { r2 } from '../compare';
+import { r2 } from '../measure';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
@@ -388,9 +388,9 @@ export class PlanView {
     state.areas.forEach((a, i) => {
       if (a.hidden) return;
       const here = !state.picked || !!areaRange(a, state.picked); // an area above or below the picked level is only a faint dashed line
-      const sel = state.isTarget('area', a.id), on = sel || state.compare.area === a.id;
+      const sel = state.isTarget('area', a.id);
       const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'area', id: a.id }, e.originalEvent.shiftKey); };
-      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (on ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : on ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
+      L.polygon(a.outline.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar(sel ? '--c-hl' : '--c-area'), weight: here ? (sel ? 3.5 : 2) : 1.5, dashArray: here ? undefined : '3 6', opacity: here ? 1 : 0.6, fill: true, fillOpacity: !here ? 0 : sel ? 0.12 : 0.03, interactive: false }).addTo(this.areaLayer);
       // A wide unseen edge makes the outline easy to click without covering the holes inside it.
       L.polyline([...a.outline, a.outline[0]].map(([x, y]) => this.toLL(x, y)), { renderer: this.renderer, weight: 12, opacity: 0.001 }).on('click', pick).addTo(this.areaLayer).bringToBack();
       const [x, y] = labelPoint(a.outline);
@@ -470,17 +470,18 @@ export class PlanView {
   }
 
 
-  /** Click corner by corner; Enter, double-click or a click on the first corner closes the outline. */
-  drawOutline(): Promise<Pt[] | null> {
+  /** Click corner by corner; Enter, double-click or a click on the first corner closes the outline. `under`: outlines to show meanwhile. */
+  drawOutline(under: Pt[][] = []): Promise<Pt[] | null> {
     this.finishOutline(true);
     this.dropKept();
     if (!this.map) return Promise.resolve(null);
     if (this.isDrawing) this.stopDraw();
     const map = this.map;
     map.doubleClickZoom.disable();
+    const guides = L.layerGroup(under.map((o) => L.polygon(o.map(([x, y]) => this.toLL(x, y)), { pane: 'areas', color: cssVar('--c-area'), weight: 1.5, dashArray: '3 6', fill: false, interactive: false }))).addTo(map);
     return new Promise((done) => {
-      this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done };
-      this.say('Click the corners of the area. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
+      this.poly = { pts: [], line: L.polyline([], { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, dashArray: '6 4', interactive: false }).addTo(map), dots: L.layerGroup().addTo(map), done: (o) => { guides.remove(); done(o); } };
+      this.say('Click the corners of the outline. Press Enter or click the first corner to finish. Delete takes back a corner.', ['Finish', () => this.finishOutline(false)], ['Cancel', () => this.finishOutline(true)]);
       this.syncCursor();
     });
   }
@@ -532,7 +533,7 @@ export class PlanView {
     const d = this.poly;
     if (!d) return;
     if (!cancel && d.path && d.pts.length < 2) { toast('Click at least two points', 'error'); return; }
-    if (!cancel && !d.path && d.pts.length < 3) { toast('An area needs at least three corners', 'error'); return; }
+    if (!cancel && !d.path && d.pts.length < 3) { toast('An outline needs at least three corners', 'error'); return; }
     if (!cancel && !d.path && selfIntersects(d.pts)) { toast('The outline crosses itself. Press Esc and draw it again.', 'error', 6000); return; }
     d.line.setLatLngs(d.pts.map((q) => this.toLL(q[0], q[1])));
     if (!cancel && d.path?.keep) this.kept = { line: d.line, dots: d.dots }; else { d.line.remove(); d.dots.remove(); }

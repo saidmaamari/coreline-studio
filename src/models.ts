@@ -72,13 +72,3 @@ export function through(m: ModelEntry, field: string): ModelEntry | null {
   const a = attrOf(m, field);
   return a ? { ...m, kind: a.kind, result: a.result, meta: a.meta } : null;
 }
-
-export interface Shared { field: string; name: string; inA: boolean; inB: boolean; /** Same data in both, so the two can be compared. */ ok: boolean }
-/** Every column of two models, and whether each can be compared. A name used for numbers in one and codes in the other does not count. */
-export function sharedAttrs(a: ModelEntry, b: ModelEntry): Shared[] {
-  const refs = [...new Set([...a.attrs, ...b.attrs].map((x) => x.meta.field))];
-  return refs.map((field) => {
-    const x = attrOf(a, field), y = attrOf(b, field);
-    return { field, name: columnOf(field), inA: !!x, inB: !!y, ok: !!x && !!y && x.kind === y.kind };
-  });
-}

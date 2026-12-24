@@ -1,4 +1,4 @@
-// Draws a block model in 3D: smooth solids, or the blocks themselves. Used by the 3D view and by the 3D comparison.
+// Draws a block model in 3D: smooth solids, or the blocks themselves.
 import * as THREE from 'three';
 import { blockCentre } from '../core/grid';
 import type { ModelResult } from '../model/engine';

@@ -1,7 +1,7 @@
 // Bottom bar: where the pointer is, which bench and flitch you are on, and how the view is cut.
 import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
 import { crsOptions } from '../core/crs';
-import { r2 } from '../compare';
+import { r2 } from '../measure';
 import { state } from '../state';
 import { blockColour, gradeAt } from '../views/blockDraw';
 import { describe } from './remove';
