@@ -7,6 +7,8 @@ import { newId } from '../store/db';
 import { modelKey } from '../core/arrange';
 import { layerPick } from './layerPick';
 import { field, h, modal, pickFiles, select, toast } from './dom';
+import { outlookList } from './importGuide';
+import type { Outlook } from '../io/outlook';
 
 /** One column of the file: its kind, and the drill hole column holding the same data ('' = only in block models). */
 export interface ColumnChoice extends AttrColumn { name: string; on: boolean; ref: string }
@@ -45,7 +47,7 @@ export async function openBlockImport(files?: File[], asTable?: (f: File) => voi
     const text = await f.text(), c = openBlockCsv(text);
     if (c && c.sample.length && !csv) { csv = c; file = f.name; } else if (text.length < 200_000) side += `${text}\n`;
   }
-  if (!csv) { toast('No X, Y and Z columns found. Export the block model as CSV with block centres.', 'error', 7000); return; }
+  if (!csv) { toast('No X, Y and Z columns found. A block model needs the X, Y and Z of each block centre and at least one column of data, saved as .csv.', 'error', 7000); return; }
   dialog(csv, side, file, asTable ? () => asTable(picked[0]) : undefined);
 }
 
@@ -62,7 +64,17 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
     const from = unitIn(c.name), to = state.field(c.ref)?.unit ?? null, by = c.kind === 'numeric' ? unitFactor(from, to) : null;
     return by && by !== 1 ? { from: from!, to: to!, by } : null;
   };
-  const draw = () => list.replaceChildren(
+  const ahead = h('div');
+  /** What this file gives as it is set now. */
+  const look = () => {
+    const placed = map.x >= 0 && map.y >= 0 && map.z >= 0, on = cols.filter((c) => c.on), sized = [map.dx, map.dy, map.dz].every((c) => c >= 0), out: Outlook[] = [];
+    out.push(placed ? { tone: 'ok', title: 'Blocks in 3D, on the map and on sections', text: `Placed by ${[map.x, map.y, map.z].map((c) => csv.headers[c]).join(', ')}, read as the centre of each block.` } : { tone: 'need', title: 'Where the blocks are', text: 'Choose the Easting, Northing and Elevation columns below.' });
+    if (placed) out.push(sized ? { tone: 'ok', title: 'Block size', text: `From ${[map.dx, map.dy, map.dz].map((c) => csv.headers[c]).join(', ')}.` } : { tone: 'note', title: 'Block size', text: 'Worked out from the distance between blocks. If your model has sub-blocks, export it with block size columns.' });
+    out.push(on.length ? { tone: 'ok', title: 'Colour', text: `By ${on.length > 5 ? `${on.slice(0, 5).map((c) => c.name).join(', ')} and ${on.length - 5} more` : on.map((c) => c.name).join(', ')}. You choose which one to show.` } : { tone: 'need', title: 'Colour', text: 'Tick at least one column of data below.' });
+    out.push(map.density >= 0 ? { tone: 'ok', title: 'Volumes and tonnes', text: `Tonnes use ${csv.headers[map.density]}, as tonnes per cubic metre.` } : { tone: 'note', title: 'Volumes', text: 'There is no density column. For tonnes, choose one below or type a density in Query.' });
+    ahead.replaceChildren(outlookList(out, () => {}));
+  };
+  const draw = () => { look(); list.replaceChildren(
     h('div', { class: 'import-row head' }, h('span'), h('span', null, 'Column in the file'), h('span', null, 'Holds'), h('span', null, fields.length ? 'Same data in your holes' : '')),
     ...cols.map((c) => {
       const cb = h('input', { type: 'checkbox', checked: c.on, 'aria-label': `Import ${c.name}` });
@@ -73,7 +85,7 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
         !fields.length ? h('span') : select([{ value: '', label: 'None, only in this model' }, ...fields.filter((f) => f.kind === c.kind).map((f) => ({ value: f.ref, label: f.label }))], c.ref, (v) => { c.ref = v; draw(); }, { 'aria-label': `Same data as ${c.name}`, disabled: !c.on }),
         u && c.on ? h('span', { class: 'hint wide' }, `The file is in ${u.from} and your holes in ${u.to}, so values are changed to ${u.to}.`) : null);
     }),
-    ...(cols.length ? [] : [h('div', { class: 'hint' }, 'No data columns found. Check the position columns below.')]));
+    ...(cols.length ? [] : [h('div', { class: 'hint' }, 'No data columns found. Check the position columns below.')])); };
   draw();
   const col = (k: Exclude<keyof BlockMap, 'attrs'>) => select([none, ...all], String(map[k]), (v) => { map[k] = parseInt(v, 10); map.attrs = dataColumns(csv, map); guess(); draw(); });
   const more = h('details', { class: 'advanced' }, h('summary', null, 'Block position and size columns'),
@@ -81,8 +93,9 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
     h('div', { class: 'row3' }, field('Size X', col('dx')), field('Size Y', col('dy')), field('Size Z', col('dz'))));
   if (map.x < 0 || map.y < 0 || map.z < 0) more.setAttribute('open', '');
   const use = select([{ value: 'blocks', label: 'Block model' }, { value: 'table', label: 'Drill hole table' }], 'blocks', () => { close(); asTable?.(); });
-  const close = modal('Import a block model', h('div', { class: 'block-import' },
-    h('div', { class: 'hint' }, `${file}, ${csv.headers.length} columns`),
+  const close = modal('Add a block model', h('div', { class: 'block-import' },
+    h('div', { class: 'hint' }, `${file}, ${csv.headers.length} columns. Any block model works here, whatever it is for.`),
+    ahead,
     h('div', { class: 'row2' }, field('Name', name), asTable ? field('Use this file as', use) : field('Density column', col('density'))),
     into.el,
     asTable ? field('Density column', col('density')) : null,
