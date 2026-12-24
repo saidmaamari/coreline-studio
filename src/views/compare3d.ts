@@ -68,7 +68,7 @@ export class Compare3D {
       const to = this.groups[i];
       to.traverse((o) => { const q = o as THREE.Mesh; q.geometry?.dispose(); const mat = q.material as THREE.Material | THREE.Material[] | undefined; if (Array.isArray(mat)) mat.forEach((x) => x.dispose()); else mat?.dispose(); });
       to.clear();
-      addModel(to, m, { origin: this.origin, clip, band, opacity: 0.8, blocks: false, corridor: false });
+      addModel(to, m, { origin: this.origin, clip, band, opacity: 0.8, blocks: false, corridor: null });
       this.addLines(to, clip);
       if (this.holes) this.addHoles(to, m, clip);
       if (!c.whole) for (const a of c.areas) this.addArea(to, a.outline, a.lo ?? lo[2], a.hi ?? hi[2]);

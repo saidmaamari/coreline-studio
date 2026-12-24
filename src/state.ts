@@ -5,15 +5,18 @@ import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type HoleSet, type Layer, type ToolKey } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type CompareSetup, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
 import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
+import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
 
 export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange';
+
+export interface Extent { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
 
 export interface SectionDef {
   cx: number;
@@ -649,11 +652,26 @@ class AppState {
     return m;
   }
 
-  /** Ground the project covers: its drill holes, or without any, everything else in it. */
-  extent(): { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number } | null {
-    if (this.paths.size === 0) return this.otherExtent();
+  /** Ground the project covers: its drill holes, block models, solids and planned holes, or without any, everything else in it. */
+  extent(): Extent | null { return this.ground(false); }
+  /** Ground of what is switched on, for "Fit all". Falls back to everything. */
+  shownExtent(): Extent | null { return this.ground(true) ?? this.ground(false); }
+
+  private ground(shown: boolean): Extent | null {
+    const models = this.models.filter((m) => m.result && (!shown || m.visible)).map((m): Extent => { const g = m.result!.grid, b = gridBox(g); return { minX: b[0], minY: b[1], maxX: b[2], maxY: b[3], minZ: g.oz - g.dz / 2, maxZ: g.oz + (g.nz - 0.5) * g.dz }; });
+    const solids = this.mapLayers.filter((l) => l.kind === 'lines' && !l.draped && (!shown || l.visible) && closedIn(l).length).map((l): Extent => { const b = (l as LinesLayer).bbox; return { minX: b[0], minY: b[1], minZ: b[2], maxX: b[3], maxY: b[4], maxZ: b[5] }; });
+    const planned = shown && !this.showPlanned ? [] : this.planned.map((q): Extent => ({ minX: q.x, maxX: q.x, minY: q.y, maxY: q.y, minZ: q.z - q.depth, maxZ: q.z }));
+    let all = this.holesExtent(shown);
+    for (const b of [...models, ...solids, ...planned]) if (Object.values(b).every(Number.isFinite) && (!all || near(all, b))) all = all ? around(all, b) : b;
+    return models.length || solids.length || this.paths.size ? all : this.otherExtent();
+  }
+
+  /** Ground of the drill holes alone. */
+  holesExtent(shown = false): Extent | null {
+    if (!this.paths.size) return null;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of this.paths.values()) {
+      if (shown && !this.holeShown(p.holeId)) continue;
       for (let i = 0; i < p.md.length; i++) {
         const x = p.x[i], y = p.y[i], z = p.z[i];
         if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -661,10 +679,10 @@ class AppState {
         if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
       }
     }
-    return { minX, maxX, minY, maxY, minZ, maxZ };
+    return maxX >= minX ? { minX, maxX, minY, maxY, minZ, maxZ } : null;
   }
 
-  private otherExtent() {
+  private otherExtent(): Extent | null {
     const x: number[] = [], y: number[] = [], z: number[] = [];
     const box = (b: [number, number, number, number]) => { x.push(b[0], b[2]); y.push(b[1], b[3]); };
     for (const m of this.models) { const g = m.result?.grid; if (g) { box(gridBox(g)); z.push(g.oz - g.dz / 2, g.oz + (g.nz - 0.5) * g.dz); } }
@@ -685,7 +703,8 @@ class AppState {
     const cx = (e.minX + e.maxX) / 2, cy = (e.minY + e.maxY) / 2;
     const ex = e.maxX - e.minX, ey = e.maxY - e.minY;
     const az = ex >= ey ? 90 : 0;
-    const spacing = this.holeSpacing();
+    // Wide enough for the holes on screen: a dense dataset that is switched off does not count.
+    const on = this.holeSets.filter((q) => !this.hiddenSets.has(q.id) && this.setCount(q.id) > 1), spacing = on.length ? Math.max(...on.map((q) => this.holeSpacing(q.id))) : this.holeSpacing();
     return {
       cx, cy, azimuth: az,
       halfLength: Math.max(ex, ey) * 0.6 + 20,
@@ -857,6 +876,13 @@ export function defaultMaterialNames(n: number): string[] {
   if (n === 4) return ['Waste', 'Low grade', 'Medium grade', 'High grade'];
   return Array.from({ length: n }, (_, i) => (i === 0 ? 'Waste' : `Class ${i}`));
 }
+
+/** Is this near enough to belong to the same place? Data in another coordinate system must not push everything else out of sight. */
+function near(a: Extent, b: Extent): boolean {
+  const reach = 5 * Math.max(a.maxX - a.minX, a.maxY - a.minY, b.maxX - b.minX, b.maxY - b.minY, 100);
+  return b.minX - a.maxX < reach && a.minX - b.maxX < reach && b.minY - a.maxY < reach && a.minY - b.maxY < reach;
+}
+const around = (a: Extent, b: Extent): Extent => ({ minX: Math.min(a.minX, b.minX), maxX: Math.max(a.maxX, b.maxX), minY: Math.min(a.minY, b.minY), maxY: Math.max(a.maxY, b.maxY), minZ: Math.min(a.minZ, b.minZ), maxZ: Math.max(a.maxZ, b.maxZ) });
 
 export const state = new AppState();
 onClasses((ref) => state.materials(ref));

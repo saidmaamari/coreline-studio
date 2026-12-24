@@ -26,13 +26,14 @@ interface Grid {
   remove: (indices: Set<number>) => void;
 }
 
+// Named and ordered as the tools that open them.
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
-  { key: 'data', label: 'Original data', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
-  { key: 'models', label: 'Block model', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
-  { key: 'analysis', label: 'Analysis', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
+  { key: 'data', label: 'Tables', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
+  { key: 'analysis', label: 'Statistics', sub: 'Explore your numbers: which rock types carry the grade, how values are distributed, and automatic findings.' },
   { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
+  { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
 ];
 
 export class DataView {

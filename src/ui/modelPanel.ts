@@ -421,7 +421,7 @@ export class ModelPanel {
       const x = minX + ((maxX - minX) * i) / 60, y = minY + ((maxY - minY) * j) / 60, z = state.topoAt(...(ref ? fromGrid(ref, x, y) : [x, y] as [number, number]));
       if (z > ground) ground = z;
     }
-    const maxZ = Math.max(state.extent()!.maxZ + 2, Math.min(reach, ground + 2));
+    const maxZ = Math.max(state.holesExtent()!.maxZ + 2, Math.min(reach, ground + 2));
     let grid: GridDef;
     if (ref) {
       // The imported model's blocks, carried on past its edge where these holes reach further.

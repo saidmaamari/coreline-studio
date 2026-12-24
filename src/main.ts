@@ -625,14 +625,17 @@ function logoSvg(): SVGSVGElement {
 
 // ---------- Wiring ----------
 let asking: Project | null = null;
-let placed = false; // there is something to look at
+let covered: ReturnType<typeof state.extent> = null; // ground there is something to look at
 for (const e of ['model', 'layers'] as const) state.on(e, () => {
-  const was = placed;
-  placed = !!state.extent();
-  if (placed && !was && state.project) { state.startLevel(); requestAnimationFrame(() => { plan.fit(); three.reframe(); }); } // the first data in an empty project
+  const was = covered, now = covered = state.extent();
+  if (!state.project || !now || JSON.stringify(was) === JSON.stringify(now)) return;
+  if (!was) state.startLevel(); // the first data in an empty project
+  // What was just added must be on screen; when ground is only taken away, the view stays.
+  const w = was && Math.max(was.maxX - was.minX, was.maxY - was.minY) * 0.05, grown = !was || now.minX < was.minX - w! || now.maxX > was.maxX + w! || now.minY < was.minY - w! || now.maxY > was.maxY + w!;
+  requestAnimationFrame(() => { if (grown) plan.fit(); three.reframe(grown); });
 });
 state.on('project', () => {
-  placed = !!state.extent();
+  covered = state.extent();
   if (state.project !== asking) { asking = state.project; dropQuestions(); }
   const has = !!state.project;
   document.body.classList.toggle('has-project', has);

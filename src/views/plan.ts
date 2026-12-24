@@ -56,7 +56,7 @@ export class PlanView {
     this.el = h('div', { class: 'view plan-view' },
       h('div', { class: 'map-wrap' }, this.mapEl, this.banner,
         h('div', { class: 'nav-stack' }, h('div', { class: 'nav-col' },
-          nav('fit', 'Fit', 'Bring all holes back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
+          nav('fit', 'Fit', 'Bring everything that is switched on back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
@@ -228,7 +228,7 @@ export class PlanView {
 
   zoom(d: number) { this.map?.setZoom(this.map.getZoom() + d); }
 
-  fit(e = state.extent()) {
+  fit(e = state.shownExtent()) {
     if (!this.map || this.poly) return;
     if (!this.mapEl.clientWidth || !this.mapEl.clientHeight) { this.fitted = false; return; }
     this.map.invalidateSize();

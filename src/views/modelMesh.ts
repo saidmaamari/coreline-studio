@@ -5,7 +5,9 @@ import type { ModelResult } from '../model/engine';
 import { state, type ModelEntry } from '../state';
 import { classSolids, codeSolids } from './shells';
 
-export interface ModelLook { origin: THREE.Vector3; clip: THREE.Plane[]; /** Elevations shown when the view is cut to a level. */ band: { lo: number; hi: number } | null; opacity: number; blocks: boolean; corridor: boolean }
+export interface ModelLook { origin: THREE.Vector3; clip: THREE.Plane[]; /** Elevations shown when the view is cut to a level. */ band: { lo: number; hi: number } | null; opacity: number; blocks: boolean; /** Ground kept when only the section is shown, in project coordinates. */ corridor: Corridor | null; /** Planes for blocks, when these differ from `clip`. */ blockClip?: THREE.Plane[] }
+/** A vertical slab: its middle, the direction across it, and half its width. */
+export interface Corridor { cx: number; cy: number; vx: number; vy: number; half: number }
 /** Models with more cells than this are drawn as blocks; smooth solids would take too long to make. */
 const MOST = 1_500_000;
 interface DisplayMesh { shown: boolean; key: string; hex: string; below: boolean; positions: Float32Array; indices: Uint32Array }
@@ -21,8 +23,8 @@ function displayMeshes(m: ModelEntry): DisplayMesh[] {
 /** Add the shown data of a model to a group, in coordinates relative to `origin`. */
 export function addModel(to: THREE.Group, m: ModelEntry, o: ModelLook) {
   const r = m.result!;
-  // A cut level is shown as filled blocks; shells cut that thin would only be outlines.
-  const big = r.values.length > MOST, list = o.band || o.blocks || (big && !r.meshes.length) ? [] : displayMeshes(m), nShell = list.length, ore = list.some((q) => q.shown && !q.below);
+  // A cut level or section is shown as filled blocks; shells cut that thin would only be outlines.
+  const big = r.values.length > MOST, list = o.band || o.corridor || o.blocks || (big && !r.meshes.length) ? [] : displayMeshes(m), nShell = list.length, ore = list.some((q) => q.shown && !q.below);
   list.forEach((q, i) => {
     if (!q.indices.length) return;
     const g = new THREE.BufferGeometry();
@@ -54,14 +56,17 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     const { breaks, colors } = geo ? { breaks: [], colors: r.categories.map((c) => unit[c] ?? '#999999') } : state.materials(meta.field);
     const n = colors.length, on = colors.map((_, i) => state.classShown(meta.field, geo ? r.categories[i] : i));
     const cls = (v: number) => { if (geo) return v; let i = 0; while (i < breaks.length && v >= breaks[i]) i++; return i; };
-    const alpha = (c: number) => (band || geo || c === n - 1 ? 1 : c === 0 ? 0.07 : 0.14 + 0.5 * ((c - 1) / Math.max(1, n - 2)));
+    const cut = o.corridor, inCut = cut ? (i: number) => { const [x, y] = blockCentre(g, i % g.nx, Math.floor((i % sz) / sy)); return Math.abs((x - cut.cx) * cut.vx + (y - cut.cy) * cut.vy) <= reach; } : null;
+    // Whole blocks are kept, and never fewer than one row of them.
+    const reach = cut ? Math.max(cut.half, Math.min(g.dx, g.dy) * 0.5) : 0;
+    const alpha = (c: number) => (band || cut || geo || c === n - 1 ? 1 : c === 0 ? 0.07 : 0.14 + 0.5 * ((c - 1) / Math.max(1, n - 2)));
     // Class of every block, -1 for empty or hidden.
     const K = new Int16Array(V.length);
-    for (let i = k0 * sz; i < (k1 + 1) * sz; i++) { const c = Number.isNaN(V[i]) || V[i] < 0 && geo ? -1 : cls(V[i]); K[i] = c >= 0 && on[c] ? c : -1; }
+    for (let i = k0 * sz; i < (k1 + 1) * sz; i++) { const c = Number.isNaN(V[i]) || V[i] < 0 && geo ? -1 : cls(V[i]); K[i] = c >= 0 && on[c] && (!inCut || inCut(i)) ? c : -1; }
     // Only blocks touching something else can be seen; skipping the rest keeps big models smooth. Glass needs its edge against richer blocks left out.
     const open = (i: number, c: number) => (alpha(c) < 1 ? K[i] < c : K[i] < 0 || alpha(K[i]) < 1);
     const seenFrom = (i: number, c: number, ix: number, iy: number, iz: number) => ix === 0 || iy === 0 || iz === k0 || ix === g.nx - 1 || iy === g.ny - 1 || iz === k1
-      || open(i - sx, c) || open(i + sx, c) || open(i - sy, c) || open(i + sy, c) || open(i - sz, c) || open(i + sz, c) || (o.corridor && alpha(c) === 1);
+      || open(i - sx, c) || open(i + sx, c) || open(i - sy, c) || open(i + sy, c) || open(i - sz, c) || open(i + sz, c);
     const list: number[][] = colors.map(() => []);
     for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) { const c = K[i]; if (c >= 0 && seenFrom(i, c, ix, iy, iz)) list[c].push(i); }
     const total = list.reduce((q, l) => q + l.length, 0), stride = Math.max(1, Math.ceil(total / 250000));
@@ -70,7 +75,7 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     for (let c = n - 1; c >= 0; c--) {
       const a = alpha(c), ids = list[c], count = Math.ceil(ids.length / stride);
       if (!count) continue;
-      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: o.clip, transparent: a < 1, opacity: a });
+      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: o.blockClip ?? o.clip, transparent: a < 1, opacity: a });
       const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);
       for (let k = 0; k < count; k++) {
         const i = ids[k * stride], iz = Math.floor(i / sz), iy = Math.floor((i - iz * sz) / sy), ix = i - iz * sz - iy * sy;
@@ -83,7 +88,7 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
       inst.renderOrder = 40 + (n - c) * 2;
       if (a < 1) {
         // First only depth, then colour: every class shows one clean skin instead of stacked faces.
-        const depth = new THREE.InstancedMesh(sizes.glass, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, clippingPlanes: o.clip }), count);
+        const depth = new THREE.InstancedMesh(sizes.glass, new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true, clippingPlanes: o.blockClip ?? o.clip }), count);
         depth.instanceMatrix = inst.instanceMatrix;
         depth.name = '__depth';
         depth.renderOrder = inst.renderOrder - 1;
