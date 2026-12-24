@@ -56,11 +56,9 @@ function take(t: Target): Removed {
     case 'area': {
       const i = state.areas.findIndex((a) => a.id === t.id), a = state.areas[i];
       if (!a) return null;
-      const picked = state.compare.area === a.id;
       p.areas = state.areas.filter((x) => x !== a);
-      if (picked) state.compare.area = '*';
       state.emit('mine');
-      return { label: a.name, back: () => { p.areas = putBack(state.areas, a, i); if (picked) state.compare.area = a.id; state.emit('mine'); } };
+      return { label: a.name, back: () => { p.areas = putBack(state.areas, a, i); state.emit('mine'); } };
     }
     case 'layer': {
       const i = state.mapLayers.findIndex((l) => l.id === t.id), l = state.mapLayers[i];

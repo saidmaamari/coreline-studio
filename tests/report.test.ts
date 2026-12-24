@@ -5,7 +5,7 @@ import type { GridDef } from '../src/model/engine';
 vi.useFakeTimers({ toFake: ['setTimeout'] });
 vi.stubGlobal('window', globalThis);
 const { state } = await import('../src/state');
-const { classesOf, countAreas, source } = await import('../src/compare');
+const { classesOf, countAreas, source } = await import('../src/measure');
 const { tallyInside, tallyLevels } = await import('../src/core/blockReport');
 const { benchesFor, volumeByClass } = await import('../src/core/mine');
 const { gridCorners } = await import('../src/core/grid');
@@ -44,7 +44,7 @@ describe('counting one model', () => {
 describe('the demo, both models and every column', () => {
   let p: Project;
   beforeAll(async () => { p = await buildDemo(); state.setProject(p); });
-  it('gives the same numbers as Compare and the layouts, and the benches add up to the whole', () => {
+  it('gives the same numbers as Query and the layouts, and the benches add up to the whole', () => {
     for (const m of state.builtModels()) {
       const g = m.attrs[0].result.grid, lo = g.oz - g.dz / 2, hi = g.oz + (g.nz - 0.5) * g.dz, benches = benchesFor(state.benching, lo, hi);
       const box = gridCorners(g) as Pt[], bench = benches[Math.floor(benches.length / 2)];

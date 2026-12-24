@@ -24,7 +24,7 @@ export class Ribbon {
   private live: { t: Tool; b: HTMLButtonElement & { why?: string } }[] = [];
 
   constructor(private list: Tab[]) {
-    this.cur = list[1].id;
+    this.cur = list[0].id; // opening files is the first thing a new user needs
     try { const v = localStorage.getItem('cs.ribbon'); if (list.some((t) => t.id === v)) this.cur = v!; } catch { /* storage may be blocked */ }
     this.open(this.cur);
   }

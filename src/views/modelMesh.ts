@@ -1,4 +1,4 @@
-// Draws a block model in 3D: smooth solids, or the blocks themselves. Used by the 3D view and by the 3D comparison.
+// Draws a block model in 3D: smooth solids, or the blocks themselves.
 import * as THREE from 'three';
 import { blockCentre } from '../core/grid';
 import type { ModelResult } from '../model/engine';
@@ -39,6 +39,7 @@ export function addModel(to: THREE.Group, m: ModelEntry, o: ModelLook) {
       side: THREE.DoubleSide, depthWrite: op >= 0.95, clippingPlanes: o.clip, polygonOffset: true, polygonOffsetFactor: 1,
     }));
     mesh.name = q.key;
+    mesh.userData.faint = q.below && ore;
     mesh.visible = q.shown;
     mesh.renderOrder = 10 + i;
     to.add(mesh);
@@ -51,7 +52,7 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     const g = r.grid;
     const V = r.values, sx = 1, sy = g.nx, sz = g.nx * g.ny;
     const k0 = band ? Math.max(0, Math.floor((band.lo - (g.oz - g.dz / 2)) / g.dz + 1e-6)) : 0, k1 = band ? Math.min(g.nz - 1, Math.ceil((band.hi - (g.oz - g.dz / 2)) / g.dz - 1e-6) - 1) : g.nz - 1;
-    // Whole model: richer material is solid and poorer material is glass around it, so the ore inside shows. Cut to a level: all solid.
+    // Whole model: solid ore in a glass of waste. Cut to a level or a section: all solid.
     const geo = r.kind === 'geology', unit = state.project?.style.categoryColors[meta.field] ?? {};
     const { breaks, colors } = geo ? { breaks: [], colors: r.categories.map((c) => unit[c] ?? '#999999') } : state.materials(meta.field);
     const n = colors.length, on = colors.map((_, i) => state.classShown(meta.field, geo ? r.categories[i] : i));
@@ -59,7 +60,9 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     const cut = o.corridor, inCut = cut ? (i: number) => { const [x, y] = blockCentre(g, i % g.nx, Math.floor((i % sz) / sy)); return Math.abs((x - cut.cx) * cut.vx + (y - cut.cy) * cut.vy) <= reach; } : null;
     // Whole blocks are kept, and never fewer than one row of them.
     const reach = cut ? Math.max(cut.half, Math.min(g.dx, g.dy) * 0.5) : 0;
-    const alpha = (c: number) => (band || cut || geo || c === n - 1 ? 1 : c === 0 ? 0.07 : 0.14 + 0.5 * ((c - 1) / Math.max(1, n - 2)));
+    // "See through" thins the poorer blocks; waste is only a hint around the ore, unless it is all there is to see.
+    const thin = o.opacity < 0.7 ? 0.1 + 0.6 * o.opacity : 1, ore = on.some((q, c) => q && c > 0);
+    const alpha = (c: number) => (band || cut ? 1 : geo ? thin : c === 0 ? (ore ? 0.07 : 1) : c === n - 1 ? 1 : thin);
     // Class of every block, -1 for empty or hidden.
     const K = new Int16Array(V.length);
     for (let i = k0 * sz; i < (k1 + 1) * sz; i++) { const c = Number.isNaN(V[i]) || V[i] < 0 && geo ? -1 : cls(V[i]); K[i] = c >= 0 && on[c] && (!inCut || inCut(i)) ? c : -1; }

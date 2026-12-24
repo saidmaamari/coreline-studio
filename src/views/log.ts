@@ -25,7 +25,6 @@ export class LogView {
   private noneText = h('div');
   private noneRow: HTMLElement;
   /** Set by the shell. */
-  onDrawArea: () => void = () => {};
 
   constructor() {
     this.canvas = h('canvas', { class: 'log-canvas' });
@@ -123,7 +122,7 @@ export class LogView {
     this.empty.classList.toggle('hidden', bare || (!!id && !!state.project)); this.none.classList.toggle('hidden', !bare || !!id);
     const any = !!state.project?.collars.length;
     this.noneTitle.textContent = any ? 'No holes to show' : 'No drill holes yet';
-    this.noneText.textContent = any ? 'No hole fits the choice of holes and area.' : 'The log of a hole shows here once this project has some.';
+    this.noneText.textContent = any ? 'No hole fits your choice.' : 'The log of a hole shows here once this project has some.';
     this.noneRow.classList.toggle('hidden', !any);
     if (!id || !state.project) return;
     const top = 46, bottom = H - 10;
@@ -230,7 +229,7 @@ export class LogView {
     s.replaceChildren();
     if (!state.project) return;
     const id = state.selectedHole, ids = this.ids(), sc = state.scope();
-    s.append(areaFilter('All holes', () => this.onDrawArea()));
+    s.append(areaFilter('All holes'));
     if (sc) s.append(h('div', { class: 'hint' }, `${ids.length} of ${state.project.collars.length} holes pass through ${sc.area.name}. The bar beside the depths marks the part inside.`),
       h('div', { class: 'hole-list' }, ...ids.map((x) => h('button', { class: `hole-item ${x === id ? 'sel' : ''}`, onclick: () => state.select(x) }, h('span', { class: 'hole-name' }, x), h('span', { class: 'hint' }, `${sc.runs.get(x)!.reduce((t, [a, b]) => t + b - a, 0).toFixed(1)} m inside`)))));
     const c = state.project.collars.find((x) => x.holeId === id);

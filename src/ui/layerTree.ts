@@ -4,7 +4,7 @@ import { areaKey, mapKey, modelKey, setKey, type DataKey } from '../core/arrange
 import type { HoleSet, Layer, LinesLayer, MapLayer } from '../core/types';
 import { projectDem } from '../core/layers';
 import { removeLayer, removeTarget } from './remove';
-import { int } from '../compare';
+import { int } from '../measure';
 import { closedIn } from '../io/solids';
 import { state, type ModelEntry, type Target } from '../state';
 import { structureColor } from '../views/structures';
@@ -35,7 +35,7 @@ interface Node_ {
 }
 export interface TreeHost {
   /** Choose files of any kind the app reads; they go into this layer, or into none. */
-  addFiles(layer: string | null): void; drawArea(layer: string | null): void; buildModel(id: string): void; /** Volumes and grades of this model. */ report(id: string): void;
+  addFiles(layer: string | null): void; buildModel(id: string): void; /** Volumes and grades of this model. */ report(id: string): void;
   modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
 }
@@ -56,8 +56,7 @@ export class LayerTree {
     const add = tip(h('button', { class: 'icon-btn add', onclick: () => menu(add, [
       { label: 'New layer', hint: 'Name it anything, then put your data in it', icon: 'folder', run: () => this.newLayer() },
       { label: 'Add files', hint: 'CSV, Excel, DXF, OBJ, GeoTIFF', icon: 'importData', run: () => host.addFiles(null) },
-      { label: 'Draw an outline', hint: 'On the map', icon: 'area', run: () => host.drawArea(null) },
-    ]) }, icon('plus', 18)), 'Add', 'A layer, your files, or an outline. You choose the names.');
+    ]) }, icon('plus', 18)), 'Add', 'A layer or your files. You choose the names.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
     for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target', 'arrange'] as const) state.on(e, () => this.later());
     state.on('target', () => { const t = state.target; if (t && (t.kind === 'area' || t.kind === 'layer')) { this.sel = t.kind === 'area' ? areaKey(t.id) : mapKey(t.id); const l = state.layerOf(this.sel); if (l) this.open.add(l.id); } else if (!t && /^(area|map):/.test(this.sel ?? '')) this.sel = null; }); // nothing selected: no row looks as if it were
@@ -150,19 +149,11 @@ export class LayerTree {
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
         n.pick ? null : n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
         n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: (e: Event) => { if ((e as MouseEvent).shiftKey && n.target) { state.pick(n.target, true); return; } this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
-        n.layer ? h('button', { class: 'icon-btn row-act', title: 'Add to this layer', 'aria-label': `Add to ${n.name}`, tabindex: -1, onclick: (e: Event) => { e.stopPropagation(); this.addTo(e.currentTarget as HTMLElement, n.layer!); } }, icon('plus', 14)) : null,
+        n.layer ? h('button', { class: 'icon-btn row-act', title: 'Add files to this layer', 'aria-label': `Add files to ${n.name}`, tabindex: -1, onclick: (e: Event) => { e.stopPropagation(); this.open.add(n.layer!.id); this.host.addFiles(n.layer!.id); } }, icon('plus', 14)) : null,
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,
         n.count ? h('span', { class: 'tree-count' }, n.count) : null),
       kids.length && open ? h('div', { role: 'group' }, ...kids.map((k) => this.row(k, depth + 1))) : null);
-  }
-
-  private addTo(b: HTMLElement, l: Layer) {
-    this.open.add(l.id);
-    menu(b, [
-      { label: 'Add files', hint: 'CSV, Excel, DXF, OBJ, GeoTIFF', icon: 'importData', run: () => this.host.addFiles(l.id) },
-      { label: 'Draw an outline', hint: 'On the map', icon: 'area', run: () => this.host.drawArea(l.id) },
-    ]);
   }
 
   /** The row of the thing that is selected anywhere; otherwise the row whose settings are open. */

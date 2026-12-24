@@ -106,7 +106,7 @@ export function selectAll() {
 
 // ---------- Move and turn ----------
 const canMove = (t: Target) => t.kind === 'area' || t.kind === 'planned' || t.kind === 'layer';
-export const cannotMove = (): string | null => nothingChosen() ?? (chosen().some(canMove) ? null : 'Drill holes, structures and block models keep their measured place. Areas, planned holes, solids and CAD files can move.');
+export const cannotMove = (): string | null => nothingChosen() ?? (chosen().some(canMove) ? null : 'Drill holes, structures and block models keep their measured place. Planned holes, solids and CAD files can move.');
 /** Set by the shell: two points clicked on the map. */
 export const onMap: { pickMove: () => Promise<Pt[] | null> } = { pickMove: () => Promise.resolve(null) };
 

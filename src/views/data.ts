@@ -4,7 +4,7 @@ import { validateProject } from '../core/validate';
 import type { CellValue, Intercept } from '../core/types';
 import { toCsv } from '../io/parse';
 import { desurveyedCsv } from '../io/export';
-import { r2 } from '../compare';
+import { r2 } from '../measure';
 import { hasDepth } from '../core/mine';
 import { areaFilter } from '../ui/areaFilter';
 import { state } from '../state';
@@ -66,7 +66,6 @@ export class DataView {
   }
 
   /** Set by the shell. */
-  onDrawArea: () => void = () => {};
   onPage: () => void = () => {};
   models = { importModel: () => {}, buildModel: () => {} };
 
@@ -97,7 +96,7 @@ export class DataView {
         if (this.editing && s.key !== 'data' && !this.leaveEditing()) return;
         this.section = s.key; this.render(); this.onPage();
       } }, s.label))),
-        this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', () => this.onDrawArea(), this.editing) : null),
+        this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', this.editing) : null),
       h('div', { class: 'section-sub' }, cur.sub),
     );
     const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' ? null : state.scope();

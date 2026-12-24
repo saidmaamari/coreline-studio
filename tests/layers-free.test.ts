@@ -19,7 +19,6 @@ describe('an empty project', () => {
     const save = vi.spyOn(state, 'save').mockResolvedValue(undefined as never);
     state.startEmpty();
     expect([state.layers, state.holeSets, state.models, state.mapLayers, state.extent()]).toEqual([[], [], [], [], null]);
-    expect([state.compare.a, state.compare.b].every((v) => !v)).toBe(true);
     state.touch(); vi.runAllTimers();
     expect(save).not.toHaveBeenCalled();
     state.addLayer('Rake');
@@ -63,7 +62,6 @@ describe('projects saved before layers were the user\'s own', () => {
     expect(p.layers).toBeUndefined();
     state.setProject(p);
     expect(state.layers.map((l) => l.name)).toEqual(['Exploration', 'Grade control']);
-    expect([state.compare.a, state.compare.b]).toEqual(['demo-reserve', 'demo-gc']);
     state.layers[0].name = 'Rake';
     state.snapshotInto(p);
     state.setProject(p); // opened again: what the user did stays

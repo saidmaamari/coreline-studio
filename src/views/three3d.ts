@@ -988,10 +988,10 @@ export class ThreeView {
   /** No hole under the pointer: try the model, and show the block that was clicked. */
   private pickBlock(ray: THREE.Raycaster, add: boolean) {
     this.hideInfo();
-    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint);
+    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth');
     // Each thing is cut by its own planes: blocks of a section are kept whole.
     const first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => (((q.object as THREE.Mesh).material as THREE.Material).clippingPlanes ?? []).every((p) => p.distanceToPoint(q.point) >= -0.05));
-    const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen);
+    const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen.filter((c) => !c.userData.faint)) ?? first(seen.filter((c) => c.userData.faint)); // the ore that is seen, not the glassy waste in front of it
     if (solid && (!hit || solid.distance <= hit.distance)) { state.pick({ kind: 'layer', id: solid.object.userData.solid }, add); return; }
     if (add) return;
     if (!hit || !m?.result || !m.meta) { state.setTargets([]); return; }

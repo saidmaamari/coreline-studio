@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blockCentre, fromGrid, gridBox, gridCorners, toGrid } from '../src/core/grid';
-import { boxPts, clipConvex, polyArea, volumeByClass, volumePair, type Pt } from '../src/core/mine';
+import { boxPts, polyArea, volumeByClass, type Pt } from '../src/core/mine';
 import { autoBlockMap, openBlockCsv, readBlocks, statedAzimuth, statedRotation, type ReadBlocks } from '../src/io/blockModel';
 import { blockModelCsv } from '../src/io/export';
 import { blocksFrom, linesFromObj, solidsOf } from '../src/io/solids';
@@ -103,20 +103,6 @@ describe('working with a rotated model', () => {
     expect(whole.classes[0].volume).toBeCloseTo(3600 * 10, 4);
     const area = [put(30, 3, 4), put(30, 21, 4), put(30, 21, 17), put(30, 3, 17)], v = Float32Array.from(one, (_, i) => (i % 12 < 2 ? 2 : 0.5)); // first two blocks along X are rich, up to u = 7.5
     expect(volumeByClass({ grid: g, values: v }, area, 480, 482, [1]).classes.map((c) => c.volume)).toEqual([expect.closeTo(13.5 * 13 * 2, 4), expect.closeTo(4.5 * 13 * 2, 4)]);
-  });
-  it('compares two models that are turned differently, on the ground they share', () => {
-    const b = grid(0, 9, 7, E + 5, N - 10), vb = new Float32Array(162).fill(3), box = boxPts(E - 500, N - 500, E + 500, N + 500), shared = polyArea(clipConvex(gridCorners(g), gridCorners(b)));
-    expect(shared).toBeGreaterThan(500);
-    for (const [p, q] of [[{ grid: g, values: one }, { grid: b, values: vb }], [{ grid: b, values: vb }, { grid: g, values: one }]]) {
-      const [ra, rb] = volumePair(p, q, box, 480, 485, [2]), sum = (r: typeof ra) => r.classes.reduce((s, c) => s + c.volume, 0);
-      expect(sum(ra)).toBeCloseTo(shared * 5, 3); expect(sum(rb)).toBeCloseTo(shared * 5, 3);
-    }
-  });
-  it('compares two models with the same turn and different blocks', () => {
-    const [ox, oy] = fromGrid(g, E + 11, N + 6), b = grid(30, 5, 8, ox, oy), box = boxPts(E - 500, N - 500, E + 500, N + 500), v = Float32Array.from(one, (_, i) => i % 12);
-    const [ra, rb] = volumePair({ grid: g, values: v }, { grid: b, values: new Float32Array(50).fill(1) }, box, 480, 485, []);
-    expect(rb.classes[0].volume).toBeCloseTo(40 * 40 * 5, 3);
-    expect(ra.classes[0].metal / ra.classes[0].volume).toBeCloseTo((7 + 20) / 5, 3); // middle of b is at u = 27
   });
   it('turns the smooth solids with the blocks', () => {
     const { positions: p } = surfaceNets(one, g, 0), b = gridBox(g);
