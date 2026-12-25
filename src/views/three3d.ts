@@ -2,7 +2,7 @@ import { cssHex, cssVar, isLight, onThemeChange } from '../ui/theme';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { positionAt } from '../core/desurvey';
+import { dashes, positionAt, surveyWarning } from '../core/desurvey';
 import { rampColor, normalise, rgbToHex, hexToRgb } from '../core/color';
 import { toNumber } from '../core/intervals';
 import { state, type Extent, type Target } from '../state';
@@ -260,12 +260,15 @@ export class ThreeView {
     // Thin traces for all holes
     const linePos: number[] = [];
     const selPos: number[] = [];
-    for (const path of state.paths.values()) {
-      if (!state.holeShown(path.holeId)) continue;
+    for (const c of state.shownCollars()) {
+      const path = state.paths.get(c.holeId);
+      if (!path) continue;
       const target = state.holeSel(path.holeId) ? selPos : linePos;
-      for (let i = 1; i < path.md.length; i++) {
-        target.push(path.x[i - 1] - this.origin.x, path.y[i - 1] - this.origin.y, path.z[i - 1] - this.origin.z);
-        target.push(path.x[i] - this.origin.x, path.y[i] - this.origin.y, path.z[i] - this.origin.z);
+      const guess = state.guessFrom(path), period = this.dashPeriod(state.isClose(c));
+      for (let i = 1; i < path.md.length; i++) for (const d of dashes(path.md[i - 1], path.md[i], guess, period)) {
+        if (d.thin) continue; // a gap in the thin line
+        const a = positionAt(path, d.from), b = positionAt(path, d.to);
+        target.push(a.x - this.origin.x, a.y - this.origin.y, a.z - this.origin.z, b.x - this.origin.x, b.y - this.origin.y, b.z - this.origin.z);
       }
     }
     const lg = new THREE.BufferGeometry();
@@ -311,6 +314,9 @@ export class ThreeView {
     if (this.clipPlanes.length) this.updateClipping();
     this.needsRender = true;
   }
+
+  /** Metres of hole for one thin and one thick stretch below the last survey. */
+  private dashPeriod(close: boolean): number { return this.radius * (close ? 7 : 12); }
 
   /** Glowing halo + collar ring around the selected hole so it stands out in any colour scheme. */
   private addHighlight() {
@@ -363,42 +369,46 @@ export class ThreeView {
       const path = state.paths.get(c.holeId);
       if (!path) continue;
       const sel = state.holeSel(c.holeId);
-      const r = this.radius * radiusFactor * (sel ? 1.6 : 1) * (state.isClose(c) ? 0.5 : 1);
+      const full = this.radius * radiusFactor * (sel ? 1.6 : 1) * (state.isClose(c) ? 0.5 : 1);
+      const guess = state.guessFrom(path), period = this.dashPeriod(state.isClose(c));
       for (const row of state.rowsFor(ref, c.holeId)) {
         const rgb = state.colorOf(ref, row.values[f.column]);
         if (!rgb) continue;
-        const a = positionAt(path, row.from), b = positionAt(path, row.to);
-        A.set(a.x - this.origin.x, a.y - this.origin.y, a.z - this.origin.z);
-        B.set(b.x - this.origin.x, b.y - this.origin.y, b.z - this.origin.z);
-        d.subVectors(B, A).normalize();
-        if (offset) {
-          // horizontal direction perpendicular to the hole (east for vertical holes)
-          side.set(d.y, -d.x, 0);
-          if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
-          side.normalize().multiplyScalar(this.radius * offset);
-          A.add(side); B.add(side);
+        for (const part of dashes(row.from, row.to, guess, period)) {
+          const r = part.thin ? full * 0.4 : full;
+          const a = positionAt(path, part.from), b = positionAt(path, part.to);
+          A.set(a.x - this.origin.x, a.y - this.origin.y, a.z - this.origin.z);
+          B.set(b.x - this.origin.x, b.y - this.origin.y, b.z - this.origin.z);
+          d.subVectors(B, A).normalize();
+          if (offset) {
+            // horizontal direction perpendicular to the hole (east for vertical holes)
+            side.set(d.y, -d.x, 0);
+            if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+            side.normalize().multiplyScalar(this.radius * offset);
+            A.add(side); B.add(side);
+          }
+          tmp.set(Math.abs(d.z) < 0.9 ? 0 : 1, 0, Math.abs(d.z) < 0.9 ? 1 : 0);
+          u.crossVectors(d, tmp).normalize();
+          v.crossVectors(d, u).normalize();
+          c3.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
+          // The colour of the legend, only a little darker on the side away from the light.
+          const lit = (x: number, y: number, z: number) => 0.8 + 0.2 * Math.max(0, x * 0.33 - y * 0.52 + z * 0.79);
+          const base = pos.length / 3;
+          for (let k = 0; k < n; k++) {
+            const t = (k / n) * Math.PI * 2;
+            const ox = Math.cos(t), oy = Math.sin(t);
+            const nx = u.x * ox + v.x * oy, ny = u.y * ox + v.y * oy, nz = u.z * ox + v.z * oy;
+            pos.push(A.x + nx * r, A.y + ny * r, A.z + nz * r, B.x + nx * r, B.y + ny * r, B.z + nz * r);
+            const s = lit(nx, ny, nz);
+            for (let e = 0; e < 2; e++) col.push(c3.r * s, c3.g * s, c3.b * s);
+          }
+          for (let k = 0; k < n; k++) {
+            const k2 = (k + 1) % n;
+            const a0 = base + k * 2, a1 = a0 + 1, b0 = base + k2 * 2, b1 = b0 + 1;
+            idx.push(a0, b0, a1, a1, b0, b1);
+          }
+          segs?.push({ holeId: c.holeId, row });
         }
-        tmp.set(Math.abs(d.z) < 0.9 ? 0 : 1, 0, Math.abs(d.z) < 0.9 ? 1 : 0);
-        u.crossVectors(d, tmp).normalize();
-        v.crossVectors(d, u).normalize();
-        c3.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, THREE.SRGBColorSpace);
-        // The colour of the legend, only a little darker on the side away from the light.
-        const lit = (x: number, y: number, z: number) => 0.8 + 0.2 * Math.max(0, x * 0.33 - y * 0.52 + z * 0.79);
-        const base = pos.length / 3;
-        for (let k = 0; k < n; k++) {
-          const t = (k / n) * Math.PI * 2;
-          const ox = Math.cos(t), oy = Math.sin(t);
-          const nx = u.x * ox + v.x * oy, ny = u.y * ox + v.y * oy, nz = u.z * ox + v.z * oy;
-          pos.push(A.x + nx * r, A.y + ny * r, A.z + nz * r, B.x + nx * r, B.y + ny * r, B.z + nz * r);
-          const s = lit(nx, ny, nz);
-          for (let e = 0; e < 2; e++) col.push(c3.r * s, c3.g * s, c3.b * s);
-        }
-        for (let k = 0; k < n; k++) {
-          const k2 = (k + 1) % n;
-          const a0 = base + k * 2, a1 = a0 + 1, b0 = base + k2 * 2, b1 = b0 + 1;
-          idx.push(a0, b0, a1, a1, b0, b1);
-        }
-        segs?.push({ holeId: c.holeId, row });
       }
     }
     if (!pos.length) return null;
@@ -406,7 +416,7 @@ export class ThreeView {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
-    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, clippingPlanes: this.clipPlanes }));
+    return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: this.clipPlanes })); // both sides, so the open ends of dashes do not look hollow
   }
 
   private buildFrame() {
@@ -1012,11 +1022,12 @@ export class ThreeView {
   }
 
   /** The box with details of what was clicked. It stays with that point while the view moves. */
-  private showInfo(title: string, sub: string, rows: InfoRow[], at: THREE.Vector3) {
+  private showInfo(title: string, sub: string, rows: InfoRow[], at: THREE.Vector3, warn: string | null = null) {
     const most = 14;
     this.infoEl.replaceChildren(
       h('div', { class: 'pick-head' }, h('b', null, title), h('button', { class: 'icon-btn', 'aria-label': 'Close details', onclick: () => this.hideInfo() }, icon('close', 12))),
       h('div', { class: 'hint' }, sub),
+      warn ? h('div', { class: 'guess-text' }, warn) : '',
       h('dl', null, ...rows.slice(0, most).flatMap(([k, v, c]) => [h('dt', null, k), h('dd', null, c ? h('span', { class: 'swatch', style: `background:${c}` }) : null, v)])),
       rows.length > most ? h('div', { class: 'hint' }, `and ${rows.length - most} more`) : '');
     this.infoAt = at.clone();
@@ -1053,7 +1064,8 @@ export class ThreeView {
         if (ref === state.holeField) rows.unshift(line); else rows.push(line);
       }
     }
-    this.showInfo(seg.holeId, row ? `${row.from} to ${row.to} m down the hole, Z ${(p.z / this.exag + this.origin.z).toFixed(1)}` : '', rows, p);
+    const warn = row ? surveyWarning(state.paths.get(seg.holeId), row.to) : null;
+    this.showInfo(seg.holeId, row ? `${row.from} to ${row.to} m down the hole, Z ${(p.z / this.exag + this.origin.z).toFixed(1)}` : '', rows, p, warn);
   }
 
   screenshot() {

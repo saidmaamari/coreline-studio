@@ -2,7 +2,7 @@ import { orientAll, type OrientedStructure } from './core/structures';
 import { arrange, layerWith, putIn, setIdOf, type DataKey } from './core/arrange';
 import { gridBox } from './core/grid';
 import { demSample, layerBounds, projectDem } from './core/layers';
-import { desurveyAll, positionAt } from './core/desurvey';
+import { desurveyAll, guessedFrom, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
 import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer } from './core/types';
@@ -128,6 +128,8 @@ class AppState {
   selectedPlanned: string | null = null;
   selectedHole: string | null = null;
   showLabels = true;
+  /** Draw the part of a hole below its last survey differently. */
+  markGuessed = true;
   section: SectionDef | null = null;
   activeView = 'map';
   intercept: { field: FieldRef | null; cutoff: number; minLength: number; maxDilution: number; includeCutoff: number | null } = { field: null, cutoff: 0.3, minLength: 4, maxDilution: 4, includeCutoff: null };
@@ -796,6 +798,15 @@ class AppState {
     }
     for (const b of best) { const w = 1 / b.d; ws += w; vs += w * b.z; }
     return vs / ws;
+  }
+
+  /** Depth from which a hole is drawn as a guess; Infinity when it is not. */
+  guessFrom(path: HolePath): number { return this.markGuessed ? guessedFrom(path) : Infinity; }
+  /** Is any hole on screen drawn deeper than its last survey? */
+  guessesShown(): boolean {
+    if (!this.markGuessed) return false;
+    for (const p of this.paths.values()) if (this.holeShown(p.holeId) && guessedFrom(p) < Infinity) return true;
+    return false;
   }
 
   positionAt(holeId: string, depth: number) {

@@ -2,6 +2,13 @@ import { rampCss } from '../core/color';
 import { state } from '../state';
 import { h } from './dom';
 
+/** Explains the thick and thin holes (`rings` on a level plan) under a legend, while there are any. */
+export function guessedNote(el: HTMLElement, rings = false) {
+  if (!state.holesVisible() || !state.guessesShown()) return;
+  if (el.classList.contains('hidden')) { el.replaceChildren(); el.classList.remove('hidden'); }
+  el.append(h('div', { class: 'legend-row legend-guess' }, h('span', { class: rings ? 'guess-mark ring' : 'guess-mark' }), 'Below last survey'));
+}
+
 export function renderLegend(el: HTMLElement, ref: string | null, title?: string) {
   el.replaceChildren();
   const f = state.field(ref);

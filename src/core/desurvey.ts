@@ -29,6 +29,7 @@ export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5)
   let st = surveys
     .filter((s) => s.depth >= 0 && inReach(s.depth) && Number.isFinite(s.depth) && Number.isFinite(s.azimuth) && Number.isFinite(s.dip))
     .sort((a, b) => a.depth - b.depth);
+  const surveyedTo = st.length ? st[st.length - 1].depth : null;
   const depth = Math.max(inReach(collar.depth) ? collar.depth || 0 : 0, st.length ? st[st.length - 1].depth : 0);
 
   if (st.length === 0) {
@@ -80,7 +81,36 @@ export function desurveyHole(collar: Collar, surveys: SurveyStation[], step = 5)
     Y[i] = Y[i - 1] + h * (v1.y + v2.y);
     Z[i] = Z[i - 1] + h * (v1.z + v2.z);
   }
-  return { holeId: collar.holeId, md: Float64Array.from(md), x: X, y: Y, z: Z, depth };
+  return { holeId: collar.holeId, md: Float64Array.from(md), x: X, y: Y, z: Z, depth, surveyedTo };
+}
+
+/** Depth from which the path is only a straight guess. Infinity when the whole path is known. */
+export const guessedFrom = (path: HolePath): number => {
+  if (path.surveyedTo === undefined) return Infinity;
+  const d = path.surveyedTo ?? 0;
+  return Math.max(path.depth, path.md[path.md.length - 1]) > d + 1e-6 ? d : Infinity;
+};
+
+/** What to tell someone about the position of an interval, or null when the hole is surveyed that deep. */
+export function surveyWarning(path: HolePath | undefined, to: number): string | null {
+  if (!path || path.surveyedTo === undefined) return null;
+  if (path.surveyedTo === null) return 'Position is estimated: the hole has no survey';
+  if (to <= path.surveyedTo + 1e-6) return null;
+  return `Position is estimated: below the last survey at ${+path.surveyedTo.toFixed(2)} m`;
+}
+
+export interface Dash { from: number; to: number; thin: boolean }
+/** Cut a stretch of hole where its path turns into a guess, and the guessed part into thick and thin dashes. Nothing is left out, so no interval disappears in a gap. */
+export function dashes(from: number, to: number, guess: number, period: number): Dash[] {
+  if (to <= guess + 1e-6 || !(period > 0) || !(to > from)) return [{ from, to, thin: false }];
+  const out: Dash[] = [], half = period / 2;
+  if (from < guess) out.push({ from, to: guess, thin: false });
+  for (let a = Math.max(from, guess), k = Math.floor((a - guess) / half + 1e-9); a < to - 1e-9; k++) {
+    const b = Math.min(to, guess + (k + 1) * half);
+    out.push({ from: a, to: b, thin: k % 2 === 0 }); // thin first, so the change shows right at the last survey
+    a = b;
+  }
+  return out;
 }
 
 /** Position at a measured depth (linear between densified stations; extrapolates past EOH). */

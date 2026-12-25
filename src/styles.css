@@ -264,6 +264,9 @@ details.aniso summary { cursor: pointer; font-size: 12px; color: var(--text-2); 
 .plan-view .map-legend, .three-view .map-legend { bottom: 30px; }
 .legend-title { font-weight: 650; font-size: 12px; margin-bottom: 5px; }
 .legend-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.legend-guess:not(:first-child) { margin-top: 6px; }
+.guess-mark { width: 24px; height: 8px; flex: none; background: linear-gradient(var(--text-2), var(--text-2)) 0 50% / 100% 2px no-repeat, repeating-linear-gradient(90deg, var(--text-2) 0 6px, transparent 6px 9px); }
+.guess-mark.ring { width: 10px; height: 10px; background: none; border: 2.5px solid var(--text-2); border-radius: 50%; }
 .legend-ramp { height: 10px; border-radius: 2px; }
 .legend-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin-top: 2px; }
 .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; flex: none; border: 1px solid rgba(0,0,0,0.4); }
@@ -282,6 +285,7 @@ details.aniso summary { cursor: pointer; font-size: 12px; color: var(--text-2); 
 .pick-info .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pick-info .pick-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-info .icon-btn { width: 22px; height: 22px; margin-right: -4px; }
+.guess-text { color: var(--warn-text); margin-top: 3px; }
 .pick-info dl { display: grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 5px 0 0; }
 .pick-info dt { color: var(--text-2); }
 .pick-info dd { margin: 0; text-align: right; font-weight: 600; }
