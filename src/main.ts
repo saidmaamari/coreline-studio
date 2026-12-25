@@ -14,7 +14,7 @@ import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noModel, noSolids, saveSolids, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
 import { openFiles, openImport } from './ui/importer';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
-import { renderLegend } from './ui/legend';
+import { guessedNote, renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
 import { DataView, type Section as DataPage } from './views/data';
 import { reportOn } from './views/modelReport';
@@ -446,6 +446,7 @@ function renderLegendAll() {
   const b2 = document.getElementById('three-legend2');
   const meta = state.modelMeta, title = meta ? `${state.activeModel()!.name}, ${meta.label}` : undefined;
   for (const el of [a, b]) if (el) renderLegend(el, meta ? meta.field : state.colorBy, title);
+  if (b) guessedNote(b);
   if (b2) {
     if (state.holesShowOther) renderLegend(b2, state.holeField, `Drill holes · ${state.field(state.holeField)?.label ?? ''}`);
     else { const sf = state.holesVisible() ? state.stripField : null; renderLegend(b2, sf, sf ? `Secondary · ${state.field(sf)?.label ?? ''}` : undefined); }

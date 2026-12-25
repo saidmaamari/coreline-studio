@@ -3,7 +3,7 @@ import { traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox, toGrid } from '../core/grid';
-import { positionAt } from '../core/desurvey';
+import { positionAt, surveyWarning } from '../core/desurvey';
 import { runsWithin } from '../core/inside';
 import { hexToRgb, rgbToHex } from '../core/color';
 import { blockColour } from './blockDraw';
@@ -17,7 +17,7 @@ import { calcIntercepts, toNumber } from '../core/intervals';
 import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
 import { download, h, numInput } from '../ui/dom';
-import { renderLegend } from '../ui/legend';
+import { guessedNote, renderLegend } from '../ui/legend';
 import { niceStep } from './three3d';
 import { stepDecimals } from '../core/steps';
 
@@ -251,6 +251,7 @@ export class SectionView {
     const holesOn = state.holesVisible();
     const on = this.showModel ? state.modelMeta : null;
     if (on) renderLegend(lg1, on.field, `${state.activeModel()!.name}, ${on.label}`); else renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
+    guessedNote(lg1, this.mode === 'level');
     const strip = holesOn ? state.stripField : null;
     renderLegend(lg2, strip, state.field(strip)?.label ? `◂ ${state.field(strip)!.label}` : undefined);
     // Model slice
@@ -509,8 +510,15 @@ export class SectionView {
       ctx.strokeStyle = sel ? cssVar('--c-hl') : cssVar('--c-trace');
       ctx.lineWidth = sel ? 2 : 1;
       ctx.beginPath();
-      for (const [a, b] of runs) this.line(path, a, b).forEach(([X, Y], i) => { if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); first ??= [X, Y]; });
+      const guess = state.guessFrom(path), guessAt = guess < Infinity ? this.line(path, guess, guess)[0] : null;
+      const trace = (from: number, to: number) => { for (const [a, b] of runs) if (Math.min(b, to) > Math.max(a, from)) this.line(path, Math.max(a, from), Math.min(b, to)).forEach(([X, Y], i) => { if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); first ??= [X, Y]; }); };
+      trace(-Infinity, guess);
       if (this.mode === 'section') ctx.stroke();
+      if (guessAt) {
+        ctx.beginPath();
+        trace(guess, Infinity);
+        if (this.mode === 'section') { ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]); }
+      }
       if (!runs.length && this.mode === 'section') { ctx.globalAlpha = 1; continue; }
       const drawCol = (refX: string | null, fx: ReturnType<typeof state.field>, side: number) => {
         if (!refX || !fx) return;
@@ -519,29 +527,37 @@ export class SectionView {
           if (!rgb) continue;
           // Only the part of the interval that is on this section or level, where the hole really is.
           const parts = row.to <= path.md[path.md.length - 1] ? runs.map(([p, q]) => [Math.max(p, row.from), Math.min(q, row.to)]).filter(([p, q]) => q - p > 1e-6) : this.runs(path, row.from, row.to);
-          for (const [from, to] of parts) {
+          // On a section the interval is cut at the last survey; a level shows one dot, a ring when its position is a guess.
+          for (const [from, to] of this.mode === 'section' ? parts.flatMap(([p, q]) => (p < guess && q > guess ? [[p, guess], [guess, q]] : [[p, q]])) : parts) {
+            const guessed = (from + to) / 2 > guess;
             const a = positionAt(path, from), b = positionAt(path, to);
             const pa = this.project(a.x, a.y, a.z), pb = this.project(b.x, b.y, b.z);
             let ax = this.sx(pa[0]), ay = this.sy(pa[1]), bx = this.sx(pb[0]), by = this.sy(pb[1]);
             if (this.mode === 'level') {
               ctx.fillStyle = rgbToHex(rgb);
               ctx.beginPath();
-              ctx.arc((ax + bx) / 2 + side * 5, (ay + by) / 2, 5, 0, Math.PI * 2);
-              ctx.fill();
+              ctx.arc((ax + bx) / 2 + side * 5, (ay + by) / 2, guessed ? 3.75 : 5, 0, Math.PI * 2);
+              if (guessed) { ctx.strokeStyle = rgbToHex(rgb); ctx.lineWidth = 2.5; ctx.stroke(); } else ctx.fill();
               this.drawn.push({ holeId: c.holeId, row, ax: (ax + bx) / 2, ay: (ay + by) / 2, bx: (ax + bx) / 2, by: (ay + by) / 2 });
               continue;
             }
             const dx = bx - ax, dy = by - ay;
             const len = Math.hypot(dx, dy) || 1;
+            const along = guessed && guessAt ? Math.hypot(ax - guessAt[0], ay - guessAt[1]) : 0;
             const nx = (-dy / len) * side * 5, ny = (dx / len) * side * 5;
             ax += nx; ay += ny; bx += nx; by += ny;
             ctx.strokeStyle = rgbToHex(rgb);
-            ctx.lineWidth = 7;
             ctx.lineCap = 'butt';
             ctx.beginPath();
             ctx.moveTo(ax, ay);
             ctx.lineTo(bx, by + (Math.abs(dy) < 0.5 ? 0.5 : 0));
-            ctx.stroke();
+            // Below the last survey: thin and thick by turns, in step from one interval to the next, so no interval is lost in a gap.
+            for (const [width, shift] of guessed ? [[2.5, 0], [7, 7]] : [[7, 0]]) {
+              ctx.lineWidth = width;
+              if (guessed) { ctx.setLineDash([7, 7]); ctx.lineDashOffset = along + shift; }
+              ctx.stroke();
+            }
+            ctx.setLineDash([]); ctx.lineDashOffset = 0;
             this.drawn.push({ holeId: c.holeId, row, ax, ay, bx, by });
           }
         }
@@ -651,7 +667,8 @@ export class SectionView {
     const hit = this.hitTest(e);
     if (!hit) { this.tip.classList.add('hidden'); return; }
     const rect = this.canvas.getBoundingClientRect();
-    const parts: Node[] = [h('b', null, hit.holeId), h('div', null, `${hit.row.from}–${hit.row.to} m`)];
+    const parts: Node[] = [h('b', null, hit.holeId), h('div', null, `${hit.row.from}–${hit.row.to} m`)], warn = surveyWarning(state.paths.get(hit.holeId), hit.row.to);
+    if (warn) parts.push(h('div', { class: 'guess-text' }, warn));
     for (const [k, v] of Object.entries(hit.row.values)) if (v !== null && v !== undefined) { const n = toNumber(v); parts.push(h('div', null, `${k}: ${typeof v === 'number' && n !== null ? n : v}`)); }
     this.tip.replaceChildren(...parts);
     this.tip.style.left = `${e.clientX - rect.left + 14}px`;
