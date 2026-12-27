@@ -1,7 +1,8 @@
 // Import a block model from CSV, with every column of data it holds.
-import { autoBlockMap, dataColumns, openBlockCsv, plainName, readBlocks, unitFactor, unitIn, type AttrColumn, type BlockCsv, type BlockMap, type ReadBlocks } from '../io/blockModel';
+import { autoBlockMap, columnsThatFit, dataColumns, isGrade, openBlockCsv, plainName, readBlocks, unitFactor, unitIn, type AttrColumn, type BlockCsv, type BlockMap, type ReadBlocks } from '../io/blockModel';
 import { gridBox, turnText } from '../core/grid';
 import { modelOnlyRef, useAttr, type ModelAttr } from '../models';
+import { firstData } from './averages';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { newId } from '../store/db';
 import { modelKey } from '../core/arrange';
@@ -40,6 +41,8 @@ export function entryFromBlocks(r: ReadBlocks, name: string, cols: ColumnChoice[
 export async function openBlockImport(files?: File[], asTable?: (f: File) => void): Promise<void> {
   const picked = files ?? (await pickFiles('.csv,.txt', true));
   if (!picked.length) return;
+  const big = picked.find((f) => f.size > 500e6);
+  if (big) { toast(`${big.name} is ${Math.round(big.size / 1e6)} MB, more than a browser can read at once. Export only the columns you need, or the blocks around your pit.`, 'error', 9000); return; }
   if (!state.project) state.startEmpty();
   toast('Reading the block model…', 'info', 2000);
   let csv: BlockCsv | null = null, side = '', file = '';
@@ -57,7 +60,12 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
   const name = h('input', { type: 'text', value: file.replace(/\.[^.]+$/, '') });
   const all = csv.headers.map((x, i) => ({ value: String(i), label: x })), none = { value: '-1', label: 'Not in this file' };
   let cols: ColumnChoice[] = [];
-  const guess = () => { const taken = new Set<string>(); cols = map.attrs.map((a) => { const n = csv.headers[a.col], f = matchField(n, a.kind, fields), ref = f && !taken.has(f.ref) ? f.ref : ''; if (ref) taken.add(ref); return { ...a, name: n, on: true, ref }; }); };
+  const fit = columnsThatFit(csv);
+  const guess = () => { const taken = new Set<string>(); cols = map.attrs.map((a) => { const n = csv.headers[a.col], f = matchField(n, a.kind, fields), ref = f && !taken.has(f.ref) ? f.ref : ''; if (ref) taken.add(ref); return { ...a, name: n, on: true, ref }; });
+    // A large model with many columns starts with its grades and codes, as many as fit.
+    const first = (c: ColumnChoice) => (isGrade(c.name) ? 0 : c.kind === 'categorical' ? 1 : 2);
+    if (cols.length > fit) [...cols].sort((a, b) => first(a) - first(b)).forEach((c, i) => { c.on = i < fit; });
+  };
   guess();
   const list = h('div', { class: 'import-cols' });
   const factorOf = (c: ColumnChoice): { from: string; to: string; by: number } | null => {
@@ -99,7 +107,9 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
     h('div', { class: 'row2' }, field('Name', name), asTable ? field('Use this file as', use) : field('Density column', col('density'))),
     into.el,
     asTable ? field('Density column', col('density')) : null,
-    h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Data in this model'), list, h('span', { class: 'hint' }, fields.length ? 'Matching a column to your holes gives both the same colours and classes. It is optional.' : 'Tick what you want to keep.')),
+    h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Data in this model'),
+      map.attrs.length > 8 ? h('div', { class: 'row-actions' }, ...([['Tick all', true], ['Untick all', false]] as const).map(([text, on]) => h('button', { class: 'btn small', onclick: () => { for (const c of cols) c.on = on; draw(); } }, text)),
+        map.attrs.length > fit ? h('span', { class: 'hint' }, `This is a large model, so only ${fit} of its ${map.attrs.length} columns are ticked. More may not fit in the browser.`) : null) : null, list, h('span', { class: 'hint' }, fields.length ? 'Matching a column to your holes gives both the same colours and classes. It is optional.' : 'Tick what you want to keep.')),
     more,
   ), [
     { label: 'Cancel', onClick: () => {} },
@@ -108,12 +118,14 @@ function dialog(csv: BlockCsv, side: string, file: string, asTable: (() => void)
         const on = cols.filter((c) => c.on), twice = on.find((c, i) => c.ref && on.findIndex((q) => q.ref === c.ref) !== i);
         if (twice) throw new Error(`Two columns are matched to ${state.field(twice.ref)?.label}. Give each one its own, or untick one.`);
         const r = readBlocks(csv, { ...map, attrs: on.map((c) => ({ col: c.col, kind: c.kind, factor: factorOf(c)?.by })) }, side), m = entryFromBlocks(r, name.value.trim() || file, on, file), e = state.extent(), g = r.grid, box = gridBox(g);
+        const first = !state.builtModels().length && !state.project?.tables.length;
         state.models.push(m);
         state.colourAttrs(m);
         into.put([modelKey(m.id)]);
         const far = e && (box[0] > e.maxX || box[2] < e.minX || box[1] > e.maxY || box[3] < e.minY);
         const mid = g.oz + (g.nz * g.dz) / 2;
         state.showModel(m.id);
+        if (first) firstData.show();
         if (state.slice.hi < g.oz || state.slice.lo > g.oz + g.nz * g.dz) { const f = state.benching.height / state.benching.flitches, lo = state.benching.base + Math.floor((mid - state.benching.base) / f) * f; state.setSlice(lo, lo + f); }
         toast(`${r.rows.toLocaleString('en-US')} blocks read with ${on.length} ${on.length === 1 ? 'column' : 'columns'} of data${g.rot ? `, ${turnText(g)}` : ''}${r.subBlocked ? ', sub-blocks split to the smallest size' : ''}${r.negatives ? `, ${r.negatives.toLocaleString('en-US')} negative values treated as empty` : ''}`, 'ok', 7000);
         if (r.otherAzimuth !== null) toast(`The file says azimuth ${r.otherAzimuth}°, but its blocks are ${turnText(g)}. The block positions were used. Check the file.`, 'error', 9000);

@@ -6,7 +6,7 @@ import { openSolids } from './solidImport';
 import { solidsOf } from '../io/solids';
 import { state } from '../state';
 import type { MapLayer } from '../core/types';
-import { isLayerFile, readLayerFile } from '../io/layers';
+import { isLayerFile, readLayerFiles } from '../io/layers';
 
 export { isLayerFile };
 
@@ -20,9 +20,10 @@ export async function importLayerFiles(files: File[], solids: Use = 'auto'): Pro
   for (const f of files) {
     toast(`Reading ${f.name}…`, 'info', 2500);
     try {
+      await new Promise((r) => setTimeout(r, 30)); // so the message shows before a large file is read
       const lineGroups = state.mapLayers.reduce((n, l) => n + (l.kind === 'lines' ? l.groupNames.length : 0), 0);
-      const layer = await readLayerFile(f, { crs: p.crs, extent: e ? [e.minX, e.minY, e.maxX, e.maxY] : null, colorOffset: lineGroups });
-      read.push(layer);
+      const layers = await readLayerFiles(f, { crs: p.crs, extent: e ? [e.minX, e.minY, e.maxX, e.maxY] : null, colorOffset: lineGroups });
+      read.push(...layers);
     } catch (err) {
       toast(`${f.name}: ${err instanceof Error ? err.message : String(err)}`, 'error', 8000);
     }
@@ -59,4 +60,4 @@ function nameLayers(read: MapLayer[], want: Use) {
 export async function pickLayerFiles(accept: string) { const f = await pickFiles(accept, true); if (f.length) await importLayerFiles(f); }
 
 /** Files with solids, to keep as they are or to turn into a block model. */
-export async function pickSolids(use: 'blocks' | 'solids') { const f = await pickFiles('.dxf,.obj', true); if (f.length) await importLayerFiles(f, use); }
+export async function pickSolids(use: 'blocks' | 'solids') { const f = await pickFiles('.dxf,.obj,.duf,.dmx,.dm', true); if (f.length) await importLayerFiles(f, use); }

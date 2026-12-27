@@ -1,4 +1,5 @@
 // Map layer geometry: DEM sampling, hillshade, and tracing CAD lines on sections / level plans.
+import { hexToRgb, normalise, rampColor, type RGB } from './color';
 import type { DemLayer, LinesLayer, MapLayer } from './types';
 
 /** Bilinear DEM height at (x, y); NaN outside the grid or over no-data cells. */
@@ -19,6 +20,16 @@ export function demSample(d: DemLayer, x: number, y: number): number {
   return (z00 * (1 - tx) + z10 * tx) * (1 - ty) + (z01 * (1 - tx) + z11 * tx) * ty;
 }
 
+/** Colour of a surface until the user picks one. */
+export const GROUND = '#c8b48a';
+
+/** The user's colour of a surface at each height, before shading. Null = the natural colours, which each view draws its own way. */
+export function demTint(d: DemLayer): ((z: number) => RGB) | null {
+  if (d.plain) { const c = hexToRgb(d.color ?? GROUND); return () => c; }
+  const ramp = d.ramp;
+  return ramp ? (z) => rampColor(ramp, normalise(z, d.zmin, d.zmax, false)) : null;
+}
+
 export function layerBounds(l: MapLayer): [number, number, number, number] {
   if (l.kind === 'dem') return [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy];
   if (l.kind === 'image') return [l.minX, l.minY, l.maxX, l.maxY];
@@ -36,7 +47,7 @@ export function hillshadeRGBA(d: DemLayer, light: boolean): Uint8ClampedArray<Ar
   const out = new Uint8ClampedArray(new ArrayBuffer(nx * ny * 4));
   const az = (315 * Math.PI) / 180, alt = (45 * Math.PI) / 180;
   const lx = Math.cos(alt) * Math.sin(az), ly = Math.cos(alt) * Math.cos(az), lz = Math.sin(alt);
-  const range = Math.max(1e-6, d.zmax - d.zmin);
+  const range = Math.max(1e-6, d.zmax - d.zmin), tint = demTint(d);
   const at = (ix: number, iy: number) => {
     const v = z[Math.min(Math.max(iy, 0), ny - 1) * nx + Math.min(Math.max(ix, 0), nx - 1)];
     return Number.isFinite(v) ? v : NaN;
@@ -53,7 +64,7 @@ export function hillshadeRGBA(d: DemLayer, light: boolean): Uint8ClampedArray<Ar
       const n = Math.hypot(gx, gy, 1);
       const shade = Math.max(0, (-gx * lx - gy * ly + lz) / n);
       const t = (c - d.zmin) / range; // hypsometric tint: low = green, high = tan
-      const r = 120 + 90 * t, g = 150 + 30 * t - 40 * t * t, b = 105 + 30 * t;
+      const [r, g, b] = tint ? tint(c) : [120 + 90 * t, 150 + 30 * t - 40 * t * t, 105 + 30 * t];
       const k = light ? 0.55 + 0.6 * shade : 0.35 + 0.75 * shade;
       out[o] = r * k; out[o + 1] = g * k; out[o + 2] = b * k; out[o + 3] = 255;
     }

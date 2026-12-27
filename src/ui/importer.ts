@@ -11,6 +11,7 @@ import { EXTRA, FIELD_NAME, isSamples, missingFields, NEEDED, outlook } from '..
 import { importGuide, outlookList } from './importGuide';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
+import { firstData } from './averages';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
@@ -29,7 +30,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
   const drop = h('div', { class: 'dropzone' },
     h('div', { class: 'drop-title' }, 'Drop your files here'),
     h('button', { class: 'btn primary', onclick: () => pick() }, 'Choose files'),
-    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
+    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
   );
   const guide = h('details', { class: 'advanced import-guide', open: true }, h('summary', null, 'What each file needs'), importGuide(), h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example drill hole files'));
   const ahead = h('div');
@@ -198,7 +199,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
           const missing = missingFields(it.map);
           if (missing.length) { toast(`${it.raw.source}: choose the column for ${missing.map((m) => FIELD_NAME[m]).join(', ')}`, 'error', 5000); return false; }
         }
-        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject('');
+        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject(''), hadSamples = proj.tables.length > 0 && proj.collars.length > 0;
         const built = new Map(usable.filter((it) => it.map.kind === 'collar').map((it) => [it, buildCollars(it.raw, it.map)])), coming = [...built.values()].flatMap((x) => x.collars);
         // Holes whose samples carry the coordinates, when no collar gives them.
         const own = new Map<Item, Collar[]>();
@@ -272,6 +273,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const now = made ?? joined;
         if (now) state.setHolesShown(true, now); // what was just brought in must be on screen
         if (made) into.put([setKey(made)]);
+        if (!hadSamples && proj.tables.length && proj.collars.length) firstData.show();
         if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
         const issues = validateProject(proj);
         const errs = issues.filter((i) => i.severity === 'error').length;
@@ -286,7 +288,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
   if (files?.length) void addFiles(files);
 }
 
-const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
+const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
 /** Any files the app reads, sorted to the right window. `layer`: the user's layer they go into, or null. */
 export async function openFiles(files: File[], openProject: (f: File) => Promise<void>, layer: string | null = null): Promise<void> {
   state.into = layer;
@@ -298,7 +300,7 @@ export async function openFiles(files: File[], openProject: (f: File) => Promise
   if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
   openImport(known, false, !!layer);
 }
-const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
+const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.duf,.dmx,.dm,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only

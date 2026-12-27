@@ -2,10 +2,10 @@ import { orientAll, type OrientedStructure } from './core/structures';
 import { arrange, layerWith, putIn, setIdOf, type DataKey } from './core/arrange';
 import { gridBox } from './core/grid';
 import { demSample, layerBounds, projectDem } from './core/layers';
-import { desurveyAll, positionAt } from './core/desurvey';
+import { desurveyAll, guessedFrom, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type AveragesView, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
@@ -126,6 +126,8 @@ class AppState {
   cut = { on: false, above: 0, below: 0 };
   /** Material classes and rock units switched off: `${field}|${class index or rock code}`. */
   hiddenClasses = new Set<string>();
+  /** Choices for the averages by level. */
+  averages: AveragesView = {};
   /** Volumes of a block model are shown in tonnes. */
   tonnes = false;
   /** Hole log and Data show only what is inside this area; null = everything. */
@@ -136,6 +138,8 @@ class AppState {
   selectedPlanned: string | null = null;
   selectedHole: string | null = null;
   showLabels = true;
+  /** Draw the part of a hole below its last survey differently. */
+  markGuessed = true;
   section: SectionDef | null = null;
   activeView = 'map';
   intercept: { field: FieldRef | null; cutoff: number; minLength: number; maxDilution: number; includeCutoff: number | null } = { field: null, cutoff: 0.3, minLength: 4, maxDilution: 4, includeCutoff: null };
@@ -481,6 +485,8 @@ class AppState {
     this.cut = { on: false, above: 0, below: 0 };
     this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
     this.tonnes = p?.ui?.tonnes ?? p?.ui?.compare?.tonnes ?? false;
+    this.averages = { ...(p?.ui?.averages ?? {}) };
+    if (this.averages.open) this.tool = 'averages';
     this.inArea = p?.ui?.inArea ?? null;
     this.inSet = null;
     this.into = null;
@@ -497,7 +503,7 @@ class AppState {
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
       if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
-      if (ui.tool !== undefined) this.tool = ['plan', 'model', 'query'].includes(ui.tool as string) ? ui.tool : null; // earlier versions had other tools
+      if (ui.tool) this.tool = ['plan', 'model', 'query'].includes(ui.tool as string) ? ui.tool : null; // earlier versions had other tools
       // Layout tables that put two models side by side now count one: the first of the two, or the one the table was about.
       const was = (k: 'a' | 'b') => (this.models.find((m) => m.id === ui.compare?.[k]) ?? this.models.find((m) => m.role === (k === 'a' ? 'reserve' : 'gc')))?.id;
       for (const i of (p.layouts ?? []).flatMap((l) => l.items)) if (i.type === 'table') { i.model ??= was((i.models as string) === 'b' ? 'b' : 'a'); i.models = 'a'; } else if (i.type === 'text' && i.text === 'Model comparison, {level}') i.text = 'Level plan, {level}'; // the title such a page was given
@@ -577,7 +583,8 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    if (this.tool === 'averages' || this.averages.open !== undefined) this.averages.open = this.tool === 'averages';
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' || this.tool === 'averages' ? null : this.tool /* earlier versions do not know these */, averages: this.averages, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {
@@ -810,7 +817,7 @@ class AppState {
     this.emit('layers');
   }
 
-  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[] }) {
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName }) {
     const l = this.mapLayers.find((x) => x.id === id);
     if (!l) return;
     Object.assign(l, patch);
@@ -836,6 +843,15 @@ class AppState {
     }
     for (const b of best) { const w = 1 / b.d; ws += w; vs += w * b.z; }
     return vs / ws;
+  }
+
+  /** Depth from which a hole is drawn as a guess; Infinity when it is not. */
+  guessFrom(path: HolePath): number { return this.markGuessed ? guessedFrom(path) : Infinity; }
+  /** Is any hole on screen drawn deeper than its last survey? */
+  guessesShown(): boolean {
+    if (!this.markGuessed) return false;
+    for (const p of this.paths.values()) if (this.holeShown(p.holeId) && guessedFrom(p) < Infinity) return true;
+    return false;
   }
 
   positionAt(holeId: string, depth: number) {
