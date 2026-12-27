@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeArrayBuffer } from 'geotiff';
 import { demSample, traceLines } from '../src/core/layers';
-import { linesFromEntities, readLayerFile } from '../src/io/layers';
+import { isLayerFile, linesFromEntities, readLayerFile } from '../src/io/layers';
 import { demoMapLayers } from '../src/demo/synth';
 import type { DemLayer } from '../src/core/types';
 
@@ -122,5 +122,12 @@ describe('GeoTIFF DEM import', () => {
   it('asks for a project CRS before accepting lat/lon data', async () => {
     const buf = writeArrayBuffer(values, { width: W, height: H, ModelPixelScale: [0.0001, 0.0001, 0], ModelTiepoint: [0, 0, 0, 57.68, 23.70, 0], GeographicTypeGeoKey: 4326, GTModelTypeGeoKey: 2, SampleFormat: [3], BitsPerSample: [32] });
     await expect(readLayerFile(new File([buf], 'dem_ll.tif'), { crs: null, extent: null })).rejects.toThrow(/coordinate system/);
+  });
+});
+
+describe('Deswik .duf files', () => {
+  it('are recognised and explained instead of failing as a broken picture', async () => {
+    expect(isLayerFile('Pit top.DUF')).toBe(true);
+    await expect(readLayerFile(new File(['x'], 'Pit top.DUF'), { crs: null, extent: null })).rejects.toThrow(/Deswik.*DXF/);
   });
 });

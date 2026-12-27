@@ -15,7 +15,7 @@ const GROUPS: { title: string; icon: IconName; note: string; rows: Row[] }[] = [
     { name: 'Blocks', needs: 'X, Y, Z of block centres, and one column of data', more: 'Block sizes, density, more grades and codes', gives: 'Blocks in 3D, on maps and sections, with volumes. Density adds tonnes' },
   ] },
   { title: 'Surfaces, solids and maps', icon: 'lines', note: '', rows: [
-    { name: 'DXF, OBJ', needs: 'Lines, surfaces or solids', more: '', gives: 'Pit designs, ore outlines and solids' },
+    { name: 'DXF, OBJ', needs: 'Lines, surfaces or solids. From Deswik (.duf), save as DXF first', more: '', gives: 'Pit designs, ore outlines and solids' },
     { name: 'GeoTIFF', needs: 'An elevation grid or a picture', more: '', gives: 'The ground surface, or a photo on the map' },
   ] },
 ];

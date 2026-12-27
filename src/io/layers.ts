@@ -29,12 +29,14 @@ export interface LayerContext {
   colorOffset?: number;
 }
 
-export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj';
+export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj,.duf';
 export function isLayerFile(name: string): boolean {
-  return /\.(tif|tiff|dxf|obj)$/i.test(name);
+  return /\.(tif|tiff|dxf|obj|duf)$/i.test(name);
 }
 
 export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
+  // Deswik's own format has no public description, so say what to do instead.
+  if (/\.duf$/i.test(file.name)) throw new Error('this is a Deswik file, which cannot be read here yet. In Deswik, save the surface as DXF, then add that file.');
   const layer = /\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
   if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
     layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");

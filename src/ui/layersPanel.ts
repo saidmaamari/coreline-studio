@@ -59,4 +59,4 @@ function nameLayers(read: MapLayer[], want: Use) {
 export async function pickLayerFiles(accept: string) { const f = await pickFiles(accept, true); if (f.length) await importLayerFiles(f); }
 
 /** Files with solids, to keep as they are or to turn into a block model. */
-export async function pickSolids(use: 'blocks' | 'solids') { const f = await pickFiles('.dxf,.obj', true); if (f.length) await importLayerFiles(f, use); }
+export async function pickSolids(use: 'blocks' | 'solids') { const f = await pickFiles('.dxf,.obj,.duf', true); if (f.length) await importLayerFiles(f, use); }
