@@ -4,6 +4,7 @@ import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } fro
 initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
 import { deleteProject, deserialiseProject, listProjects, loadProject, serialiseProject, type ProjectSummary } from './store/db';
+import { lost } from './store/parts';
 import { state, type ModelEntry } from './state';
 import { ask, clear, download, dropQuestions, h, modal, pickFiles, toast } from './ui/dom';
 import { bindDeleteKeys, canUndo, removeTargets, undoLast } from './ui/remove';
@@ -541,6 +542,7 @@ async function openProject(id: string) {
   let p: Project | null;
   try { p = await loadProject(id); } catch (e) { console.error(e); toast('Could not read this project. Reload the page to try again.', 'error', 8000); return; }
   if (!p) { toast('Project not found', 'error'); return; }
+  if (lost.length) toast(`The blocks of ${lost.join(' and ')} are no longer in this browser’s storage. Add the file again.`, 'error', 12000);
   if (p.name.startsWith('Demo: Wadi Nahas') && p.demoVersion !== DEMO_VERSION) { state.setProject(await renewDemo(p)); toast('The demo project has new data. Anything you added is still there', 'ok', 8000); return; }
   state.setProject(p);
 }
