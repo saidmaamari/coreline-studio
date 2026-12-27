@@ -303,8 +303,6 @@ export interface HolePath {
   y: Float64Array;
   z: Float64Array;
   depth: number;
-  /** Depth of the deepest survey reading; below it the path is a guess. null = never surveyed. Left out for planned holes. */
-  surveyedTo?: number | null;
 }
 
 /** Reference to a column in a table: "<tableId>::<column>". */
