@@ -13,6 +13,7 @@ import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAtt
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
+import { holeValues, shortNames, type HoleValue } from './core/values';
 
 export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange';
 
@@ -96,6 +97,13 @@ class AppState {
   displayField: FieldRef | null = null;
   /** Optional second strip beside holes on sections (off by default). */
   secondary: FieldRef | null = null;
+  /** Write the imported data beside each interval, in 3D and on sections. */
+  showValues = false;
+  /** Columns written; null = the one that colours the holes. */
+  valueRefs: FieldRef[] | null = null;
+  /** Write the depths of each interval as well. */
+  valueDepths = true;
+  private written: { key: string; holes: Map<string, HoleValue[]> } = { key: '', holes: new Map() };
   models: ModelEntry[] = [];
   activeModelId: string | null = null;
   level: LevelDef = { rl: 0, thickness: 10 };
@@ -195,6 +203,33 @@ class AppState {
   get stripField(): FieldRef | null {
     if (this.holesShowOther) return null;
     return this.secondary && this.secondary !== this.colorBy ? this.secondary : null;
+  }
+
+  /** Columns written along the holes, in the order of the tables. */
+  valueFields(): FieldInfo[] {
+    const all = this.fields(), chosen = this.valueRefs;
+    if (chosen) return all.filter((f) => chosen.includes(f.ref));
+    const f = all.find((q) => q.ref === this.holeField) ?? all.find((q) => q.ref === this.displayField) ?? all.find((q) => q.kind === 'numeric') ?? all[0];
+    return f ? [f] : [];
+  }
+
+  /** What is written along one hole. */
+  valuesOf(holeId: string, fields = this.valueFields()): HoleValue[] {
+    const key = JSON.stringify([fields.map((f) => f.ref), this.valueDepths]);
+    if (this.written.key !== key) this.written = { key, holes: new Map() };
+    let v = this.written.holes.get(holeId);
+    if (!v) {
+      const names = fields.length > 1 ? shortNames(fields) : [''];
+      this.written.holes.set(holeId, (v = holeValues(fields.map((f, i) => ({ table: f.table.id, column: f.column, name: names[i], rows: this.rowsFor(f.ref, holeId) })), this.valueDepths)));
+    }
+    return v;
+  }
+
+  setValues(p: { on?: boolean; fields?: FieldRef[] | null; depths?: boolean }) {
+    if (p.on !== undefined) this.showValues = p.on;
+    if (p.fields !== undefined) this.valueRefs = p.fields;
+    if (p.depths !== undefined) this.valueDepths = p.depths;
+    this.emit('view');
   }
 
   /** Holes and models are separate layers: showing one never hides the other. */
@@ -433,6 +468,10 @@ class AppState {
     const prefer = fields.find((f) => f.kind === 'numeric') ?? fields[0];
     this.displayField = prefer?.ref ?? null;
     this.secondary = null;
+    const v = p?.ui?.values;
+    this.showValues = v?.on === true;
+    this.valueRefs = Array.isArray(v?.fields) ? v.fields.filter((f) => typeof f === 'string') : null;
+    this.valueDepths = v?.depths !== false;
     this.hiddenSets = new Set();
     this.showStructures = false;
     this.hiddenStructureTypes.clear();
@@ -491,6 +530,7 @@ class AppState {
     this.oriented = null;
     this.scoped = null;
     this.byHole = new Map();
+    this.written = { key: '', holes: new Map() };
     this.catIndex = new Map();
     if (p) for (const t of p.tables) this.byHole.set(t.id, groupByHole(t.rows));
   }
@@ -537,7 +577,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' ? null : this.tool /* earlier versions do not know it */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
   }
 
   fields(): FieldInfo[] {

@@ -18,6 +18,7 @@ import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
 import { download, h, numInput } from '../ui/dom';
 import { renderLegend } from '../ui/legend';
+import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { niceStep } from './three3d';
 import { stepDecimals } from '../core/steps';
 
@@ -37,6 +38,9 @@ export class SectionView {
   private showModel = true;
   private showIntercepts = true;
   private drawn: DrawnInterval[] = [];
+  /** Names and intercepts written so far, which values must not cover. */
+  private taken: Taken[] = [];
+  private valueNote = h('div', { class: 'values-note hidden' });
   private tip: HTMLElement;
   private controls: HTMLElement;
   private dpr = 1;
@@ -57,7 +61,7 @@ export class SectionView {
         h('button', { class: 'btn', onclick: () => { this.mode = 'level'; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); } }, 'Show a level plan instead'),
       ),
     ));
-    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.tip, h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
+    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.valueNote, this.tip, h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     this.bindPanZoom();
     state.on('project', () => { this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.draw(); });
@@ -242,6 +246,8 @@ export class SectionView {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     this.drawn = [];
+    this.taken = [];
+    this.valueNote.classList.add('hidden');
     const s = state.section;
     const p = state.project;
     const needSection = this.mode === 'section' && !s;
@@ -265,6 +271,7 @@ export class SectionView {
     this.drawCad();
     this.drawAreas();
     this.drawHoles();
+    if (this.mode === 'section') this.drawValues();
     this.drawPlanned();
     this.drawStructures();
     // Title
@@ -577,6 +584,7 @@ export class SectionView {
       const w = ctx.measureText(q.txt).width;
       if (put.some((r) => Math.abs(r.y - q.y) < 12 && q.x < r.x + r.w + 3 && r.x < q.x + w + 3)) continue;
       put.push({ x: q.x, y: q.y, w });
+      this.taken.push({ x: q.x, y: q.y - 4, w });
       ctx.globalAlpha = q.alpha;
       ctx.strokeText(q.txt, q.x, q.y);
       ctx.fillStyle = cssVar(q.sel ? '--c-hl' : '--c-text');
@@ -587,11 +595,41 @@ export class SectionView {
     ctx.font = '600 10px system-ui';
     for (const l of labels) {
       const w = ctx.measureText(l.txt).width;
+      this.taken.push({ x: l.x - 3, y: l.y - 2, w: w + 6 });
       ctx.fillStyle = cssVar('--c-label-bg');
       ctx.fillRect(l.x - 3, l.y - 9, w + 6, 14);
       ctx.fillStyle = cssVar('--c-intercept');
       ctx.fillText(l.txt, l.x, l.y + 1);
     }
+  }
+
+  /** The data of each interval beside it, holes nearest the section first. */
+  private drawValues() {
+    if (!state.showValues || !state.holesVisible()) return;
+    const ctx = this.ctx, fields = state.valueFields(), on = (q: number[]) => q[0] >= 0 && q[0] <= this.W && q[1] >= 0 && q[1] <= this.H, half = Math.max(1, state.section?.halfWidth ?? 1), spots: ValueSpot[] = [];
+    let small = 0;
+    for (const c of state.shownCollars()) {
+      const path = state.paths.get(c.holeId);
+      const runs = path ? this.runs(path) : [];
+      if (!path || !runs.length) continue;
+      const sel = state.holeSel(c.holeId);
+      for (const v of state.valuesOf(c.holeId, fields)) for (const [p0, p1] of runs) {
+        const from = Math.max(p0, v.a), to = Math.min(p1, v.b);
+        if (to - from < 1e-6) continue;
+        const at = (d: number) => { const p = positionAt(path, d), [u, w, far] = this.project(p.x, p.y, p.z); return [this.sx(u), this.sy(w), Math.abs(far)]; };
+        if ((to - from) * this.scale < MIN_LENGTH) { if (!small && on(at((from + to) / 2))) small++; continue; }
+        const a = at(from), b = at(to), long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        // A long interval whose middle is off the screen is named where it can be seen.
+        const q = (long > 60 ? [0.5, 0.375, 0.625, 0.25, 0.75, 0.125, 0.875, 0.05, 0.95] : [0.5]).map((t) => at(from + (to - from) * t)).find(on);
+        if (!q) continue;
+        if (long < MIN_LENGTH) { small++; continue; }
+        const flat = Math.abs(b[0] - a[0]) > 1.5 * Math.abs(b[1] - a[1]), w = textWidth(ctx, v.text);
+        spots.push({ x: flat ? q[0] - w / 2 : q[0] + 13, y: flat ? q[1] - 15 : q[1], w, text: v.text, sel, rank: q[2] - (sel ? 1e9 : 0), alpha: sel ? 1 : Math.max(0.45, 1 - 0.55 * Math.min(1, q[2] / half)) });
+      }
+    }
+    const { shown, waiting } = placeValues(spots, [...this.taken, ...covered(this.canvas.parentElement!, '.map-legend')]);
+    writeValues(ctx, shown);
+    valuesNote(this.valueNote, small + waiting);
   }
 
   private bindPanZoom() {

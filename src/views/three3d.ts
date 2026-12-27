@@ -12,6 +12,7 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
+import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { viewCube, type CubeView } from '../ui/viewCube';
 import { addModel, type Corridor } from './modelMesh';
 import { demSample, layerBounds, projectDem } from '../core/layers';
@@ -45,6 +46,11 @@ export class ThreeView {
   private structGroup = new THREE.Group();
   private plannedGroup = new THREE.Group();
   private areaGroup = new THREE.Group();
+  /** Data written beside the intervals: the two ends and middle of each, in model coordinates. */
+  private values: { p: Float64Array; text: string; hole: string; close: boolean }[] = [];
+  private valueCanvas = h('canvas', { class: 'value-layer' });
+  private valueNote = h('div', { class: 'values-note hidden' });
+  private names: Taken[] = [];
   private texCache = new Map<string, THREE.Texture>();
   private tubeMesh: THREE.Mesh | null = null;
   private segs: SegInfo[] = [];
@@ -86,6 +92,7 @@ export class ThreeView {
           nav('fit', 'Fit', 'Bring everything back into view.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(0.75)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(1.333)))),
+      this.valueNote,
       this.infoEl,
       h('div', { class: 'map-legend', id: 'three-legend' }),
       h('div', { class: 'map-legend second', id: 'three-legend2' }),
@@ -106,6 +113,7 @@ export class ThreeView {
     for (const e of ['model', 'level', 'section', 'view'] as const) state.on(e, () => this.hideInfo());
     state.on('style', () => { this.buildHoles(); this.buildModel(); });
     state.on('selection', () => this.buildHoles());
+    for (const e of ['style', 'view'] as const) state.on(e, () => this.buildValues());
     state.on('focus', () => this.focusSelected());
     state.on('view', () => { this.buildHoles(); this.buildStructures(); });
     state.on('model', () => { this.buildModel(); });
@@ -129,7 +137,7 @@ export class ThreeView {
     }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
-    this.host.append(this.renderer.domElement);
+    this.host.append(this.renderer.domElement, this.valueCanvas);
     this.labels = new CSS2DRenderer();
     this.labels.domElement.className = 'label-layer';
     this.host.append(this.labels.domElement);
@@ -164,6 +172,7 @@ export class ThreeView {
         this.renderer!.render(this.scene, this.camera);
         this.labels!.render(this.scene, this.camera);
         this.thinNames();
+        this.drawValues();
       }
     };
     loop();
@@ -178,9 +187,10 @@ export class ThreeView {
       return { el: o.element, x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, z: v.z, w: (o.element.textContent?.length ?? 0) * 3.5 + 4, first: o.element.classList.contains('sel') ? 2 : o.parent === this.labelGroup ? 1 : 0 };
     }).sort((a, b) => b.first - a.first || a.z - b.z);
     const shown: typeof all = [];
+    this.names = [];
     for (const a of all) {
       const free = !shown.some((b) => Math.abs(a.y - b.y) < 14 && Math.abs(a.x - b.x) < a.w + b.w);
-      if (free) shown.push(a);
+      if (free) { shown.push(a); this.names.push({ x: a.x - a.w, y: a.y, w: a.w * 2 }); }
       a.el.style.visibility = free ? '' : 'hidden';
     }
   }
@@ -196,6 +206,8 @@ export class ThreeView {
     if (!w || !hgt) return;
     this.renderer.setSize(w, hgt);
     this.labels?.setSize(w, hgt);
+    const k = this.renderer.getPixelRatio();
+    this.valueCanvas.width = w * k; this.valueCanvas.height = hgt * k;
     this.camera.aspect = w / hgt;
     this.camera.updateProjectionMatrix();
     this.needsRender = true;
@@ -222,6 +234,7 @@ export class ThreeView {
     this.buildTopo();
     this.buildUserLayers();
     this.buildHoles();
+    this.buildValues();
     this.buildStructures();
     this.buildPlanned();
     this.buildAreas();
@@ -310,6 +323,56 @@ export class ThreeView {
     this.applyExag();
     if (this.clipPlanes.length) this.updateClipping();
     this.needsRender = true;
+  }
+
+  private buildValues() {
+    this.values = [];
+    this.needsRender = true;
+    if (!this.renderer || !state.showValues || !state.holesVisible()) return;
+    const fields = state.valueFields();
+    for (const c of state.shownCollars()) {
+      const path = state.paths.get(c.holeId);
+      if (!path) continue;
+      const close = state.isClose(c);
+      for (const v of state.valuesOf(c.holeId, fields)) {
+        const p = new Float64Array(9);
+        [v.a, (v.a + v.b) / 2, v.b].forEach((d, i) => { const q = positionAt(path, d); p[i * 3] = q.x - this.origin.x; p[i * 3 + 1] = q.y - this.origin.y; p[i * 3 + 2] = q.z - this.origin.z; });
+        this.values.push({ p, text: v.text, hole: c.holeId, close });
+      }
+    }
+  }
+
+  /** Write the data beside the intervals that are long enough on screen, those of selected holes and the nearest first. */
+  private drawValues() {
+    const ctx = this.valueCanvas.getContext('2d')!, W = this.host.clientWidth, H = this.host.clientHeight, k = this.renderer!.getPixelRatio();
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    let small = 0;
+    const spots: ValueSpot[] = [];
+    if (this.values.length) {
+      const m = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse).elements, half = H / 2 / Math.tan((this.camera.fov * Math.PI) / 360), beside = state.stripField ? 3.3 : 1;
+      // Screen place of a point, and how far in front of the camera it is.
+      const at = (x: number, y: number, z: number): [number, number, number] => { const w = m[3] * x + m[7] * y + m[11] * z + m[15]; return [(((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) / 2) * W, ((1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) / 2) * H, w]; };
+      const inside = (q: number[]) => q[2] > this.camera.near && q[0] >= 0 && q[0] <= W && q[1] >= 0 && q[1] <= H, v = new THREE.Vector3();
+      for (const { p, text, hole, close } of this.values) {
+        const e = this.exag, long = Math.hypot(p[6] - p[0], p[7] - p[1], (p[8] - p[2]) * e);
+        // A long interval whose middle is off the screen is named where it can be seen.
+        const point = (t: number): [number, number, number] => { const i = t < 0.5 ? 0 : 3, f = t < 0.5 ? t * 2 : t * 2 - 1; return [p[i] + (p[i + 3] - p[i]) * f, p[i + 1] + (p[i + 4] - p[i + 1]) * f, (p[i + 2] + (p[i + 5] - p[i + 2]) * f) * e]; };
+        let c = point(0.5), q = at(...c);
+        const seen = () => inside(q) && this.clipPlanes.every((pl) => pl.distanceToPoint(v.set(...c)) >= 0);
+        let ok = seen();
+        if (!ok && (long * half) / Math.max(this.camera.near, Math.abs(q[2])) > 60) for (const t of [0.375, 0.625, 0.25, 0.75, 0.125, 0.875, 0.05, 0.95]) { c = point(t); q = at(...c); if ((ok = seen())) break; }
+        if (!ok) continue;
+        const px = half / q[2];
+        if (long * px < MIN_LENGTH) { small++; continue; }
+        const sel = state.holeSel(hole), a = at(p[0], p[1], p[2] * e), b = at(p[6], p[7], p[8] * e), flat = a[2] > 0 && b[2] > 0 && Math.abs(b[0] - a[0]) > 1.5 * Math.abs(b[1] - a[1]);
+        const off = this.radius * (sel ? 1.6 : 1) * (close ? 0.5 : 1) * px, w = textWidth(ctx, text);
+        spots.push({ x: flat ? q[0] - w / 2 : q[0] + (beside > 1 ? Math.max(off, this.radius * beside * px) : off) + 5, y: flat ? q[1] - off - 9 : q[1], w, text, sel, rank: q[2] - (sel ? 1e9 : 0) });
+      }
+    }
+    const { shown, waiting } = placeValues(spots, spots.length ? [...this.names, ...covered(this.host.parentElement!, '.view-cube, .nav-col, .map-legend, .pick-info')] : []);
+    writeValues(ctx, shown);
+    valuesNote(this.valueNote, small + waiting);
   }
 
   /** Glowing halo + collar ring around the selected hole so it stands out in any colour scheme. */
@@ -1074,6 +1137,7 @@ export class ThreeView {
     ctx.fillStyle = paper ? '#ffffff' : cssVar('--bg-3d', '#11161d');
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
+    if (this.values.length) ctx.drawImage(this.valueCanvas, 0, 0, out.width, out.height);
     return out;
   }
 }
