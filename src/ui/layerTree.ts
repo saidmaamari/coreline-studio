@@ -216,6 +216,7 @@ export class LayerTree {
     if (state.project!.collars.length) {
       kids.push({ id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
         { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.setTarget(null); state.emit('view'); state.emit('style'); }, props: () => this.stripProps() });
+      if (state.fields().length) kids.push({ id: 'values', name: 'Hole values', icon: 'values', on: state.showValues, what: 'The imported data of each interval, written beside it in 3D and on sections', set: (v) => { if (v) this.showSettings('values'); state.setValues({ on: v }); }, props: () => this.valueProps() });
       if (state.project!.collars.length >= 3 && !projectDem(state.mapLayers)) kids.push({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
     }
     if (state.section) kids.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
@@ -290,6 +291,21 @@ export class LayerTree {
     find.addEventListener('input', fill);
     fill();
     w.append(h('details', { class: 'side-sub', open: !!state.selectedHole }, h('summary', null, 'Find a hole'), h('div', { class: 'side-sub-body' }, find, list)), this.inLayer(setKey(q.id)));
+    return w;
+  }
+
+  /** Select a row under Display, so its settings open. */
+  showSettings(id: string) { this.open.add('display'); this.sel = id; state.setTarget(null); }
+
+  private valueProps(): HTMLElement {
+    const w = h('div', { class: 'value-props' }), on = new Set(state.valueFields().map((f) => f.ref)), tick = (label: string, checked: boolean, set: (v: boolean) => void) => { const i = h('input', { type: 'checkbox', checked }); i.addEventListener('change', () => set(i.checked)); return h('label', { class: 'inline' }, i, label); };
+    if (!state.showValues) w.append(h('div', { class: 'hint' }, 'Tick it to write the data of each interval beside the holes.'));
+    const list = h('div', { class: 'value-list' });
+    for (const t of state.project!.tables) {
+      const own = state.fields().filter((f) => f.table.id === t.id);
+      if (own.length) list.append(h('div', { class: 'field-label' }, t.name), ...own.map((f) => tick(f.label, on.has(f.ref), (v) => { if (v) on.add(f.ref); else on.delete(f.ref); state.setValues({ fields: [...on], ...(v ? { on: true } : {}) }); })));
+    }
+    w.append(list, h('hr'), tick('Depths of each interval', state.valueDepths, (v) => state.setValues({ depths: v })));
     return w;
   }
 
