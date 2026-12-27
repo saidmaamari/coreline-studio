@@ -11,11 +11,11 @@ const GROUPS: { title: string; icon: IconName; note: string; rows: Row[] }[] = [
     { name: 'Assays', needs: 'Hole ID, From, To', more: 'Any grades: Cu, Au, Fe…', gives: 'Holes coloured by grade' },
     { name: 'Logging', needs: 'Hole ID, From, To', more: 'Any codes: rock type, weathering…', gives: 'Holes coloured by rock' },
   ] },
-  { title: 'Block model', icon: 'blocks', note: 'Any model saved as .csv: reserve, grade control or other. No drill holes needed.', rows: [
+  { title: 'Block model', icon: 'blocks', note: 'Any model saved as .csv: reserve, grade control or other. From Datamine (.dmx), save as CSV first. No drill holes needed.', rows: [
     { name: 'Blocks', needs: 'X, Y, Z of block centres, and one column of data', more: 'Block sizes, density, more grades and codes', gives: 'Blocks in 3D, on maps and sections, with volumes. Density adds tonnes' },
   ] },
   { title: 'Surfaces, solids and maps', icon: 'lines', note: '', rows: [
-    { name: 'DXF, OBJ', needs: 'Lines, surfaces or solids. From Deswik (.duf), save as DXF first', more: '', gives: 'Pit designs, ore outlines and solids' },
+    { name: 'DXF, OBJ', needs: 'Lines, surfaces or solids. From Deswik (.duf) or Datamine (.dmx), save as DXF first', more: '', gives: 'Pit designs, ore outlines and solids' },
     { name: 'GeoTIFF', needs: 'An elevation grid or a picture', more: '', gives: 'The ground surface, or a photo on the map' },
   ] },
 ];

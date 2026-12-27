@@ -29,14 +29,15 @@ export interface LayerContext {
   colorOffset?: number;
 }
 
-export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj,.duf';
+export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj,.duf,.dmx,.dm';
 export function isLayerFile(name: string): boolean {
-  return /\.(tif|tiff|dxf|obj|duf)$/i.test(name);
+  return /\.(tif|tiff|dxf|obj|duf|dmx?)$/i.test(name);
 }
 
 export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
-  // Deswik's own format has no public description, so say what to do instead.
+  // Deswik and Datamine keep their formats to themselves, so say what to do instead.
   if (/\.duf$/i.test(file.name)) throw new Error('this is a Deswik file, which cannot be read here yet. In Deswik, save the surface as DXF, then add that file.');
+  if (/\.dmx?$/i.test(file.name)) throw new Error('this is a Datamine file, which cannot be read here yet. In Datamine, save block models and drill holes as CSV, or surfaces and solids as DXF, then add that file.');
   const layer = /\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
   if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
     layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");

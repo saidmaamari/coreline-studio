@@ -132,6 +132,15 @@ describe('Deswik .duf files', () => {
   });
 });
 
+describe('Datamine .dmx and .dm files', () => {
+  it('are recognised and explained', async () => {
+    for (const name of ['model.dmx', 'MODEL.DM']) {
+      expect(isLayerFile(name)).toBe(true);
+      await expect(readLayerFile(new File(['x'], name), { crs: null, extent: null })).rejects.toThrow(/Datamine.*CSV.*DXF/);
+    }
+  });
+});
+
 describe('CAD blocks placed in a DXF', () => {
   const line = { type: 'LINE', vertices: [{ x: 1, y: 0, z: 0 }, { x: 2, y: 0, z: 1 }] };
   it('are moved, scaled, turned and take the layer they are placed on', () => {

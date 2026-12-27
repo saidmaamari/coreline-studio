@@ -158,7 +158,7 @@ const ribbon = new Ribbon([
   { id: 'project', label: 'Project', groups: [
     { label: 'Import', tools: [
       { id: 'table', label: 'Add data', what: 'Drill holes, block models or any other file. Shows what each kind needs, and what you will see before it is added.', icon: 'importData', run: () => addData() },
-      { id: 'dxf-in', label: 'DXF, OBJ', what: 'Open lines, polylines, surfaces and solids from .dxf or .obj files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf,.obj,.duf') },
+      { id: 'dxf-in', label: 'DXF, OBJ', what: 'Open lines, polylines, surfaces and solids from .dxf or .obj files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf,.obj,.duf,.dmx,.dm') },
       { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'fileTif', run: () => void pickLayerFiles('.tif,.tiff') },
     ] },
     { label: 'File', tools: [

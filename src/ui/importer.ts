@@ -298,7 +298,7 @@ export async function openFiles(files: File[], openProject: (f: File) => Promise
   if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
   openImport(known, false, !!layer);
 }
-const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.duf,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
+const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.duf,.dmx,.dm,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only
