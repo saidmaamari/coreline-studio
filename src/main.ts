@@ -5,7 +5,7 @@ initTheme();
 import { buildDemo, DEMO_VERSION } from './demo/load';
 import { deleteProject, deserialiseProject, listProjects, loadProject, serialiseProject, type ProjectSummary } from './store/db';
 import { state, type ModelEntry } from './state';
-import { ask, clear, download, dropQuestions, h, modal, pickFiles, toast } from './ui/dom';
+import { ask, clear, download, dropQuestions, h, keepFocus, modal, pickFiles, toast } from './ui/dom';
 import { bindDeleteKeys, canUndo, removeTargets, undoLast } from './ui/remove';
 import * as edit from './ui/edit';
 import { groundOf } from './ui/edit';
@@ -27,6 +27,7 @@ import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
 import { cursor } from './ui/cursor';
 import { icon, type IconName } from './ui/icons';
+import { averagesPanel, firstData, noAverages } from './ui/averages';
 import { LayerTree } from './ui/layerTree';
 import { LevelBar } from './ui/levelBar';
 import { menu } from './ui/menu';
@@ -53,7 +54,7 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -251,6 +252,9 @@ const ribbon = new Ribbon([
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
       volumes,
     ] },
+    { label: 'By level', tools: [
+      { id: 'averages', label: 'Bench averages', what: 'The weighted average of every grade, and the main material, on each flitch or bench. From drill holes or a block model.', icon: 'benches', run: toggleTool('averages'), on: toolLit('averages'), off: noAverages },
+    ] },
   ] },
   { id: 'mine', label: 'Mine', groups: [ // in the order the work is done
     { label: 'Plan drilling', tools: [
@@ -340,6 +344,8 @@ for (const v of VIEWS) {
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Switched on now' });
 tabBar.append(modes);
 let modesDue = 0;
+/** The averages show by themselves the first time there is something to average. Closed once, they stay closed. */
+firstData.show = () => { if (state.averages.open === undefined && !state.tool && !narrow() && !noAverages()) setTool('averages', false); };
 /** Everything that changes the picture, each with a way out. */
 function syncModes() {
   cancelAnimationFrame(modesDue);
@@ -386,7 +392,8 @@ function syncShell() {
   ribbon.sync();
 }
 
-function setTool(t: ToolKey | null) {
+/** `go`: leave Data and Hole log, where the tool panel has no room. */
+function setTool(t: ToolKey | null, go = true) {
   const was = state.tool;
   state.tool = t;
   if (t && narrow()) showLayers(false, false);
@@ -401,7 +408,7 @@ function setTool(t: ToolKey | null) {
   state.emit('tool');
   renderTool();
   if (t === 'plan') setView('map');
-  else if (t && wide(state.activeView)) setView('map');
+  else if (t && go && wide(state.activeView)) setView('map');
   else setView(state.activeView);
 }
 
@@ -435,6 +442,7 @@ function renderTool() {
   if (!state.project || !t) { toolBody.replaceChildren(); return; }
   toolTitle.textContent = TOOL_NAMES[t];
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
+  if (t === 'averages') { keepFocus(toolBody, () => { const top = toolBody.scrollTop; toolBody.replaceChildren(averagesPanel(renderTool, () => settings('levels'))); toolBody.scrollTop = top; }); return; }
   const top = toolBody.scrollTop;
   toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : h('span'));
   toolBody.scrollTop = top;
@@ -502,6 +510,7 @@ async function loadDemo() {
   const p = await buildDemo();
   await state.save(p);
   state.setProject(p);
+  firstData.show();
   toast('Demo loaded: drill holes and two block models. Tick a model in the Layers list to see it', 'ok');
 }
 
@@ -606,14 +615,14 @@ state.on('project', () => {
   plan.onPlace = null;
   planDefaults();
   renderLegendAll();
-  setTool(state.tool === 'plan' ? null : state.tool);
+  setTool(state.tool === 'plan' ? null : state.tool, state.tool !== 'averages');
   ribbon.sync();
 });
 /** Re-render a panel unless the user is typing or picking a colour in it. */
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if (state.tool === 'query' && idle(toolPanel)) renderTool();
+  if ((state.tool === 'query' || state.tool === 'averages') && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => renderLegendAll());
