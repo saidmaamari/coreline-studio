@@ -276,8 +276,11 @@ details.aniso summary { cursor: pointer; font-size: 12px; color: var(--text-2); 
 .three-host { flex: 1; position: relative; min-height: 0; overflow: hidden; }
 .three-host canvas { display: block; }
 .label-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+/* Colours of the columns written along the holes. */
+:root { --v0: #7cb8ff; --v1: #ff9d5c; --v2: #6ee08a; --v3: #cfa0ff; --v4: #ffdc5e; --v5: #ff8a9b; --v6: #4fd6c8; --v7: #ff9df2; }
+:root[data-theme='light'] { --v0: #1d4ed8; --v1: #c2410c; --v2: #3f7d0a; --v3: #7e22ce; --v4: #7a5200; --v5: #c81e4a; --v6: #0b7285; --v7: #b0129e; }
 .value-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.values-note { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; max-width: 46%; padding: 3px 10px; border-radius: var(--r-s); background: var(--tip-bg); border: 1px solid var(--line-2); color: var(--text-2); font-size: 12px; text-align: center; pointer-events: none; }
+.values-note { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; max-width: 46%; padding: 3px 10px; border-radius: var(--r-s); background: var(--tip-bg); border: 1px solid var(--line-2); color: var(--text-2); font-size: 12px; text-align: center; pointer-events: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 10px; }
 .value-props label.inline { display: flex; margin: 5px 0; white-space: normal; }
 .value-list { max-height: 260px; overflow-y: auto; } .value-list .field-label:not(:first-child) { margin-top: 8px; }
 .value-props hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }

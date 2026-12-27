@@ -223,8 +223,8 @@ class AppState {
     if (this.written.key !== key) this.written = { key, holes: new Map() };
     let v = this.written.holes.get(holeId);
     if (!v) {
-      const names = fields.length > 1 ? shortNames(fields) : [''];
-      this.written.holes.set(holeId, (v = holeValues(fields.map((f, i) => ({ table: f.table.id, column: f.column, name: names[i], rows: this.rowsFor(f.ref, holeId) })), this.valueDepths)));
+      const names = shortNames(fields);
+      this.written.holes.set(holeId, (v = holeValues(fields.map((f, i) => ({ table: f.table.id, column: f.column, name: names[i], numeric: f.kind === 'numeric', rows: this.rowsFor(f.ref, holeId) })), this.valueDepths)));
     }
     return v;
   }

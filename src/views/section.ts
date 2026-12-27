@@ -650,11 +650,11 @@ export class SectionView {
         if (!q) continue;
         if (long < MIN_LENGTH) { small++; continue; }
         const flat = Math.abs(b[0] - a[0]) > 1.5 * Math.abs(b[1] - a[1]), w = textWidth(ctx, v.text);
-        spots.push({ x: flat ? q[0] - w / 2 : q[0] + 13, y: flat ? q[1] - 15 : q[1], w, text: v.text, sel, rank: q[2] - (sel ? 1e9 : 0), alpha: sel ? 1 : Math.max(0.45, 1 - 0.55 * Math.min(1, q[2] / half)) });
+        spots.push({ x: flat ? q[0] - w / 2 : q[0] + 13, y: flat ? q[1] - 15 : q[1], w, parts: v.parts, sel, rank: q[2] - (sel ? 1e9 : 0), alpha: sel ? 1 : Math.max(0.45, 1 - 0.55 * Math.min(1, q[2] / half)) });
       }
     }
     const { shown, waiting } = placeValues(spots, [...this.taken, ...covered(this.canvas.parentElement!, '.map-legend')]);
-    writeValues(ctx, shown);
+    writeValues(ctx, shown, fields);
     valuesNote(this.valueNote, small + waiting);
   }
 

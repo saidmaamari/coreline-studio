@@ -12,6 +12,7 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
+import type { ValuePart } from '../core/values';
 import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { viewCube, type CubeView } from '../ui/viewCube';
 import { northMark } from '../ui/northMark';
@@ -48,7 +49,7 @@ export class ThreeView {
   private plannedGroup = new THREE.Group();
   private areaGroup = new THREE.Group();
   /** Data written beside the intervals: the two ends and middle of each, in model coordinates. */
-  private values: { p: Float64Array; text: string; hole: string; close: boolean }[] = [];
+  private values: { p: Float64Array; text: string; parts: ValuePart[]; hole: string; close: boolean }[] = [];
   private valueCanvas = h('canvas', { class: 'value-layer' });
   private valueNote = h('div', { class: 'values-note hidden' });
   private names: Taken[] = [];
@@ -371,7 +372,7 @@ export class ThreeView {
       for (const v of state.valuesOf(c.holeId, fields)) {
         const p = new Float64Array(9);
         [v.a, (v.a + v.b) / 2, v.b].forEach((d, i) => { const q = positionAt(path, d); p[i * 3] = q.x - this.origin.x; p[i * 3 + 1] = q.y - this.origin.y; p[i * 3 + 2] = q.z - this.origin.z; });
-        this.values.push({ p, text: v.text, hole: c.holeId, close });
+        this.values.push({ p, text: v.text, parts: v.parts, hole: c.holeId, close });
       }
     }
   }
@@ -388,7 +389,7 @@ export class ThreeView {
       // Screen place of a point, and how far in front of the camera it is.
       const at = (x: number, y: number, z: number): [number, number, number] => { const w = m[3] * x + m[7] * y + m[11] * z + m[15]; return [(((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) / 2) * W, ((1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) / 2) * H, w]; };
       const inside = (q: number[]) => q[2] > this.camera.near && q[0] >= 0 && q[0] <= W && q[1] >= 0 && q[1] <= H, v = new THREE.Vector3();
-      for (const { p, text, hole, close } of this.values) {
+      for (const { p, text, parts, hole, close } of this.values) {
         const e = this.exag, long = Math.hypot(p[6] - p[0], p[7] - p[1], (p[8] - p[2]) * e);
         // A long interval whose middle is off the screen is named where it can be seen.
         const point = (t: number): [number, number, number] => { const i = t < 0.5 ? 0 : 3, f = t < 0.5 ? t * 2 : t * 2 - 1; return [p[i] + (p[i + 3] - p[i]) * f, p[i + 1] + (p[i + 4] - p[i + 1]) * f, (p[i + 2] + (p[i + 5] - p[i + 2]) * f) * e]; };
@@ -401,11 +402,11 @@ export class ThreeView {
         if (long * px < MIN_LENGTH) { small++; continue; }
         const sel = state.holeSel(hole), a = at(p[0], p[1], p[2] * e), b = at(p[6], p[7], p[8] * e), flat = a[2] > 0 && b[2] > 0 && Math.abs(b[0] - a[0]) > 1.5 * Math.abs(b[1] - a[1]);
         const off = this.radius * (sel ? 1.6 : 1) * (close ? 0.5 : 1) * px, w = textWidth(ctx, text);
-        spots.push({ x: flat ? q[0] - w / 2 : q[0] + (beside > 1 ? Math.max(off, this.radius * beside * px) : off) + 5, y: flat ? q[1] - off - 9 : q[1], w, text, sel, rank: q[2] - (sel ? 1e9 : 0) });
+        spots.push({ x: flat ? q[0] - w / 2 : q[0] + (beside > 1 ? Math.max(off, this.radius * beside * px) : off) + 5, y: flat ? q[1] - off - 9 : q[1], w, parts, sel, rank: q[2] - (sel ? 1e9 : 0) });
       }
     }
     const { shown, waiting } = placeValues(spots, spots.length ? [...this.names, ...covered(this.host.parentElement!, '.view-cube, .north-mark, .nav-col, .map-legend, .pick-info')] : []);
-    writeValues(ctx, shown);
+    writeValues(ctx, shown, state.showValues ? state.valueFields() : []);
     valuesNote(this.valueNote, small + waiting);
   }
 

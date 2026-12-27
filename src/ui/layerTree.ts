@@ -9,6 +9,7 @@ import { int } from '../measure';
 import { closedIn } from '../io/solids';
 import { state, type ModelEntry, type Target } from '../state';
 import { structureColor } from '../views/structures';
+import { valueColours } from '../views/values';
 import { areaProps } from './areaDepth';
 import { classEditor } from './classEditor';
 import { field, h, modal, select } from './dom';
@@ -326,12 +327,12 @@ export class LayerTree {
   showSettings(id: string) { this.open.add('display'); this.sel = id; state.setTarget(null); }
 
   private valueProps(): HTMLElement {
-    const w = h('div', { class: 'value-props' }), on = new Set(state.valueFields().map((f) => f.ref)), tick = (label: string, checked: boolean, set: (v: boolean) => void) => { const i = h('input', { type: 'checkbox', checked }); i.addEventListener('change', () => set(i.checked)); return h('label', { class: 'inline' }, i, label); };
+    const shown = state.valueFields(), colours = valueColours(shown), w = h('div', { class: 'value-props' }), on = new Set(shown.map((f) => f.ref)), tick = (label: string | HTMLElement, checked: boolean, set: (v: boolean) => void) => { const i = h('input', { type: 'checkbox', checked }); i.addEventListener('change', () => { const at = [...this.props.querySelectorAll('input')].indexOf(i), y = this.props.querySelector('.value-list')?.scrollTop ?? 0; set(i.checked); this.renderProps(); const l = this.props.querySelector('.value-list'); if (l) l.scrollTop = y; this.props.querySelectorAll('input')[at]?.focus({ preventScroll: true }); }); return h('label', { class: 'inline' }, i, label); };
     if (!state.showValues) w.append(h('div', { class: 'hint' }, 'Tick it to write the data of each interval beside the holes.'));
     const list = h('div', { class: 'value-list' });
     for (const t of state.project!.tables) {
       const own = state.fields().filter((f) => f.table.id === t.id);
-      if (own.length) list.append(h('div', { class: 'field-label' }, t.name), ...own.map((f) => tick(f.label, on.has(f.ref), (v) => { if (v) on.add(f.ref); else on.delete(f.ref); state.setValues({ fields: [...on], ...(v ? { on: true } : {}) }); })));
+      if (own.length) list.append(h('div', { class: 'field-label' }, t.name), ...own.map((f) => tick(on.has(f.ref) ? h('b', { style: `color: var(${colours[shown.findIndex((q) => q.ref === f.ref)]})` }, f.label) : f.label, on.has(f.ref), (v) => { if (v) on.add(f.ref); else on.delete(f.ref); state.setValues({ fields: [...on], ...(v ? { on: true } : {}) }); })));
     }
     w.append(list, h('hr'), tick('Depths of each interval', state.valueDepths, (v) => state.setValues({ depths: v })));
     return w;
