@@ -51,6 +51,8 @@ export interface ProjectStyle {
   numericRanges: Record<string, NumericStyle>;
   /** Structure type -> colour picked by the user. */
   structureColors?: Record<string, string>;
+  /** Colour of the ground estimated from collars. Missing = the app's own. */
+  ground?: string;
 }
 
 export interface NumericStyle {
@@ -152,7 +154,21 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages';
+
+/** What the user chose for the averages by level. Everything missing is worked out from the data. */
+export interface AveragesView {
+  /** holes, set:<id> or model:<id>; missing = what is on screen. */
+  from?: string;
+  /** Whole benches instead of flitches. */
+  bench?: boolean;
+  /** Blocks count by volume although the model has a density. */
+  volume?: boolean;
+  /** Columns the user ticked or unticked, by field. */
+  columns?: Record<string, boolean>;
+  /** Panel open when the project was saved; missing = never shown. */
+  open?: boolean;
+}
 
 export type RampName = 'geo' | 'turbo' | 'viridis' | 'heat' | 'grey';
 
@@ -198,6 +214,12 @@ export interface DemLayer extends MapLayerBase {
   z: Float32Array;
   zmin: number;
   zmax: number;
+  /** One colour all over instead of colours by height. */
+  plain?: boolean;
+  /** The one colour. Kept while colours by height are shown. */
+  color?: string;
+  /** Colour set by height. Missing = natural greens and tans. */
+  ramp?: RampName;
 }
 
 /** Georeferenced picture (orthophoto), axis-aligned in project coordinates. */
@@ -260,7 +282,7 @@ export interface Project {
   planned?: PlannedHole[];
   layouts?: Layout[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[] };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;
@@ -281,6 +303,8 @@ export interface HolePath {
   y: Float64Array;
   z: Float64Array;
   depth: number;
+  /** Depth of the deepest survey reading; below it the path is a guess. null = never surveyed. Left out for planned holes. */
+  surveyedTo?: number | null;
 }
 
 /** Reference to a column in a table: "<tableId>::<column>". */

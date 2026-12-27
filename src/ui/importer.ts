@@ -11,6 +11,7 @@ import { EXTRA, FIELD_NAME, isSamples, missingFields, NEEDED, outlook } from '..
 import { importGuide, outlookList } from './importGuide';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
+import { firstData } from './averages';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
@@ -198,7 +199,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
           const missing = missingFields(it.map);
           if (missing.length) { toast(`${it.raw.source}: choose the column for ${missing.map((m) => FIELD_NAME[m]).join(', ')}`, 'error', 5000); return false; }
         }
-        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject('');
+        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject(''), hadSamples = proj.tables.length > 0 && proj.collars.length > 0;
         const built = new Map(usable.filter((it) => it.map.kind === 'collar').map((it) => [it, buildCollars(it.raw, it.map)])), coming = [...built.values()].flatMap((x) => x.collars);
         // Holes whose samples carry the coordinates, when no collar gives them.
         const own = new Map<Item, Collar[]>();
@@ -272,6 +273,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const now = made ?? joined;
         if (now) state.setHolesShown(true, now); // what was just brought in must be on screen
         if (made) into.put([setKey(made)]);
+        if (!hadSamples && proj.tables.length && proj.collars.length) firstData.show();
         if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
         const issues = validateProject(proj);
         const errs = issues.filter((i) => i.severity === 'error').length;

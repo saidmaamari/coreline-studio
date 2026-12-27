@@ -264,6 +264,9 @@ details.aniso summary { cursor: pointer; font-size: 12px; color: var(--text-2); 
 .plan-view .map-legend, .three-view .map-legend { bottom: 30px; }
 .legend-title { font-weight: 650; font-size: 12px; margin-bottom: 5px; }
 .legend-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.legend-guess:not(:first-child) { margin-top: 6px; }
+.guess-mark { width: 24px; height: 8px; flex: none; background: linear-gradient(var(--text-2), var(--text-2)) 0 50% / 100% 2px no-repeat, repeating-linear-gradient(90deg, var(--text-2) 0 6px, transparent 6px 9px); }
+.guess-mark.ring { width: 10px; height: 10px; background: none; border: 2.5px solid var(--text-2); border-radius: 50%; }
 .legend-ramp { height: 10px; border-radius: 2px; }
 .legend-scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-2); margin-top: 2px; }
 .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; flex: none; border: 1px solid rgba(0,0,0,0.4); }
@@ -281,12 +284,17 @@ details.aniso summary { cursor: pointer; font-size: 12px; color: var(--text-2); 
 .hole-label3d { color: var(--label); font: 600 11px var(--font); text-shadow: 0 0 3px var(--label-halo), 0 0 2px var(--label-halo); white-space: nowrap; transform: translateY(-8px); }
 .hole-label3d.sel { color: var(--c-sel); font-size: 12px; }
 .tick-label { color: var(--tick); font: 11px var(--mono); white-space: nowrap; }
-.tick-label.north { color: var(--c-section); font-weight: 700; font-size: 12px; }
+.north-mark { position: absolute; top: 12px; left: 12px; z-index: 2; width: 56px; height: 56px; border-radius: 50%; background: var(--glass); border: 1px solid var(--line-2); box-shadow: 0 2px 10px var(--shadow-s); pointer-events: none; }
+.north-dial { position: absolute; inset: -1px; }
+.north-dial svg { display: block; }
+.north-dial b { position: absolute; top: 2px; left: calc(50% - 8px); width: 16px; text-align: center; font: 700 13px/15px var(--font); color: var(--text); }
+.nm-a { fill: var(--text); } .nm-b { fill: var(--text-3); }
 .pick-info { position: absolute; background: var(--tip-bg); border: 1px solid var(--line-2); border-radius: var(--r-s); padding: 6px 9px; font-size: 12px; pointer-events: none; z-index: 20; max-width: 280px; box-shadow: 0 6px 18px var(--shadow); }
 .three-view .pick-info { pointer-events: auto; min-width: 170px; }
 .pick-info .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .pick-info .pick-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-info .icon-btn { width: 22px; height: 22px; margin-right: -4px; }
+.guess-text { color: var(--warn-text); margin-top: 3px; }
 .pick-info dl { display: grid; grid-template-columns: auto auto; gap: 2px 14px; margin: 5px 0 0; }
 .pick-info dt { color: var(--text-2); }
 .pick-info dd { margin: 0; text-align: right; font-weight: 600; }
@@ -972,3 +980,15 @@ details.advanced > label.inline { display: flex; margin: 8px 0; }
   .guide td::before { content: attr(data-label) ': '; color: var(--text-3); }
   .map-group { flex-basis: 100%; }
 }
+
+/* Bench averages */
+.averages > .btn.link { align-self: flex-start; width: auto; margin-top: -6px; }
+.avg-now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: 13px; } .avg-now dt { color: var(--text-2); } .avg-now dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.averages .swatch { margin-right: 6px; vertical-align: -1px; } .avg-share { display: inline-block; margin-left: 10px; white-space: nowrap; }
+.avg-table { flex: none; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.avg-table table.grid { border-collapse: separate; border-spacing: 0; } .avg-table table.grid :is(th, td) { padding: 5px 8px; font-variant-numeric: tabular-nums; }
+.avg-table table.grid thead th { background: var(--bg-3); z-index: 2; } .avg-table table.grid tbody th { top: auto; background: var(--bg); border-bottom: 1px solid var(--line); z-index: 1; }
+.avg-table table.grid :is(thead, tbody, tfoot) th:first-child { left: 0; position: sticky; } .avg-table table.grid thead th:first-child { z-index: 3; }
+.avg-table table.grid tfoot :is(th, td) { position: sticky; top: auto; bottom: 0; background: var(--bg-3); border-top: 1px solid var(--line-2); font-weight: 650; z-index: 2; } .avg-table table.grid tfoot th:first-child { z-index: 3; }
+.avg-table table.grid tbody tr.sel th { background: var(--bg) linear-gradient(var(--on-soft), var(--on-soft)); } .avg-table .btn.link { font-variant-numeric: tabular-nums; }
+.avg-cols { display: grid; gap: 6px; max-height: 220px; overflow-y: auto; } .avg-cols label { overflow-wrap: anywhere; }

@@ -40,7 +40,7 @@ export class PlanView {
   /** Set by the Plan tool: a click on the map places a hole here. */
   onPlace: ((x: number, y: number) => void) | null = null;
   private lineRenderer: L.Canvas | null = null;
-  private shadeCache = new WeakMap<DemLayer, { light: boolean; url: string }>();
+  private shadeCache = new WeakMap<DemLayer, { look: string; url: string }>();
   private tiles: L.TileLayer | null = null;
   private renderer = L.canvas({ padding: 0.3, tolerance: 6 });
   private proj: Projector | null = null;
@@ -152,14 +152,14 @@ export class PlanView {
   }
 
   private demUrl(d: DemLayer): string {
-    const light = isLight();
+    const light = isLight(), look = `${light} ${d.plain ? d.color : d.ramp}`;
     const c = this.shadeCache.get(d);
-    if (c && c.light === light) return c.url;
+    if (c && c.look === look) return c.url;
     const cv = document.createElement('canvas');
     cv.width = d.nx; cv.height = d.ny;
     cv.getContext('2d')!.putImageData(new ImageData(hillshadeRGBA(d, light), d.nx, d.ny), 0, 0);
     const url = cv.toDataURL('image/png');
-    this.shadeCache.set(d, { light, url });
+    this.shadeCache.set(d, { look, url });
     return url;
   }
 
