@@ -212,6 +212,8 @@ const ribbon = new Ribbon([
       { id: 'hide', small, label: 'Hide', what: 'Switch off what is selected. A drill hole stands for its whole dataset.', icon: 'hide', run: () => edit.hide(), off: edit.nothingChosen },
       { id: 'show-all', small, label: 'Show all', what: 'Every hole, solid and CAD file back on. Block models stay as they are.', icon: 'showAll', run: () => edit.showAll(), off: () => (edit.anyHidden() ? null : 'Nothing is hidden.') },
       { id: 'names', small, label: 'Hole names', what: 'Show or hide the name at each collar.', icon: 'label', run: () => { state.showLabels = !state.showLabels; state.emit('style'); }, on: () => state.showLabels },
+      { id: 'values', small, label: 'Hole values', what: 'Write the imported data of each interval, such as Cu, Au or rock type, beside the holes in 3D and on sections. Choose the columns in the layer panel.', icon: 'values', on: () => state.showValues, off: () => needHoles() ?? (state.fields().length ? null : 'Import assays or logging first.'),
+        run: () => { const on = !state.showValues; if (on) { tree.showSettings('values'); if (!narrow()) showLayers(true); if (layout.shown || (view() !== '3d' && !(view() === 'section' && section.shown === 'section' && state.section))) setView('3d'); } state.setValues({ on }); } },
     ] },
     { label: 'Appearance', tools: [
       { id: 'ghost', small, label: 'See through', more: true, what: 'How solid the block model looks in 3D.', icon: 'ghost', off: noModel, run: (b) => menu(b, ([[1, 'Solid'], [0.75, 'A little'], [0.5, 'Half'], [0.25, 'Mostly']] as const).map(([v, label]) => ({ label, on: Math.abs(three.modelLook().opacity - v) < 0.01, run: () => modelLook({ opacity: v }) }))) },
@@ -625,7 +627,7 @@ state.on('style', () => {
   if ((state.tool === 'query' || state.tool === 'averages') && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
-state.on('view', () => renderLegendAll());
+state.on('view', () => { renderLegendAll(); ribbon.sync(); });
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
