@@ -81,6 +81,7 @@ const P = {
   // Views
   map: '<path class="f1 o" d="M2.5 7l9-3v21l-9 3z"/><path class="f3 o" d="M11.5 4l9 3.5v21l-9-3.5z"/><path class="f1 o" d="M20.5 7.5l9-3.5v21l-9 3.5z"/><path class="s" d="M4 20c4-1 4-7 8-7s5 6 8 5 4-6 8-7"/><path class="f6 h" d="M16 5.5a3.8 3.8 0 0 1 3.8 3.8c0 2.7-3.8 6.7-3.8 6.7s-3.8-4-3.8-6.7A3.8 3.8 0 0 1 16 5.5z"/><circle class="f1" cx="16" cy="9.3" r="1.4"/>',
   cube: box(16, 30, 15, 15, 14.5, 'f1 o', 'gb o', 'f5 o'),
+  benches: '<path class="f3 o" d="M2 5h9v7h6v7h6v8H2z"/><path class="f4" d="M2 12h9v7H2zM2 19h15v8H2z" opacity=".55"/><path class="s thin" d="M2 12h9M2 19h15"/><path class="f6 o" d="M14 5h15v4H14z"/><path class="f5 o" d="M20 12h9v4h-9z"/><path class="f6 o" d="M26 19h3.500v4H26z"/>',
   level: `${box(16, 30.5, 16, 16, 4.5, 'f2 o', 'f3 o', 'f4 o')}${box(16, 23, 16, 16, 3.5, 'f6 o', 'f5 o', 'f6 o')}${box(16, 16.5, 11, 11, 3, 'f1 o', 'f3 o', 'f4 o')}`,
   // Layout
   text: '<path class="f5" d="M4 6h26v23H4z" opacity=".4"/><path class="ga o" d="M2.5 4h26v23h-26z"/><path class="f6" d="M9.5 8.5h12.5v4h-1.7l-.5-1.7h-2.6v10.7l2 .5v1.5h-6.9v-1.5l2-.5V10.8h-2.6l-.5 1.7H9.5z"/>',
