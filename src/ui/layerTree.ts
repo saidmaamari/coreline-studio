@@ -215,6 +215,7 @@ export class LayerTree {
     const kids: Node_[] = [];
     if (state.project!.collars.length) {
       kids.push({ id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
+        { id: 'guessed', name: 'Mark unsurveyed parts', icon: 'holes', what: 'Below its last survey, a hole is drawn thick and thin in 3D and on sections, because its path there is a guess', on: state.markGuessed, set: (v) => { state.markGuessed = v; state.emit('style'); } },
         { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.setTarget(null); state.emit('view'); state.emit('style'); }, props: () => this.stripProps() });
       if (state.fields().length) kids.push({ id: 'values', name: 'Hole values', icon: 'values', on: state.showValues, what: 'The imported data of each interval, written beside it in 3D and on sections', set: (v) => { if (v) this.showSettings('values'); state.setValues({ on: v }); }, props: () => this.valueProps() });
       if (state.project!.collars.length >= 3 && !projectDem(state.mapLayers)) kids.push({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
