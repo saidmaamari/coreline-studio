@@ -70,6 +70,7 @@ const P = {
   fit: `${box(16, 24, 9, 9, 8)}<path class="s bold" d="M3 9V3h6M29 9V3h-6M3 23v6h6M29 23v6h-6"/>`,
   iso: box(16, 30, 15, 15, 14.5),
   top: box(16, 30, 15, 15, 14.5, 'f6 o', 'f1 o', 'f2 o'),
+  box3d: '<path class="s thin" d="M16 3v14.5M4 23.5l12-6 12 6"/><path class="s" d="M16 3l12 6v14.5l-12 6-12-6V9zM4 9l12 6 12-6M16 15v14.5"/>',
   north: box(16, 30, 15, 15, 14.5, 'f1 o', 'f6 o', 'f2 o'),
   east: box(16, 30, 15, 15, 14.5, 'f1 o', 'f2 o', 'f6 o'),
   along: `<path class="ga o" d="M3 9l12-6v20L3 29z"/><path class="f4" d="M3.5 17c4-3 7-2 11-6v5c-4 4-7 3-11 6z"/>${arrow(24, 16, -90, 1.4)}`,
