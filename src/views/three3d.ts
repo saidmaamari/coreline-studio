@@ -625,7 +625,7 @@ export class ThreeView {
     const [b0, b1, b2, b3] = layerBounds(dem);
     const x0 = Math.max(win[0], b0), y0 = Math.max(win[1], b1), x1 = Math.min(win[2], b2), y1 = Math.min(win[3], b3);
     if (x1 <= x0 || y1 <= y0) return;
-    const cell = Math.max(dem.dx, dem.dy, (x1 - x0) / 320, (y1 - y0) / 320);
+    const cell = Math.max(dem.dx, dem.dy, (x1 - x0) / 600, (y1 - y0) / 600);
     const nx = Math.max(2, Math.round((x1 - x0) / cell) + 1), ny = Math.max(2, Math.round((y1 - y0) / cell) + 1);
     const pos = new Float32Array(nx * ny * 3), col = new Float32Array(nx * ny * 3);
     const ok = new Uint8Array(nx * ny);

@@ -125,13 +125,6 @@ describe('GeoTIFF DEM import', () => {
   });
 });
 
-describe('Deswik .duf files', () => {
-  it('are recognised and explained instead of failing as a broken picture', async () => {
-    expect(isLayerFile('Pit top.DUF')).toBe(true);
-    await expect(readLayerFile(new File(['x'], 'Pit top.DUF'), { crs: null, extent: null })).rejects.toThrow(/Deswik.*DXF/);
-  });
-});
-
 describe('Datamine .dmx and .dm files', () => {
   it('are recognised and explained', async () => {
     for (const name of ['model.dmx', 'MODEL.DM']) {

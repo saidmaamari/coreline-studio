@@ -517,7 +517,7 @@ svg.chart.qc .pt.fail { fill: var(--danger); stroke: var(--bg-2); stroke-width: 
 .range-row input { flex: 1; }
 
 /* Structures */
-.structures .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+.structures .row-actions, .block-import .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
 .structures .spacer { flex: 1; }
 .struct-grid { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 18px; align-items: start; margin-bottom: 14px; }
 @media (max-width: 900px) { .struct-grid { grid-template-columns: 1fr; } }

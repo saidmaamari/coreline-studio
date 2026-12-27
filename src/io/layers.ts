@@ -2,6 +2,7 @@
 // Everything happens in the browser; big rasters are downsampled so projects stay light.
 import { fromBlob, type GeoTIFFImage } from 'geotiff';
 import DxfParser from 'dxf-parser';
+import { readDuf } from './duf';
 import { linesFromObj } from './solids';
 import { transformer } from '../core/crs';
 import { boxesOverlap, layerBounds } from '../core/layers';
@@ -34,11 +35,19 @@ export function isLayerFile(name: string): boolean {
   return /\.(tif|tiff|dxf|obj|duf|dmx?)$/i.test(name);
 }
 
+/** Everything in a file. Only Deswik files hold more than one dataset. */
+export async function readLayerFiles(file: File, ctx: LayerContext): Promise<MapLayer[]> {
+  if (!/\.duf$/i.test(file.name)) return [await readLayerFile(file, ctx)];
+  return readDuf(new Uint8Array(await file.arrayBuffer()), file.name, PALETTE, ctx.colorOffset).map((l) => placed(l, ctx));
+}
+
 export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
-  // Deswik and Datamine keep their formats to themselves, so say what to do instead.
-  if (/\.duf$/i.test(file.name)) throw new Error('this is a Deswik file, which cannot be read here yet. In Deswik, save the surface as DXF, then add that file.');
+  // Datamine keeps its format to itself, so say what to do instead.
   if (/\.dmx?$/i.test(file.name)) throw new Error('this is a Datamine file, which cannot be read here yet. In Datamine, save block models and drill holes as CSV, or surfaces and solids as DXF, then add that file.');
-  const layer = /\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
+  return placed(/\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx), ctx);
+}
+
+function placed(layer: MapLayer, ctx: LayerContext): MapLayer {
   if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
     layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");
   }
