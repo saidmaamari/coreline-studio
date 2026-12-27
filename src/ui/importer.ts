@@ -30,7 +30,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
   const drop = h('div', { class: 'dropzone' },
     h('div', { class: 'drop-title' }, 'Drop your files here'),
     h('button', { class: 'btn primary', onclick: () => pick() }, 'Choose files'),
-    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
+    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
   );
   const guide = h('details', { class: 'advanced import-guide', open: true }, h('summary', null, 'What each file needs'), importGuide(), h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example drill hole files'));
   const ahead = h('div');
@@ -288,7 +288,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
   if (files?.length) void addFiles(files);
 }
 
-const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
+const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
 /** Any files the app reads, sorted to the right window. `layer`: the user's layer they go into, or null. */
 export async function openFiles(files: File[], openProject: (f: File) => Promise<void>, layer: string | null = null): Promise<void> {
   state.into = layer;
@@ -300,7 +300,7 @@ export async function openFiles(files: File[], openProject: (f: File) => Promise
   if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
   openImport(known, false, !!layer);
 }
-const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
+const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.duf,.dmx,.dm,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only

@@ -2,6 +2,7 @@
 // Everything happens in the browser; big rasters are downsampled so projects stay light.
 import { fromBlob, type GeoTIFFImage } from 'geotiff';
 import DxfParser from 'dxf-parser';
+import { readDuf } from './duf';
 import { linesFromObj } from './solids';
 import { transformer } from '../core/crs';
 import { boxesOverlap, layerBounds } from '../core/layers';
@@ -29,13 +30,24 @@ export interface LayerContext {
   colorOffset?: number;
 }
 
-export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj';
+export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj,.duf,.dmx,.dm';
 export function isLayerFile(name: string): boolean {
-  return /\.(tif|tiff|dxf|obj)$/i.test(name);
+  return /\.(tif|tiff|dxf|obj|duf|dmx?)$/i.test(name);
+}
+
+/** Everything in a file. Only Deswik files hold more than one dataset. */
+export async function readLayerFiles(file: File, ctx: LayerContext): Promise<MapLayer[]> {
+  if (!/\.duf$/i.test(file.name)) return [await readLayerFile(file, ctx)];
+  return readDuf(new Uint8Array(await file.arrayBuffer()), file.name, PALETTE, ctx.colorOffset).map((l) => placed(l, ctx));
 }
 
 export async function readLayerFile(file: File, ctx: LayerContext): Promise<MapLayer> {
-  const layer = /\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx);
+  // Datamine keeps its format to itself, so say what to do instead.
+  if (/\.dmx?$/i.test(file.name)) throw new Error('this is a Datamine file, which cannot be read here yet. In Datamine, save block models and drill holes as CSV, or surfaces and solids as DXF, then add that file.');
+  return placed(/\.obj$/i.test(file.name) ? linesFromObj(await file.text(), file.name, newId(), PALETTE) : /\.dxf$/i.test(file.name) ? await readDxf(file, ctx.colorOffset ?? 0) : await readGeoTiff(file, ctx), ctx);
+}
+
+function placed(layer: MapLayer, ctx: LayerContext): MapLayer {
   if (ctx.extent && !boxesOverlap(layerBounds(layer), ctx.extent, Math.max(ctx.extent[2] - ctx.extent[0], ctx.extent[3] - ctx.extent[1]))) {
     layer.note = joinNote(layer.note, "doesn't overlap your drill holes, check its coordinate system");
   }
@@ -219,21 +231,29 @@ interface DxfEntity {
   center?: DxfPoint; radius?: number; startAngle?: number; endAngle?: number;
   controlPoints?: DxfPoint[]; fitPoints?: DxfPoint[];
   isPolyfaceMesh?: boolean; is3dPolygonMesh?: boolean;
+  /** INSERT: a CAD block (a drawing kept once) placed here. */
+  name?: string; position?: DxfPoint; xScale?: number; yScale?: number; zScale?: number; rotation?: number; columnCount?: number; rowCount?: number; columnSpacing?: number; rowSpacing?: number;
 }
+type DxfBlocks = Record<string, { position?: DxfPoint; entities?: DxfEntity[] }>;
+/** Blocks can hold blocks, so a small file could unfold into more than a browser can hold. */
+const MAX_POINTS = 20_000_000;
 
 export async function readDxf(file: File, colorOffset = 0): Promise<LinesLayer> {
   const text = await file.text();
-  const dxf = new DxfParser().parseSync(text) as unknown as { entities: DxfEntity[]; tables?: { layer?: { layers?: Record<string, { color?: number; colorIndex?: number }> } } } | null;
+  const dxf = new DxfParser().parseSync(text) as unknown as { entities: DxfEntity[]; blocks?: DxfBlocks; tables?: { layer?: { layers?: Record<string, { color?: number; colorIndex?: number }> } } } | null;
   if (!dxf) throw new Error('Could not read this DXF');
-  return linesFromEntities(dxf.entities, file.name, dxf.tables?.layer?.layers ?? {}, colorOffset);
+  return linesFromEntities(dxf.entities, file.name, dxf.tables?.layer?.layers ?? {}, colorOffset, dxf.blocks ?? {});
 }
 
-export function linesFromEntities(entities: DxfEntity[], name: string, layerTable: Record<string, { color?: number; colorIndex?: number }> = {}, colorOffset = 0): LinesLayer {
+export function linesFromEntities(entities: DxfEntity[], name: string, layerTable: Record<string, { color?: number; colorIndex?: number }> = {}, colorOffset = 0, blocks: DxfBlocks = {}): LinesLayer {
   const xyz: number[] = [], starts: number[] = [0], kinds: number[] = [], group: number[] = [];
   const groupNames: string[] = [], groupColors: string[] = [];
   const gIndex = new Map<string, number>();
+  /** Where the CAD block being drawn sits, and the layer its own layer 0 takes. */
+  let place: ((p: DxfPoint) => DxfPoint) | null = null, host = '0';
+  const layerOf = (e: DxfEntity) => (!e.layer || e.layer === '0' ? host : e.layer);
   const groupOf = (e: DxfEntity): number => {
-    const key = e.layer || '0';
+    const key = layerOf(e);
     let g = gIndex.get(key);
     if (g === undefined) {
       g = groupNames.length;
@@ -247,7 +267,11 @@ export function linesFromEntities(entities: DxfEntity[], name: string, layerTabl
   const push = (pts: DxfPoint[], kind: number, e: DxfEntity, zDefault = 0) => {
     const clean = pts.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
     if (clean.length < 2) return;
-    for (const p of clean) xyz.push(p.x, p.y, Number.isFinite(p.z) ? (p.z as number) : zDefault);
+    if (xyz.length / 3 + clean.length > MAX_POINTS) throw new Error('This DXF holds more than a browser can show. Export a smaller part of it.');
+    for (const p of clean) {
+      const z = Number.isFinite(p.z) ? (p.z as number) : zDefault, q = place ? place({ x: p.x, y: p.y, z }) : p;
+      xyz.push(q.x, q.y, place ? q.z! : z);
+    }
     starts.push(xyz.length / 3);
     kinds.push(kind);
     group.push(groupOf(e));
@@ -272,7 +296,7 @@ export function linesFromEntities(entities: DxfEntity[], name: string, layerTabl
       return Array.from({ length: n }, (_, j) => (j ? { x: cx + r * Math.cos(a0 + (t * j) / n), y: cy + r * Math.sin(a0 + (t * j) / n), z: p.z === undefined ? undefined : p.z + ((q.z ?? p.z) - p.z) * (j / n) } : p));
     });
   };
-  for (const e of entities) {
+  const draw = (list: DxfEntity[], inside: string[]) => { for (const e of list) {
     switch (e.type) {
       case 'LINE':
         if (e.vertices) push(e.vertices, 0, e);
@@ -303,10 +327,28 @@ export function linesFromEntities(entities: DxfEntity[], name: string, layerTabl
         if (p) push(p, 0, e);
         break;
       }
+      case 'INSERT': {
+        const b = e.name !== undefined && Object.hasOwn(blocks, e.name) ? blocks[e.name] : undefined;
+        if (!b?.entities?.length || inside.includes(e.name!)) break;
+        const outer = place, was = host, o = b.position ?? { x: 0, y: 0 }, at = e.position ?? { x: 0, y: 0 };
+        const a = ((e.rotation ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), sx = e.xScale || 1, sy = e.yScale || 1, sz = e.zScale || 1;
+        host = layerOf(e);
+        for (let r = 0; r < (e.rowCount || 1); r++) for (let c = 0; c < (e.columnCount || 1); c++) {
+          place = (p) => {
+            const x = (p.x - o.x) * sx + c * (e.columnSpacing ?? 0), y = (p.y - o.y) * sy + r * (e.rowSpacing ?? 0);
+            const q = { x: at.x + x * cos - y * sin, y: at.y + x * sin + y * cos, z: (at.z ?? 0) + ((p.z ?? 0) - (o.z ?? 0)) * sz };
+            return outer ? outer(q) : q;
+          };
+          draw(b.entities, [...inside, e.name!]);
+        }
+        place = outer; host = was;
+        break;
+      }
       default:
         break;
     }
-  }
+  } };
+  draw(entities, []);
   if (kinds.length === 0) throw new Error('No lines, polylines or 3D faces found in this DXF');
   const arr = new Float64Array(xyz);
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, allZero = true;

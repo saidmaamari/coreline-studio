@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeArrayBuffer } from 'geotiff';
 import { demSample, traceLines } from '../src/core/layers';
-import { linesFromEntities, readLayerFile } from '../src/io/layers';
+import { isLayerFile, linesFromEntities, readLayerFile } from '../src/io/layers';
 import { demoMapLayers } from '../src/demo/synth';
 import type { DemLayer } from '../src/core/types';
 
@@ -122,5 +122,29 @@ describe('GeoTIFF DEM import', () => {
   it('asks for a project CRS before accepting lat/lon data', async () => {
     const buf = writeArrayBuffer(values, { width: W, height: H, ModelPixelScale: [0.0001, 0.0001, 0], ModelTiepoint: [0, 0, 0, 57.68, 23.70, 0], GeographicTypeGeoKey: 4326, GTModelTypeGeoKey: 2, SampleFormat: [3], BitsPerSample: [32] });
     await expect(readLayerFile(new File([buf], 'dem_ll.tif'), { crs: null, extent: null })).rejects.toThrow(/coordinate system/);
+  });
+});
+
+describe('Datamine .dmx and .dm files', () => {
+  it('are recognised and explained', async () => {
+    for (const name of ['model.dmx', 'MODEL.DM']) {
+      expect(isLayerFile(name)).toBe(true);
+      await expect(readLayerFile(new File(['x'], name), { crs: null, extent: null })).rejects.toThrow(/Datamine.*CSV.*DXF/);
+    }
+  });
+});
+
+describe('CAD blocks placed in a DXF', () => {
+  const line = { type: 'LINE', vertices: [{ x: 1, y: 0, z: 0 }, { x: 2, y: 0, z: 1 }] };
+  it('are moved, scaled, turned and take the layer they are placed on', () => {
+    const l = linesFromEntities([{ type: 'INSERT', name: 'B', layer: 'HG', position: { x: 100, y: 200, z: 300 }, xScale: 5, yScale: 5, zScale: 5, rotation: 90 }], 'm.dxf', {}, 0, { B: { position: { x: 1, y: 0, z: 0 }, entities: [line] } });
+    expect(l.groupNames).toEqual(['HG']);
+    [100, 200, 300, 100, 205, 305].forEach((v, i) => expect(l.xyz[i]).toBeCloseTo(v, 9));
+  });
+  it('can hold other blocks, and one that holds itself does not hang', () => {
+    const blocks = { A: { entities: [{ type: 'INSERT', name: 'B', layer: '0', position: { x: 10, y: 0, z: 0 } }, { type: 'INSERT', name: 'A' }] }, B: { entities: [line] } };
+    const l = linesFromEntities([{ type: 'INSERT', name: 'A', layer: 'LG', position: { x: 0, y: 7, z: 0 }, columnCount: 2, columnSpacing: 100 }], 'm.dxf', {}, 0, blocks);
+    expect(l.groupNames).toEqual(['LG']);
+    expect([...l.xyz]).toEqual([11, 7, 0, 12, 7, 1, 111, 7, 0, 112, 7, 1]);
   });
 });

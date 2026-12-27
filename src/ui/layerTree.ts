@@ -55,7 +55,7 @@ export class LayerTree {
   constructor(private host: TreeHost) {
     const add = tip(h('button', { class: 'icon-btn add', onclick: () => menu(add, [
       { label: 'New layer', hint: 'Name it anything, then put your data in it', icon: 'folder', run: () => this.newLayer() },
-      { label: 'Add files', hint: 'CSV, Excel, DXF, OBJ, GeoTIFF', icon: 'importData', run: () => host.addFiles(null) },
+      { label: 'Add files', hint: 'CSV, Excel, DUF, DXF, OBJ, GeoTIFF', icon: 'importData', run: () => host.addFiles(null) },
     ]) }, icon('plus', 18)), 'Add', 'A layer or your files. You choose the names.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
     for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target', 'arrange'] as const) state.on(e, () => this.later());

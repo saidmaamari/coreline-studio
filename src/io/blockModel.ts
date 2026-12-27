@@ -64,13 +64,23 @@ export function autoBlockMap(f: BlockCsv): BlockMap {
 export function dataColumns(f: BlockCsv, m: Omit<BlockMap, 'attrs'>): AttrColumn[] {
   const used = new Set([m.x, m.y, m.z, m.dx, m.dy, m.dz, m.density]);
   return f.headers.flatMap((name, col): AttrColumn[] => {
-    if (used.has(col) || !name || /^(i|j|k|ijk|index|id|block_?id|parent.*|volume|vol|tonnes|tonnage)$/i.test(name)) return [];
+    if (used.has(col) || !name || /^(i|j|k|ijk|record|index|id|block_?id|parent.*|volume|vol|tonnes|tonnage)$/i.test(name)) return [];
     const v = f.spread.map((r) => r[col] ?? '').filter((q) => !EMPTY.test(q));
     if (!v.length) return [];
     const nums = v.every((q) => Number.isFinite(Number(q)));
-    const codes = !nums || (/lith|rock|geol|weath|oxid|zone|dom|code|class|categ/i.test(name) && v.every((q) => Number.isInteger(Number(q))));
+    const codes = !nums || (/lith|rock|geol|weath|oxid|zone|dom|code|class|categ|cat$|type|slope/i.test(name) && v.every((q) => Number.isInteger(Number(q))));
     return !codes ? [{ col, kind: 'numeric' }] : new Set(v).size <= MAX_CODES ? [{ col, kind: 'categorical' }] : [];
   });
+}
+
+/** A grade: named after an element, or with a grade unit. */
+export function isGrade(name: string): boolean {
+  return unitIn(name) !== null || /grade/i.test(name) || /^(cu|au|ag|fe|s|as|zn|pb|mo|ni|co|cr|mn|mg|ca|al|si|ti|p|k|na|u|w|sn|sb|bi|cd|hg|pt|pd|li|copper|gold|silver|iron|zinc|lead|nickel|cobalt|sulphur|sulfur|arsenic|al2o3|sio2|cao|mgo|tio2|p2o5|loi)([^a-z0-9].*)?$/i.test(name);
+}
+/** How many of the columns a browser can hold for this many blocks. */
+export function columnsThatFit(f: BlockCsv): number {
+  const lines = f.sample.length ? f.sample.reduce((n, r) => n + r.join(',').length + 1, 0) / f.sample.length : 1;
+  return Math.max(1, Math.floor(MAX_VALUES / (1.5 * Math.max(1, (f.text.length - f.start) / lines))));
 }
 
 /** Unit written in a column name, or null. */
@@ -145,6 +155,7 @@ export function readBlocks(f: BlockCsv, m: BlockMap, side = ''): ReadBlocks {
   const cols = [m.x, m.y, m.z, m.dx, m.dy, m.dz].map((c) => (c >= 0 ? new Float64Array(n) : null));
   const vals = m.attrs.map(() => new Float32Array(n)), codes = m.attrs.map(() => new Map<string, number>()), den = m.density >= 0 ? new Float32Array(n) : null;
   let k = 0, negatives = 0;
+  const grade = m.attrs.map((a) => isGrade(f.headers[a.col]));
   const num = (s: string | undefined) => (s === undefined || s === '' ? NaN : Number(s));
   for (let p = f.start; p < f.text.length;) {
     let e = f.text.indexOf('\n', p);
@@ -157,7 +168,7 @@ export function readBlocks(f: BlockCsv, m: BlockMap, side = ''): ReadBlocks {
       const s = c[a.col] ?? '';
       if (a.kind === 'numeric') {
         let v = num(s);
-        if (v < 0) { negatives++; v = NaN; } // -99, -999 and similar mean "no estimate"
+        if (v < 0 && (grade[i] || EMPTY.test(s))) { negatives++; v = NaN; } // -99, -999 and similar mean "no estimate"; a loss or a level below zero is real
         vals[i][k] = v * (a.factor ?? 1);
         return;
       }
