@@ -1,9 +1,11 @@
 // Writes the data of each interval beside the holes, in 3D and on sections.
-import { state } from '../state';
+import { columnColours, SPACE, type ValuePart } from '../core/values';
+import { state, type FieldInfo } from '../state';
+import { h } from '../ui/dom';
 import { cssVar } from '../ui/theme';
 
 /** Text with its left end at x and its middle at y, `w` wide. The lowest rank is written first. */
-export interface ValueSpot { x: number; y: number; w: number; text: string; rank: number; alpha?: number; sel?: boolean }
+export interface ValueSpot { x: number; y: number; w: number; parts: ValuePart[]; rank: number; alpha?: number; sel?: boolean }
 export interface Taken { x: number; y: number; w: number }
 
 export const VALUE_FONT = '600 11px system-ui';
@@ -33,16 +35,22 @@ export function covered(view: HTMLElement, boxes: string): Taken[] {
   });
 }
 
-export function writeValues(ctx: CanvasRenderingContext2D, spots: ValueSpot[]) {
+const COLOURS = 8;
+/** The CSS colour of each column written along the holes (see --v0 and on in styles.css). */
+export function valueColours(fields: FieldInfo[]): string[] { return columnColours(state.fields().map((f) => f.ref), fields.map((f) => f.ref), COLOURS).map((i) => `--v${i}`); }
+
+/** Each column in its own colour; depths are plain, or stand out on a selected hole. */
+export function writeValues(ctx: CanvasRenderingContext2D, spots: ValueSpot[], fields: FieldInfo[]) {
   ctx.save();
   ctx.font = VALUE_FONT; ctx.textBaseline = 'middle'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
   ctx.strokeStyle = cssVar('--bg-3d');
-  const text = cssVar('--c-text'), sel = cssVar('--c-hl');
+  const plain = cssVar('--c-text'), sel = cssVar('--c-hl'), colours = valueColours(fields).map((c) => cssVar(c));
   for (const s of spots) {
     ctx.globalAlpha = s.alpha ?? 1;
-    ctx.strokeText(s.text, s.x, s.y);
-    ctx.fillStyle = s.sel ? sel : text;
-    ctx.fillText(s.text, s.x, s.y);
+    let x = s.x;
+    const at = s.parts.map((q) => { const was = x; x += textWidth(ctx, q.text + SPACE); return was; });
+    s.parts.forEach((q, i) => ctx.strokeText(q.text, at[i], s.y));
+    s.parts.forEach((q, i) => { ctx.fillStyle = q.col < 0 ? (s.sel ? sel : plain) : colours[q.col]; ctx.fillText(q.text, at[i], s.y); });
   }
   ctx.restore();
 }
@@ -58,6 +66,8 @@ export function textWidth(ctx: CanvasRenderingContext2D, text: string): number {
 export function valuesNote(el: HTMLElement, waiting: number) {
   const f = state.showValues && state.holesVisible() ? state.valueFields() : [];
   el.classList.toggle('hidden', !f.length);
-  const text = `${f.slice(0, 4).map((q) => q.label).join(', ')}${f.length > 4 ? ` and ${f.length - 4} more` : ''} along the holes${waiting ? '. Zoom in to see every value.' : ''}`;
-  if (el.textContent !== text) el.textContent = text;
+  const colours = valueColours(f), key = JSON.stringify([f.map((q) => q.label), colours, waiting > 0]);
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  el.replaceChildren(...f.map((q, i) => h('b', { style: `color: var(${colours[i]})` }, q.label)), h('span', null, waiting ? 'Zoom in to see every value' : 'along the holes'));
 }
