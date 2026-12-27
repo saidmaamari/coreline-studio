@@ -51,6 +51,8 @@ export interface ProjectStyle {
   numericRanges: Record<string, NumericStyle>;
   /** Structure type -> colour picked by the user. */
   structureColors?: Record<string, string>;
+  /** Colour of the ground estimated from collars. Missing = the app's own. */
+  ground?: string;
 }
 
 export interface NumericStyle {
@@ -198,6 +200,12 @@ export interface DemLayer extends MapLayerBase {
   z: Float32Array;
   zmin: number;
   zmax: number;
+  /** One colour all over instead of colours by height. */
+  plain?: boolean;
+  /** The one colour. Kept while colours by height are shown. */
+  color?: string;
+  /** Colour set by height. Missing = natural greens and tans. */
+  ramp?: RampName;
 }
 
 /** Georeferenced picture (orthophoto), axis-aligned in project coordinates. */

@@ -1,5 +1,5 @@
 import { structureColor } from './structures';
-import { traceLines } from '../core/layers';
+import { demSample, demTint, projectDem, traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox, toGrid } from '../core/grid';
@@ -310,10 +310,20 @@ export class SectionView {
     const s = state.section!;
     const ctx = this.ctx;
     const a = (s.azimuth * Math.PI) / 180;
-    ctx.strokeStyle = cssVar('--c-topo');
+    const dem = projectDem(state.mapLayers), tint = dem && demTint(dem), own = (!dem && state.project!.style.ground) || cssVar('--c-topo');
+    ctx.strokeStyle = own;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     const n = 120;
+    if (tint) { // each piece in the colour the surface has there; past its edge the ground is only estimated
+      let px = 0, py = 0;
+      for (let i = 0; i <= n; i++) {
+        const u = -s.halfLength + (i / n) * 2 * s.halfLength, x = s.cx + u * Math.sin(a), y = s.cy + u * Math.cos(a), z = state.topoAt(x, y), qx = this.sx(u), qy = this.sy(z);
+        if (i) { ctx.strokeStyle = Number.isFinite(demSample(dem, x, y)) ? rgbToHex(tint(z)) : own; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(qx, qy); ctx.stroke(); }
+        px = qx; py = qy;
+      }
+      return;
+    }
     for (let i = 0; i <= n; i++) {
       const u = -s.halfLength + (i / n) * 2 * s.halfLength;
       const z = state.topoAt(s.cx + u * Math.sin(a), s.cy + u * Math.cos(a));

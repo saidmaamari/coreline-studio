@@ -15,7 +15,7 @@ import { classOf } from '../core/mine';
 import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { viewCube, type CubeView } from '../ui/viewCube';
 import { addModel, type Corridor } from './modelMesh';
-import { demSample, layerBounds, projectDem } from '../core/layers';
+import { demSample, demTint, layerBounds, projectDem } from '../core/layers';
 import { closedIn } from '../io/solids';
 import type { Collar, DemLayer, ImageLayer, LinesLayer } from '../core/types';
 import { structureColor } from './structures';
@@ -613,7 +613,7 @@ export class ThreeView {
       pa.setXYZ(i, x - this.origin.x, y - this.origin.y, z - this.origin.z + 0.2);
     }
     g.computeVertexNormals();
-    const m = new THREE.MeshLambertMaterial({ color: 0xb8a582, transparent: true, opacity: isLight() ? 0.4 : 0.28, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes });
+    const m = new THREE.MeshLambertMaterial({ color: p.style.ground ?? 0xb8a582, transparent: true, opacity: isLight() ? 0.4 : 0.28, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes });
     this.topo = new THREE.Mesh(g, m);
     this.topo.renderOrder = 5;
     this.topo.visible = this.showTopo;
@@ -629,7 +629,7 @@ export class ThreeView {
     const nx = Math.max(2, Math.round((x1 - x0) / cell) + 1), ny = Math.max(2, Math.round((y1 - y0) / cell) + 1);
     const pos = new Float32Array(nx * ny * 3), col = new Float32Array(nx * ny * 3);
     const ok = new Uint8Array(nx * ny);
-    const range = Math.max(1e-6, dem.zmax - dem.zmin);
+    const range = Math.max(1e-6, dem.zmax - dem.zmin), tint = demTint(dem), c = new THREE.Color();
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + ((x1 - x0) * i) / (nx - 1), y = y0 + ((y1 - y0) * j) / (ny - 1);
       const z = demSample(dem, x, y);
@@ -637,6 +637,7 @@ export class ThreeView {
       ok[k] = Number.isFinite(z) ? 1 : 0;
       pos[k * 3] = x - this.origin.x; pos[k * 3 + 1] = y - this.origin.y; pos[k * 3 + 2] = (Number.isFinite(z) ? z : dem.zmin) - this.origin.z;
       const t = Number.isFinite(z) ? (z - dem.zmin) / range : 0;
+      if (tint) { const [r, g, b] = tint(Number.isFinite(z) ? z : dem.zmin); c.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace).toArray(col, k * 3); continue; }
       col[k * 3] = 0.42 + 0.3 * t; col[k * 3 + 1] = 0.5 + 0.12 * t; col[k * 3 + 2] = 0.38 + 0.12 * t;
     }
     const idx: number[] = [];
@@ -650,6 +651,10 @@ export class ThreeView {
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
+    if (tint) { // light from the north-west as on the map, or benches would vanish in one flat colour; level ground keeps the picked colour
+      const N = g.getAttribute('normal').array;
+      for (let k = 0; k < nx * ny; k++) { const f = 0.58 + 0.6 * Math.max(0, -0.5 * N[k * 3] + 0.5 * N[k * 3 + 1] + Math.SQRT1_2 * N[k * 3 + 2]); for (let q = 0; q < 3; q++) col[k * 3 + q] *= f; }
+    }
     const m = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: seeThrough(dem.opacity), side: THREE.DoubleSide, depthWrite: dem.opacity > 0.95, clippingPlanes: this.clipPlanes, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.topo = new THREE.Mesh(g, m);
     this.topo.renderOrder = 4;

@@ -5,7 +5,7 @@ import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
@@ -810,7 +810,7 @@ class AppState {
     this.emit('layers');
   }
 
-  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[] }) {
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName }) {
     const l = this.mapLayers.find((x) => x.id === id);
     if (!l) return;
     Object.assign(l, patch);

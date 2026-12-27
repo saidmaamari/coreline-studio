@@ -43,7 +43,12 @@ function mapLayer(l: Obj): boolean {
   l.opacity = Math.min(1, Math.max(0, num(l.opacity, 1)));
   if (l.note !== undefined) l.note = text(l.note);
   if (l.kind === 'image') return isInlinePicture(l.dataUrl) && [l.minX, l.minY, l.maxX, l.maxY].every(isNum);
-  if (l.kind === 'dem') return l.z instanceof Float32Array && [l.ox, l.oy, l.dx, l.dy, l.zmin, l.zmax].every(isNum) && isNum(l.nx) && isNum(l.ny) && l.nx * l.ny === l.z.length;
+  if (l.kind === 'dem') {
+    if (l.color !== undefined) l.color = safeColor(l.color);
+    if (!(RAMP_NAMES as unknown[]).includes(l.ramp)) delete l.ramp;
+    if (l.plain !== true) delete l.plain;
+    return l.z instanceof Float32Array && [l.ox, l.oy, l.dx, l.dy, l.zmin, l.zmax].every(isNum) && isNum(l.nx) && isNum(l.ny) && l.nx * l.ny === l.z.length;
+  }
   if (l.kind !== 'lines' || !(l.xyz instanceof Float64Array && l.starts instanceof Uint32Array && l.kinds instanceof Uint8Array && l.group instanceof Uint16Array)) return false;
   l.groupNames = texts(l.groupNames);
   l.groupColors = Array.isArray(l.groupColors) ? l.groupColors.map(safeColor) : [];
@@ -121,6 +126,7 @@ export function sanitiseProject(raw: unknown): Project {
   st.categoryColors = isObj(st.categoryColors) ? Object.fromEntries(Object.entries(st.categoryColors).map(([k, v]) => [k, colorMap(v)])) : {};
   st.numericRanges = isObj(st.numericRanges) ? Object.fromEntries(Object.entries(st.numericRanges).filter(([, v]) => numericRange(v))) : {};
   if (st.structureColors !== undefined) st.structureColors = colorMap(st.structureColors);
+  if (st.ground !== undefined) st.ground = safeColor(st.ground);
 
   if (p.mapLayers !== undefined) p.mapLayers = objs(p.mapLayers).filter(mapLayer);
   if (p.models !== undefined) p.models = objs(p.models).filter(model);

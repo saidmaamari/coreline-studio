@@ -1,8 +1,9 @@
 // The side panel: the user's own layers, each holding any datasets they like, with the settings of the selected one below.
 // It starts empty. Every name in it is the user's, and nothing is put in a layer unless they put it there.
 import { areaKey, mapKey, modelKey, setKey, type DataKey } from '../core/arrange';
-import type { HoleSet, Layer, LinesLayer, MapLayer } from '../core/types';
-import { projectDem } from '../core/layers';
+import type { DemLayer, HoleSet, Layer, LinesLayer, MapLayer, RampName } from '../core/types';
+import { RAMP_NAMES, rampCss } from '../core/color';
+import { GROUND, projectDem } from '../core/layers';
 import { removeLayer, removeTarget } from './remove';
 import { int } from '../measure';
 import { closedIn } from '../io/solids';
@@ -217,7 +218,8 @@ export class LayerTree {
       kids.push({ id: 'names', name: 'Hole names', icon: 'label', on: state.showLabels, set: (v) => { state.showLabels = v; state.emit('style'); } },
         { id: 'strip', name: 'Second strip', icon: 'strip', on: !!state.secondary, what: 'A second data column drawn as a thin strip beside each hole', set: (v) => { state.secondary = v ? this.stripField() : null; this.sel = 'strip'; state.setTarget(null); state.emit('view'); state.emit('style'); }, props: () => this.stripProps() });
       if (state.fields().length) kids.push({ id: 'values', name: 'Hole values', icon: 'values', on: state.showValues, what: 'The imported data of each interval, written beside it in 3D and on sections', set: (v) => { if (v) this.showSettings('values'); state.setValues({ on: v }); }, props: () => this.valueProps() });
-      if (state.project!.collars.length >= 3 && !projectDem(state.mapLayers)) kids.push({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(), set: (v) => { this.host.topo(v); this.later(); } });
+      if (state.project!.collars.length >= 3 && !projectDem(state.mapLayers)) kids.push({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(),
+        colour: { get: state.project!.style.ground ?? GROUND, set: (v) => this.soon(() => { const p = state.project; if (p) { p.style.ground = v; state.emit('layers'); } }) }, set: (v) => { this.host.topo(v); this.later(); } });
     }
     if (state.section) kids.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
     return kids.length ? [{ id: 'display', name: 'Display', on: true, fixed: true, set: () => {}, kids }] : [];
@@ -258,19 +260,44 @@ export class LayerTree {
     const kids: Node_[] = l.kind === 'lines' && l.groupNames.length > 1 ? l.groupNames.map((g, i) => ({ id: `${l.id}:${i}`, name: g, on: l.visible && !l.hiddenGroups?.includes(i), colour: this.lineColour(l, i),
       set: (v: boolean) => { const off = new Set(l.hiddenGroups ?? (l.visible ? [] : l.groupNames.map((_, k) => k))); if (v) off.delete(i); else off.add(i); state.updateMapLayer(l.id, { hiddenGroups: [...off], ...(v ? { visible: true } : {}) }); } })) : [];
     return { id: mapKey(l.id), key: mapKey(l.id), name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : closedIn(l).length ? 'solid' : 'lines', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
-      colour: l.kind === 'lines' && l.groupNames.length === 1 ? this.lineColour(l, 0) : undefined,
+      colour: l.kind === 'lines' && l.groupNames.length === 1 ? this.lineColour(l, 0) : l.kind === 'dem' && l.plain ? this.demColour(l) : undefined,
       rename: (n) => state.updateMapLayer(l.id, { name: n }), target: { kind: 'layer', id: l.id }, remove: () => removeTarget({ kind: 'layer', id: l.id }),
       props: () => {
         const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(l.opacity) });
         op.addEventListener('change', () => state.updateMapLayer(l.id, { opacity: parseFloat(op.value) }));
         const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : closedIn(l).length ? `${closedIn(l).length === 1 ? 'Closed solid' : `${closedIn(l).length} closed solids`}, ${int(closedIn(l).reduce((s, q) => s + q.volume, 0))} m³` : `CAD lines, ${l.starts.length - 1} items`;
-        return h('div', null, field('Opacity', op), h('div', { class: 'hint' }, d), l.note ? h('div', { class: `hint ${/overlap/.test(l.note) ? 'warn-text' : ''}` }, l.note) : null, this.inLayer(mapKey(l.id)));
+        return h('div', null, l.kind === 'dem' ? this.demColours(l) : null, field('Opacity', op), h('div', { class: 'hint' }, d), l.note ? h('div', { class: `hint ${/overlap/.test(l.note) ? 'warn-text' : ''}` }, l.note) : null, this.inLayer(mapKey(l.id)));
       } };
   }
 
   private lineColour(l: LinesLayer, i: number) {
     return { get: l.groupColors[i], set: (v: string) => { l.groupColors[i] = v; state.updateMapLayer(l.id, { groupColors: [...l.groupColors] }); } };
   }
+
+  /** Colours of a surface: one all over, or a set from its lowest to its highest point. */
+  private demColours(l: DemLayer): HTMLElement {
+    const set = (p: { plain?: boolean; color?: string; ramp?: RampName }) => { state.updateMapLayer(l.id, p); this.renderProps(); };
+    const w = h('div', null, h('div', { class: 'field-label', style: 'margin-top:8px' }, 'Colours'), h('div', { class: 'seg small' },
+      h('button', { class: l.plain ? '' : 'active', 'aria-pressed': String(!l.plain), onclick: () => set({ plain: false }) }, 'By height'),
+      h('button', { class: l.plain ? 'active' : '', 'aria-pressed': String(!!l.plain), onclick: () => set({ plain: true, color: l.color ?? GROUND }) }, 'One colour')));
+    if (l.plain) {
+      const c = this.demColour(l), i = h('input', { type: 'color', value: c.get });
+      i.addEventListener('input', () => c.set(i.value));
+      i.addEventListener('change', () => { i.blur(); this.later(); });
+      w.append(h('label', { class: 'cat-row' }, i, h('span', null, 'Surface colour')));
+    } else {
+      w.append(h('div', { class: 'ramp-picker' }, ...[undefined, ...RAMP_NAMES].map((r) => h('button', { class: `ramp ${l.ramp === r ? 'active' : ''}`, title: SETS[r ?? 'natural'], 'aria-label': SETS[r ?? 'natural'], 'aria-pressed': String(l.ramp === r), style: `background:${r ? rampCss(r) : NATURAL}`, onclick: () => set({ ramp: r }) }))),
+        h('div', { class: 'legend-ramp', style: `background:${l.ramp ? rampCss(l.ramp) : NATURAL}` }),
+        h('div', { class: 'legend-scale' }, h('span', null, `${l.zmin.toFixed(0)} RL`), h('span', null, `${l.zmax.toFixed(0)} RL`)));
+    }
+    return w;
+  }
+
+  private demColour(l: DemLayer) { return { get: l.color ?? GROUND, set: (v: string) => this.soon(() => state.updateMapLayer(l.id, { color: v })) }; }
+
+  /** A large surface takes a moment to redraw, so while a colour is dragged only the last one counts. */
+  private soon(run: () => void) { clearTimeout(this.wait); this.wait = window.setTimeout(run, 120); }
+  private wait = 0;
 
   // ---------- Settings of the selected layer ----------
   private opts() { return state.fields().map((f) => ({ value: f.ref, label: `${f.table.name} · ${f.label}` })); }
@@ -331,6 +358,10 @@ export class LayerTree {
     return w;
   }
 }
+
+const SETS: Record<RampName | 'natural', string> = { natural: 'Natural', geo: 'Rainbow', turbo: 'Strong rainbow', viridis: 'Purple to yellow', heat: 'Yellow to dark red', grey: 'Black to white' };
+/** The greens and tans surfaces have at first. */
+const NATURAL = 'linear-gradient(90deg, rgb(120, 150, 105), rgb(165, 155, 120), rgb(210, 140, 135))';
 
 function rename(old: string, done: (n: string) => void, title = 'Rename') {
   const i = h('input', { type: 'text', value: old });
