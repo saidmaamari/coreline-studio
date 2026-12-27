@@ -618,7 +618,7 @@ state.on('style', () => {
   if (state.tool === 'query' && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
-state.on('view', () => renderLegendAll());
+state.on('view', () => { renderLegendAll(); ribbon.sync(); });
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
