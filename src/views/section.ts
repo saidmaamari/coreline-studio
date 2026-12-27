@@ -18,9 +18,9 @@ import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
 import { download, h, numInput } from '../ui/dom';
 import { renderLegend } from '../ui/legend';
-import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { niceStep } from './three3d';
 import { stepDecimals } from '../core/steps';
+import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 
 type Mode = 'section' | 'level';
 

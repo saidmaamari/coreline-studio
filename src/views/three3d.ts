@@ -325,6 +325,28 @@ export class ThreeView {
     this.needsRender = true;
   }
 
+  /** Glowing halo + collar ring around the selected hole so it stands out in any colour scheme. */
+  private addHighlight() {
+    const path = state.selectedHole ? state.paths.get(state.selectedHole) : undefined;
+    if (!path || path.md.length < 2) return;
+    const pts = Array.from(path.md, (_, i) => new THREE.Vector3(path.x[i] - this.origin.x, path.y[i] - this.origin.y, path.z[i] - this.origin.z));
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const col = cssHex('--c-hl', 0x00e5ff);
+    const halo = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, Math.min(400, pts.length * 2), this.radius * 3.2, 10, false),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false, clippingPlanes: this.clipPlanes }),
+    );
+    halo.renderOrder = 50;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(this.radius * 7, this.radius * 0.9, 8, 40),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthWrite: false }),
+    );
+    ring.position.copy(pts[0]).add(new THREE.Vector3(0, 0, this.radius * 0.5));
+    ring.renderOrder = 51;
+    this.holesGroup.add(halo, ring);
+  }
+
+  /** What is written beside each interval, and where. */
   private buildValues() {
     this.values = [];
     this.needsRender = true;
@@ -373,27 +395,6 @@ export class ThreeView {
     const { shown, waiting } = placeValues(spots, spots.length ? [...this.names, ...covered(this.host.parentElement!, '.view-cube, .nav-col, .map-legend, .pick-info')] : []);
     writeValues(ctx, shown);
     valuesNote(this.valueNote, small + waiting);
-  }
-
-  /** Glowing halo + collar ring around the selected hole so it stands out in any colour scheme. */
-  private addHighlight() {
-    const path = state.selectedHole ? state.paths.get(state.selectedHole) : undefined;
-    if (!path || path.md.length < 2) return;
-    const pts = Array.from(path.md, (_, i) => new THREE.Vector3(path.x[i] - this.origin.x, path.y[i] - this.origin.y, path.z[i] - this.origin.z));
-    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-    const col = cssHex('--c-hl', 0x00e5ff);
-    const halo = new THREE.Mesh(
-      new THREE.TubeGeometry(curve, Math.min(400, pts.length * 2), this.radius * 3.2, 10, false),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false, clippingPlanes: this.clipPlanes }),
-    );
-    halo.renderOrder = 50;
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(this.radius * 7, this.radius * 0.9, 8, 40),
-      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.9, depthWrite: false }),
-    );
-    ring.position.copy(pts[0]).add(new THREE.Vector3(0, 0, this.radius * 0.5));
-    ring.renderOrder = 51;
-    this.holesGroup.add(halo, ring);
   }
 
   /** Move the 3D camera so the selected hole is in the centre (keeps zoom and angle). */
