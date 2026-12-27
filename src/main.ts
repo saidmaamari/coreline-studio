@@ -213,6 +213,7 @@ const ribbon = new Ribbon([
       { id: 'names', small, label: 'Hole names', what: 'Show or hide the name at each collar.', icon: 'label', run: () => { state.showLabels = !state.showLabels; state.emit('style'); }, on: () => state.showLabels },
       { id: 'values', small, label: 'Hole values', what: 'Write the imported data of each interval, such as Cu, Au or rock type, beside the holes in 3D and on sections. Choose the columns in the layer panel.', icon: 'values', on: () => state.showValues, off: () => needHoles() ?? (state.fields().length ? null : 'Import assays or logging first.'),
         run: () => { const on = !state.showValues; if (on) { tree.showSettings('values'); if (!narrow()) showLayers(true); if (layout.shown || (view() !== '3d' && !(view() === 'section' && section.shown === 'section' && state.section))) setView('3d'); } state.setValues({ on }); } },
+      { id: 'box', small, label: '3D box', what: 'Show or hide the box around your data in 3D, with its floor grid and coordinates.', icon: 'box3d', run: () => { setView('3d'); three.setBox(!three.boxShown); ribbon.sync(); }, on: () => three.boxShown },
     ] },
     { label: 'Appearance', tools: [
       { id: 'ghost', small, label: 'See through', more: true, what: 'How solid the block model looks in 3D.', icon: 'ghost', off: noModel, run: (b) => menu(b, ([[1, 'Solid'], [0.75, 'A little'], [0.5, 'Half'], [0.25, 'Mostly']] as const).map(([v, label]) => ({ label, on: Math.abs(three.modelLook().opacity - v) < 0.01, run: () => modelLook({ opacity: v }) }))) },

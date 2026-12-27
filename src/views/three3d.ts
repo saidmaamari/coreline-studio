@@ -14,6 +14,7 @@ import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 import { viewCube, type CubeView } from '../ui/viewCube';
+import { northMark } from '../ui/northMark';
 import { addModel, type Corridor } from './modelMesh';
 import { demSample, layerBounds, projectDem } from '../core/layers';
 import { closedIn } from '../io/solids';
@@ -63,6 +64,9 @@ export class ThreeView {
   private clipCorridor = false;
   private cutKey = '|';
   private cube: ReturnType<typeof viewCube>;
+  private north = northMark();
+  /** The box with its floor grid and coordinates. Kept on this device, like the other choices about the screen. */
+  private box = (() => { try { return localStorage.getItem('cs.box') !== 'off'; } catch { return true; } })();
   private tween: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; at: number } | null = null;
   private clipPlanes: THREE.Plane[] = [];
   /** Only the level cut: blocks of a section are left out one by one, so none is sliced open. */
@@ -86,6 +90,7 @@ export class ThreeView {
     const nav = (name: IconName, label: string, what: string, fn: () => void) => tip(h('button', { class: 'nav-btn', onclick: fn }, icon(name, 18)), label, what, 'left');
     this.el = h('div', { class: 'view three-view' },
       this.host,
+      this.north.el,
       h('div', { class: 'nav-stack' }, this.cube.el,
         h('div', { class: 'nav-col' },
           nav('iso', 'Angled view', 'Look at everything from a corner. Hold the wheel and drag to turn the view; drag with the right button to slide it.', () => this.viewPreset('iso')),
@@ -169,6 +174,7 @@ export class ThreeView {
         this.setDepth();
         this.placeInfo();
         this.cube.turn(this.camera.matrixWorldInverse.elements);
+        this.north.turn(this.camera.matrixWorldInverse.elements);
         this.renderer!.render(this.scene, this.camera);
         this.labels!.render(this.scene, this.camera);
         this.thinNames();
@@ -392,7 +398,7 @@ export class ThreeView {
         spots.push({ x: flat ? q[0] - w / 2 : q[0] + (beside > 1 ? Math.max(off, this.radius * beside * px) : off) + 5, y: flat ? q[1] - off - 9 : q[1], w, text, sel, rank: q[2] - (sel ? 1e9 : 0) });
       }
     }
-    const { shown, waiting } = placeValues(spots, spots.length ? [...this.names, ...covered(this.host.parentElement!, '.view-cube, .nav-col, .map-legend, .pick-info')] : []);
+    const { shown, waiting } = placeValues(spots, spots.length ? [...this.names, ...covered(this.host.parentElement!, '.view-cube, .north-mark, .nav-col, .map-legend, .pick-info')] : []);
     writeValues(ctx, shown);
     valuesNote(this.valueNote, small + waiting);
   }
@@ -473,10 +479,18 @@ export class ThreeView {
     return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, clippingPlanes: this.clipPlanes }));
   }
 
+  get boxShown(): boolean { return this.box; }
+  setBox(on: boolean) {
+    this.box = on;
+    try { localStorage.setItem('cs.box', on ? 'on' : 'off'); } catch { /* storage may be blocked */ }
+    if (this.renderer) this.buildFrame();
+    this.needsRender = true;
+  }
+
   private buildFrame() {
     this.disposeGroup(this.frameGroup);
     const e = state.extent();
-    if (!e) return;
+    if (!e || !this.box) return;
     const pad = Math.max(10, (e.maxX - e.minX) * 0.04);
     const x0 = e.minX - pad, x1 = e.maxX + pad, y0 = e.minY - pad, y1 = e.maxY + pad, z0 = e.minZ - 5, z1 = e.maxZ + 10;
     const step = niceStep(Math.max(x1 - x0, y1 - y0) / 6);
@@ -504,7 +518,6 @@ export class ThreeView {
     for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) tick(`${y.toFixed(0)}N`, x1, y, z0);
     const zs = niceStep((z1 - z0) / 5);
     for (let z = Math.ceil(z0 / zs) * zs; z <= z1; z += zs) tick(`${z.toFixed(0)} RL`, x0, y0, z, 'rl');
-    tick('N ↑', (x0 + x1) / 2, y1 + pad * 0.8, z0, 'north');
   }
 
   private buildPlanned() {
