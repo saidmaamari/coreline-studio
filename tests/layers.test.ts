@@ -131,3 +131,18 @@ describe('Deswik .duf files', () => {
     await expect(readLayerFile(new File(['x'], 'Pit top.DUF'), { crs: null, extent: null })).rejects.toThrow(/Deswik.*DXF/);
   });
 });
+
+describe('CAD blocks placed in a DXF', () => {
+  const line = { type: 'LINE', vertices: [{ x: 1, y: 0, z: 0 }, { x: 2, y: 0, z: 1 }] };
+  it('are moved, scaled, turned and take the layer they are placed on', () => {
+    const l = linesFromEntities([{ type: 'INSERT', name: 'B', layer: 'HG', position: { x: 100, y: 200, z: 300 }, xScale: 5, yScale: 5, zScale: 5, rotation: 90 }], 'm.dxf', {}, 0, { B: { position: { x: 1, y: 0, z: 0 }, entities: [line] } });
+    expect(l.groupNames).toEqual(['HG']);
+    [100, 200, 300, 100, 205, 305].forEach((v, i) => expect(l.xyz[i]).toBeCloseTo(v, 9));
+  });
+  it('can hold other blocks, and one that holds itself does not hang', () => {
+    const blocks = { A: { entities: [{ type: 'INSERT', name: 'B', layer: '0', position: { x: 10, y: 0, z: 0 } }, { type: 'INSERT', name: 'A' }] }, B: { entities: [line] } };
+    const l = linesFromEntities([{ type: 'INSERT', name: 'A', layer: 'LG', position: { x: 0, y: 7, z: 0 }, columnCount: 2, columnSpacing: 100 }], 'm.dxf', {}, 0, blocks);
+    expect(l.groupNames).toEqual(['LG']);
+    expect([...l.xyz]).toEqual([11, 7, 0, 12, 7, 1, 111, 7, 0, 112, 7, 1]);
+  });
+});
