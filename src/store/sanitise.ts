@@ -130,6 +130,7 @@ export function sanitiseProject(raw: unknown): Project {
 
   if (p.mapLayers !== undefined) p.mapLayers = objs(p.mapLayers).filter(mapLayer);
   if (p.models !== undefined) p.models = objs(p.models).filter(model);
+  delete p.bigModels; // points into the storage of one browser
   if (p.holeSets !== undefined) {
     p.holeSets = objs(p.holeSets).filter((q) => text(q.id));
     for (const q of p.holeSets as Obj[]) { q.id = text(q.id); q.name = text(q.name, 'Holes'); }

@@ -60,6 +60,7 @@ export async function parseFile(file: File): Promise<RawTable[]> {
   if (lower.endsWith('.xls')) {
     throw new Error(`${name}: legacy .xls is not supported, please save as .xlsx or .csv`);
   }
+  if (file.size > 500e6) throw new Error(`${name} is ${Math.round(file.size / 1e6)} MB, too large to read as a table. Block models can be this large: they need X, Y and Z columns. Split drill hole tables into smaller files.`);
   const text = await file.text();
   return parseText(name, text);
 }

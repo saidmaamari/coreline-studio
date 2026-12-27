@@ -2,6 +2,7 @@
 import type { Project } from '../core/types';
 import { sanitiseProject } from './sanitise';
 import { slim } from '../models';
+import { deleteParts, getParts, putParts } from './parts';
 import type { ModelEntry } from '../state';
 
 // Kept from the app's first name so projects saved earlier still open.
@@ -70,15 +71,24 @@ export function storageMode(): 'indexeddb' | 'memory' {
   return useMemory ? 'memory' : 'indexeddb';
 }
 
-/** Rejects when the project could not be stored; it then stays available in this tab. */
-export async function saveProject(p: Project): Promise<void> {
+let last: Promise<unknown> = Promise.resolve();
+/** Rejects when the project could not be stored; it then stays available in this tab. One save at a time, so an older one never ends last. */
+export function saveProject(p: Project): Promise<void> {
+  const now = last.then(() => store(p));
+  last = now.catch(() => {});
+  return now;
+}
+
+async function store(p: Project): Promise<void> {
   p.updated = Date.now();
   if (!(await hasDatabase())) {
     memory.set(p.id, structuredClone(p));
     return;
   }
   try {
-    await tx('readwrite', (s) => s.put(p));
+    const { record, tidy } = await putParts(p);
+    await tx('readwrite', (s) => s.put(record));
+    await tidy().catch((e: unknown) => console.error(e)); // the project itself is stored
   } catch (e) {
     memory.set(p.id, structuredClone(p));
     throw e;
@@ -89,11 +99,16 @@ export async function saveProject(p: Project): Promise<void> {
 export async function loadProject(id: string): Promise<Project | null> {
   const unsaved = memory.get(id);
   if (unsaved || !(await hasDatabase())) return unsaved ?? null;
-  return (await tx<Project | undefined>('readonly', (s) => s.get(id))) ?? null;
+  const p = await tx<Project | undefined>('readonly', (s) => s.get(id));
+  return p ? getParts(p) : null;
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  if (await hasDatabase()) await tx('readwrite', (s) => s.delete(id));
+  await last; // a save still under way would bring it back
+  if (await hasDatabase()) {
+    await tx('readwrite', (s) => s.delete(id));
+    await deleteParts(id).catch((e: unknown) => console.error(e));
+  }
   memory.delete(id);
 }
 

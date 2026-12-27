@@ -10,6 +10,8 @@ export interface ModelLook { origin: THREE.Vector3; clip: THREE.Plane[]; /** Ele
 export interface Corridor { cx: number; cy: number; vx: number; vy: number; half: number }
 /** Models with more cells than this are drawn as blocks; smooth solids would take too long to make. */
 const MOST = 1_500_000;
+/** Blocks drawn at once. A model of 2 million blocks shows a few hundred thousand from outside. */
+const MOST_DRAWN = 600_000;
 interface DisplayMesh { shown: boolean; key: string; hex: string; below: boolean; positions: Float32Array; indices: Uint32Array }
 
 /** Solids to draw for a model: one per rock unit, or one per material class. */
@@ -72,11 +74,12 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
       || open(i - sx, c) || open(i + sx, c) || open(i - sy, c) || open(i + sy, c) || open(i - sz, c) || open(i + sz, c);
     const list: number[][] = colors.map(() => []);
     for (let iz = k0, i = k0 * sz; iz <= k1; iz++) for (let iy = 0; iy < g.ny; iy++) for (let ix = 0; ix < g.nx; ix++, i++) { const c = K[i]; if (c >= 0 && seenFrom(i, c, ix, iy, iz)) list[c].push(i); }
-    const total = list.reduce((q, l) => q + l.length, 0), stride = Math.max(1, Math.ceil(total / 250000));
+    let room = MOST_DRAWN; // the richest blocks come first and are drawn in full; only the poorest are thinned when there are too many
     const m4 = new THREE.Matrix4().makeRotationZ((-(g.rot ?? 0) * Math.PI) / 180);
     const sizes = { solid: new THREE.BoxGeometry(g.dx * 0.94, g.dy * 0.94, g.dz * 0.94), glass: new THREE.BoxGeometry(g.dx, g.dy, g.dz) };
     for (let c = n - 1; c >= 0; c--) {
-      const a = alpha(c), ids = list[c], count = Math.ceil(ids.length / stride);
+      const a = alpha(c), ids = list[c], stride = Math.max(1, Math.ceil(ids.length / Math.max(room, 20_000))), count = Math.ceil(ids.length / stride);
+      room -= count;
       if (!count) continue;
       const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: o.blockClip ?? o.clip, transparent: a < 1, opacity: a });
       const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);

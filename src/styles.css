@@ -885,6 +885,9 @@ body.in-layout .sidebar, body.in-layout .main { display: none; }
 .has-row b { font-weight: 600; }
 .danger-text { color: var(--danger-text); }
 /* Import of a block model */
+.block-import .reading { position: sticky; top: 0; z-index: 2; margin: 0 0 12px; }
+.block-import .reading .bar { opacity: 0.35; }
+.modal.busy [inert] { opacity: 0.5; }
 .import-cols { border: 1px solid var(--line-2); border-radius: var(--radius); padding: 4px 10px; max-height: 42vh; overflow-y: auto; }
 .import-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) 120px minmax(0, 1.4fr); gap: 4px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
 .import-row.head { border-top: none; color: var(--text-3); font-size: 12px; } .import-row.off b { color: var(--text-3); font-weight: 400; }
