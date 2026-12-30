@@ -1,5 +1,6 @@
 // Modelling engine: runs inside a Web Worker (falls back to main thread).
 // All maths is on typed arrays to keep memory low; no GPU needed.
+import { checkGrade, estimateGrade, type CheckRequest, type CheckResult } from './grade';
 import { fromGrid, toGrid } from '../core/grid';
 import { buildImplicit } from './implicit';
 import { findSheets } from './sheets';
@@ -33,7 +34,15 @@ export interface Variogram {
   lags: number[];
   gamma: number[];
   pairs: number[];
+  /** The same along the long, middle and short direction, in true metres. */
+  dirs?: { lags: number[]; gamma: number[]; pairs: number[] }[];
 }
+
+/** Direction and variogram to use as they are. */
+export interface Fit { aniso: Aniso; nugget: number; sill: number; range: number }
+
+/** What was used and found in one part of the ground. */
+export interface DomainResult { name: string; samples: number; blocks: number; mean: number; topCut: number | null; aniso: Aniso; variogram: Variogram | null }
 
 export interface ModelRequest {
   kind: 'grade' | 'geology';
@@ -52,6 +61,19 @@ export interface ModelRequest {
   power: number;
   maxDist: number; // farthest a block may be from a sample, in true metres
   topCut: number | null;
+  /** Used when `topCut` is null: samples above this share of their part are cut down to it, such as 0.995. */
+  topCutShare?: number;
+  /** Grade: direction and variogram to use instead of finding them. */
+  fit?: Fit;
+  /** Grade: parts of the ground that are each estimated from their own samples. */
+  domains?: {
+    list: { name: string; code: number; fit?: Fit }[];
+    /** Code of each block and of each sample; blocks of a code that is not listed get no grade. */
+    blocks: Float32Array;
+    of: Int32Array;
+    /** Samples this far across the contact are used as well, in metres. 0 = none. */
+    soft: number;
+  };
   surface: Float32Array | null; // nx*ny topography heights (mask above)
   isoLevels: number[]; // grade shells
   smooth: number; // smoothing iterations for meshes
@@ -88,6 +110,8 @@ export interface ModelResult {
   aniso?: Aniso;
   /** What the user should know before trusting the model, in plain words. */
   notes?: string[];
+  /** Grade: each part that was estimated on its own. */
+  domains?: DomainResult[];
 }
 
 type Progress = (pct: number, msg: string) => void;
@@ -334,15 +358,18 @@ export function planeAniso(dipDir: number, dip: number, rake: number, ratioSemi:
   return { azimuth: Math.round(azimuth) % 360, plunge: Math.round(plunge), tilt: Math.round(tilt), ratioSemi, ratioMinor };
 }
 
-function spherical(h: number, c0: number, c: number, a: number): number {
+export function spherical(h: number, c0: number, c: number, a: number): number {
   if (h <= 0) return 0;
   if (h >= a) return c0 + c;
   const r = h / a;
   return c0 + c * (1.5 * r - 0.5 * r * r * r);
 }
 
-/** Experimental omnidirectional variogram (in transformed space) + spherical model fit. */
-export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: number): Variogram {
+/**
+ * Variogram of the samples with a spherical curve fitted to it. `pts` are in transformed space, where every direction has the same
+ * range. With `dirs`, measured along the three directions in true metres and `ratios` of their ranges, one curve is fitted to all three.
+ */
+export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: number, dirs?: NonNullable<Variogram['dirs']>, ratios = [1, 1, 1]): Variogram {
   const n = vals.length;
   const nb = 15;
   const lagW = maxLag / nb;
@@ -374,20 +401,21 @@ export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: numb
   let variance = 0;
   for (let i = 0; i < n; i++) variance += (vals[i] - mean) ** 2;
   variance /= Math.max(1, n - 1);
-  if (lags.length < 3) return { nugget: variance * 0.2, sill: variance * 0.8, range: maxLag / 2, lags, gamma, pairs };
-  const gmax = Math.max(...gamma, variance);
+  // Distance, how different, and how much it counts.
+  let seen = lags.map((l, i) => [l, gamma[i], pairs[i] / Math.max(1, l)]), most = maxLag;
+  const along = (dirs ?? []).flatMap((d, k) => d.lags.map((l, i) => [l / ratios[k], d.gamma[i], Math.sqrt(d.pairs[i]) / Math.max(1, l)]));
+  if (along.length >= 6) { seen = along; most = maxLag * 2; }
+  if (seen.length < 3) return { nugget: variance * 0.2, sill: variance * 0.8, range: maxLag / 2, lags, gamma, pairs };
+  const gmax = Math.max(...seen.map((q) => q[1]), variance);
   let best = { c0: 0, c: variance, a: maxLag / 2, err: Infinity };
   for (let ai = 1; ai <= 40; ai++) {
-    const a = (maxLag * ai) / 40;
+    const a = (most * ai) / 40;
     for (let ni = 0; ni <= 20; ni++) {
       const c0 = (gmax * ni) / 20;
       for (let si = 1; si <= 25; si++) {
         const c = (gmax * 1.2 * si) / 25;
         let err = 0;
-        for (let l = 0; l < lags.length; l++) {
-          const e = spherical(lags[l], c0, c, a) - gamma[l];
-          err += (pairs[l] / Math.max(1, lags[l])) * e * e;
-        }
+        for (const [l, y, w] of seen) { const e = spherical(l, c0, c, a) - y; err += w * e * e; }
         if (err < best.err) best = { c0, c, a, err };
       }
     }
@@ -421,14 +449,15 @@ export function solve(A: Float64Array, b: Float64Array, n: number): boolean {
   return true;
 }
 
-function surfaceAt(req: ModelRequest, ix: number, iy: number): number {
+export function surfaceAt(req: ModelRequest, ix: number, iy: number): number {
   return req.surface ? req.surface[iy * req.grid.nx + ix] : Infinity;
 }
 
 /** Blocks whose centre is within reach of a sample, in true metres whatever the direction of the grade. */
-function reachOf(req: ModelRequest, g: GridDef): Uint8Array {
+export function reachOf(req: ModelRequest, g: GridDef, use?: number[]): Uint8Array {
   const out = new Uint8Array(g.nx * g.ny * g.nz), R = req.maxDist;
-  for (let i = 0; i < req.values.length; i++) {
+  for (let n = use ? use.length : req.values.length, u = 0; u < n; u++) {
+    const i = use ? use[u] : u;
     const a = (req.xs[i] - g.ox) / g.dx, b = (req.ys[i] - g.oy) / g.dy, c = (req.zs[i] - g.oz) / g.dz;
     for (let k = Math.max(0, Math.ceil(c - R / g.dz)); k <= Math.min(g.nz - 1, Math.floor(c + R / g.dz)); k++) for (let j = Math.max(0, Math.ceil(b - R / g.dy)); j <= Math.min(g.ny - 1, Math.floor(b + R / g.dy)); j++) {
       const rest = R * R - ((k - c) * g.dz) ** 2 - ((j - b) * g.dy) ** 2;
@@ -440,35 +469,38 @@ function reachOf(req: ModelRequest, g: GridDef): Uint8Array {
   return out;
 }
 
-export function runModel(req: ModelRequest, progress: Progress): ModelResult {
-  const g = req.grid;
-  if (!g.rot) return estimate(req, progress);
-  // On a turned grid the samples and directions are turned back instead, and the answer is turned again.
-  const xs = new Float64Array(req.xs.length), ys = new Float64Array(req.xs.length), by = (a: Aniso, d: number): Aniso => ({ ...a, azimuth: (((a.azimuth + d) % 360) + 360) % 360 });
+const turned = (a: Aniso, d: number): Aniso => ({ ...a, azimuth: (((a.azimuth + d) % 360) + 360) % 360 });
+/** On a turned grid the samples and directions are turned back instead, and the answer is turned again. */
+function upright(req: ModelRequest): ModelRequest {
+  const g = req.grid, rot = g.rot;
+  if (!rot) return req;
+  const xs = new Float64Array(req.xs.length), ys = new Float64Array(req.xs.length), fit = (f?: Fit) => f && { ...f, aniso: turned(f.aniso, -rot) };
   for (let i = 0; i < xs.length; i++) [xs[i], ys[i]] = toGrid(g, req.xs[i], req.ys[i]);
-  const r = estimate({ ...req, xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && by(req.aniso, -g.rot) }, progress);
-  for (const { positions: p } of r.meshes) for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = fromGrid(g, p[i], p[i + 1]);
-  return { ...r, grid: g, aniso: r.aniso && by(r.aniso, g.rot) };
+  return { ...req, xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && turned(req.aniso, -rot), fit: fit(req.fit), domains: req.domains && { ...req.domains, list: req.domains.list.map((d) => ({ ...d, fit: fit(d.fit) })) } };
 }
 
-function estimate(req: ModelRequest, progress: Progress): ModelResult {
+export function runModel(req: ModelRequest, progress: Progress): ModelResult {
+  const g = req.grid, rot = g.rot, r = (req.kind === 'grade' ? estimateGrade : estimateGeology)(upright(req), progress);
+  if (!rot) return r;
+  for (const { positions: p } of r.meshes) for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = fromGrid(g, p[i], p[i + 1]);
+  return { ...r, grid: g, aniso: r.aniso && turned(r.aniso, rot), ...(r.domains ? { domains: r.domains.map((d) => ({ ...d, aniso: turned(d.aniso, rot) })) } : {}) };
+}
+
+/** Compare a grade model with the samples. Rows run along the sides of the grid. */
+export const checkModel = (c: CheckRequest, progress: Progress): CheckResult => checkGrade({ ...c, req: upright(c.req) }, progress);
+
+function estimateGeology(req: ModelRequest, progress: Progress): ModelResult {
   const t0 = performance.now();
   const g = req.grid;
   const n = req.values.length;
   const hole = req.hole && req.hole.length === n ? req.hole : null;
-  progress(1, 'Finding the direction of the grade');
-  const looked = !req.aniso && req.kind === 'grade' && hole ? findContinuity(req.xs, req.ys, req.zs, req.values, hole, req.maxDist, (f) => progress(1 + Math.round(f * 3), 'Finding the direction of the grade')) : null;
-  const aniso = req.aniso ?? (looked ? looked.aniso : { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 });
+  const aniso = req.aniso ?? { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 };
   const T = makeTransform(aniso);
   // Centre coordinates to keep precision
   const cx = g.ox + (g.nx * g.dx) / 2, cy = g.oy + (g.ny * g.dy) / 2, cz = g.oz + (g.nz * g.dz) / 2;
   const pts = new Float64Array(n * 3);
   for (let i = 0; i < n; i++) T(req.xs[i] - cx, req.ys[i] - cy, req.zs[i] - cz, pts, i * 3);
-  let vals = req.values;
-  if (req.kind === 'grade' && req.topCut !== null) {
-    vals = vals.slice();
-    for (let i = 0; i < n; i++) if (vals[i] > req.topCut) vals[i] = req.topCut;
-  }
+  const vals = req.values;
   progress(2, 'Indexing samples');
   const index = new SpatialIndex(pts);
   const within = reachOf(req, g), search = req.maxDist / Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor));
@@ -479,22 +511,12 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const out = new Float32Array(total);
   const q = new Float64Array(3);
   const ncat = req.categories.length;
-  const probs = req.kind === 'geology' ? new Float32Array(total * ncat) : null;
-  let vario: Variogram | null = null;
-  const useOK = req.kind === 'grade' && req.method === 'ok' && n >= 8;
-  if (useOK) {
-    progress(4, 'Fitting variogram');
-    vario = fitVariogram(pts, vals, Math.max(req.maxDist * 1.5, 50));
-  }
-  const kk = k + 1;
-  const A = new Float64Array(kk * kk), bvec = new Float64Array(kk);
-  const covTot = vario ? vario.nugget + vario.sill : 0;
-  const cov = (h: number) => (vario ? covTot - spherical(h, vario.nugget, vario.sill, vario.range) : 0);
+  const probs = new Float32Array(total * ncat);
   const pw = req.power;
   let lastPct = -1;
   // Short axes are stretched, so the fit must look farther to join holes along them. The square root does nearly all of it for a third of the time.
   const stretch = 1 / Math.sqrt(Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor)));
-  const smoothGeology = req.kind === 'geology' && req.geoMethod !== 'indicator' && hole !== null;
+  const smoothGeology = req.geoMethod !== 'indicator' && hole !== null;
   const len = req.len && req.len.length === n ? req.len : new Float32Array(n).fill(1);
   // Thin units are modelled as sheets, and laid over the smooth model of everything else.
   const sheets = smoothGeology ? findSheets(req.xs, req.ys, req.zs, vals, hole!, len, ncat, req.maxDist, Math.min(g.dx, g.dy, g.dz)) : [];
@@ -541,53 +563,19 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   for (let iz = 0; iz < g.nz; iz++) {
     const z = g.oz + iz * g.dz;
     const pct = loopFrom + Math.floor((iz / g.nz) * loopSpan);
-    if (pct !== lastPct) { progress(pct, req.kind === 'grade' ? (useOK ? 'Kriging blocks' : 'Estimating blocks (IDW)') : implicit ? 'Evaluating contact surfaces' : 'Classifying geology'); lastPct = pct; }
+    if (pct !== lastPct) { progress(pct, implicit ? 'Evaluating contact surfaces' : 'Classifying geology'); lastPct = pct; }
     for (let iy = 0; iy < g.ny; iy++) {
       const y = g.oy + iy * g.dy;
       for (let ix = 0; ix < g.nx; ix++) {
         const x = g.ox + ix * g.dx;
         const b = (iz * g.ny + iy) * g.nx + ix;
-        if (z > surfaceAt(req, ix, iy)) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
+        if (z > surfaceAt(req, ix, iy)) { out[b] = -1; continue; }
         T(x - cx, y - cy, z - cz, q, 0);
         const known = within[b] === 1;
         let f = !known ? 0 : implicit ? 1 : index.knn(q[0], q[1], q[2], k, Math.min(search, req.maxDist * 1.5), idx, d2, limit ? hole : null, limit);
         if (known && !implicit && f < 4 && search > req.maxDist * 1.5) f = index.knn(q[0], q[1], q[2], k, search, idx, d2, limit ? hole : null, limit); // few samples nearby: look farther
-        if (f === 0) { out[b] = req.kind === 'grade' ? NaN : -1; continue; }
-        if (req.kind === 'grade') {
-          let est = NaN;
-          if (useOK && f >= 3) {
-            const m = f + 1;
-            for (let i = 0; i < f; i++) {
-              const pi = idx[i] * 3;
-              for (let j = i; j < f; j++) {
-                const pj = idx[j] * 3;
-                const h = Math.sqrt((pts[pi] - pts[pj]) ** 2 + (pts[pi + 1] - pts[pj + 1]) ** 2 + (pts[pi + 2] - pts[pj + 2]) ** 2);
-                const c = i === j ? covTot : cov(h);
-                A[i * m + j] = c; A[j * m + i] = c;
-              }
-              A[i * m + f] = 1; A[f * m + i] = 1;
-              bvec[i] = cov(Math.sqrt(d2[i]));
-            }
-            A[f * m + f] = 0; bvec[f] = 1;
-            if (solve(A, bvec, m)) {
-              est = 0;
-              for (let i = 0; i < f; i++) est += bvec[i] * vals[idx[i]];
-              // Guard against wild extrapolation from negative weights
-              let lo = Infinity, hi = -Infinity;
-              for (let i = 0; i < f; i++) { const v = vals[idx[i]]; if (v < lo) lo = v; if (v > hi) hi = v; }
-              if (est < lo) est = lo; if (est > hi) est = hi;
-            }
-          }
-          if (Number.isNaN(est)) {
-            if (d2[0] < 1e-9) est = vals[idx[0]];
-            else {
-              let ws = 0, vs = 0;
-              for (let i = 0; i < f; i++) { const w = 1 / Math.pow(d2[i], pw / 2); ws += w; vs += w * vals[idx[i]]; }
-              est = vs / ws;
-            }
-          }
-          out[b] = est;
-        } else if (implicit) {
+        if (f === 0) { out[b] = -1; continue; }
+        if (implicit) {
           const pb = b * ncat;
           latticeAt(ix, iy, iz, sdv);
           if (sheets.length) {
@@ -601,7 +589,7 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
             if (on >= 0) bySheet![b] = on + 1;
           }
           let best = 0, bp = -Infinity;
-          for (let c = 0; c < ncat; c++) { probs![pb + c] = sdv[c]; if (sdv[c] > bp) { bp = sdv[c]; best = c; } }
+          for (let c = 0; c < ncat; c++) { probs[pb + c] = sdv[c]; if (sdv[c] > bp) { bp = sdv[c]; best = c; } }
           out[b] = best;
         } else {
           const pb = b * ncat;
@@ -609,10 +597,10 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
           for (let i = 0; i < f; i++) {
             const w = len[idx[i]] / (Math.pow(d2[i], pw / 2) + 1e-6);
             ws += w;
-            probs![pb + (vals[idx[i]] | 0)] += w;
+            probs[pb + (vals[idx[i]] | 0)] += w;
           }
           let best = 0, bp = -1;
-          for (let c = 0; c < ncat; c++) { probs![pb + c] /= ws; if (probs![pb + c] > bp) { bp = probs![pb + c]; best = c; } }
+          for (let c = 0; c < ncat; c++) { probs[pb + c] /= ws; if (probs[pb + c] > bp) { bp = probs[pb + c]; best = c; } }
           out[b] = best;
         }
       }
@@ -622,14 +610,7 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const meshes: MeshData[] = [];
   const proportions: number[] = [];
   const field = new Float32Array(total);
-  if (req.kind === 'grade') {
-    req.isoLevels.forEach((lvl, li) => {
-      progress(86 + Math.floor((li / Math.max(1, req.isoLevels.length)) * 12), `Building ${lvl} shell`);
-      for (let i = 0; i < total; i++) { const v = out[i]; field[i] = Number.isNaN(v) ? -Infinity : v - lvl; }
-      const m = surfaceNets(field, g, req.smooth);
-      meshes.push({ label: String(lvl), ...m });
-    });
-  } else {
+  {
     let valid = 0;
     const counts = new Float64Array(ncat);
     for (let i = 0; i < total; i++) if (out[i] >= 0) { valid++; counts[out[i]]++; }
@@ -645,24 +626,21 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
         if (out[i] < 0) { field[i] = -Infinity; continue; }
         if (solid && bySheet![i] === own + 1) { field[i] = -1e-3; continue; } // already in the sheet's own solid
         const pb = i * ncat;
-        let other = ncat > 1 ? -Infinity : probs![pb + c] - 1; // signed distances can all be below zero
-        for (let o = 0; o < ncat; o++) if (o !== c && probs![pb + o] > other) other = probs![pb + o];
-        field[i] = probs![pb + c] - other;
+        let other = ncat > 1 ? -Infinity : probs[pb + c] - 1; // signed distances can all be below zero
+        for (let o = 0; o < ncat; o++) if (o !== c && probs[pb + o] > other) other = probs[pb + o];
+        field[i] = probs[pb + c] - other;
       }
       const m = surfaceNets(field, g, req.smooth);
       meshes.push({ label: req.categories[c], ...(solid ? { thin: true, ...join(m, solid) } : m) });
     }
   }
   const notes: string[] = [];
-  if (looked?.unsure) notes.push('The holes do not show clearly in which direction the grade carries on. If you know the dip of the ore, type it in under Advanced settings and build again.');
   const size = Math.max(g.dx, g.dy, g.dz), fewer = sheets.filter((s) => s.thickness < size).map((s) => `${req.categories[s.unit]} (about ${s.thickness.toFixed(1)} m)`);
   if (fewer.length) notes.push(`Thinner than the ${Math.round(size * 100) / 100} m blocks: ${fewer.join(', ')}. The solid is right, but volumes and tonnes counted from the blocks are rough. Use smaller blocks for those.`);
-  if (req.kind === 'geology') {
-    const logged = new Set(vals), gone = req.categories.filter((_, c) => logged.has(c) && !out.includes(c) && !sheets.some((s) => s.unit === c));
-    if (gone.length) notes.push(`Logged, but too thin or too scattered to show in this model: ${gone.join(', ')}.`);
-  }
+  const logged = new Set(vals), gone = req.categories.filter((_, c) => logged.has(c) && !out.includes(c) && !sheets.some((s) => s.unit === c));
+  if (gone.length) notes.push(`Logged, but too thin or too scattered to show in this model: ${gone.join(', ')}.`);
   progress(100, 'Done');
-  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions, aniso, ...(notes.length ? { notes } : {}) };
+  return { kind: req.kind, grid: g, values: out, meshes, variogram: null, elapsedMs: performance.now() - t0, categories: req.categories, proportions, aniso, ...(notes.length ? { notes } : {}) };
 }
 
 function join(a: Omit<MeshData, 'label'>, b: Omit<MeshData, 'label'>): Omit<MeshData, 'label'> {

@@ -155,6 +155,7 @@ const modelLook = (p: Parameters<typeof three.modelLook>[0]) => { three.modelLoo
 const addData = (layer: string | null = null) => { state.into = layer; openImport(undefined, false, !!layer); };
 // Each tab is one kind of work, and each tool has one home. Query also measures solids, so it is in Solids too.
 /** Everything in one block model. */
+const modelCheck = { ...dataTool('check', 'Check model', 'Compare a model with its samples: averages along each direction, and every hole predicted from the others.', 'agree'), off: () => (state.builtModels().length ? null : 'Open or build a block model first.') };
 const volumes = { ...dataTool('models', 'Volumes', 'Volume and grade of every material and rock type in one model, for a bench or for all of them.', 'table'), off: () => (state.builtModels().length ? null : 'Open or build a block model first.') };
 const ribbon = new Ribbon([
   { id: 'project', label: 'Project', groups: [
@@ -255,6 +256,7 @@ const ribbon = new Ribbon([
       { id: 'blocks', label: 'Open model', what: 'Open a block model saved as .csv, with all its data. Leapfrog, Datamine, Surpac and Vulcan can all save one.', icon: 'reserve', run: () => { state.into = null; void openBlockImport(); } },
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
       volumes,
+      modelCheck,
     ] },
     { label: 'By level', tools: [
       { id: 'averages', label: 'Bench averages', what: 'The weighted average of every grade, and the main material, on each flitch or bench. From drill holes or a block model.', icon: 'benches', run: toggleTool('averages'), on: toolLit('averages'), off: noAverages },

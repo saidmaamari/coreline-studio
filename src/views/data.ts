@@ -13,10 +13,11 @@ import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
 import { renderStructures } from './structures';
 import { renderModelReport } from './modelReport';
+import { renderModelCheck } from './modelCheck';
 import { openCalcField } from '../ui/calcField';
 import { recomputeFormulas } from '../core/formula';
 
-export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc';
+export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check';
 
 interface Grid {
   headers: string[];
@@ -34,6 +35,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
   { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
+  { key: 'check', label: 'Model check', sub: 'Does a model agree with the samples it was built from?' },
 ];
 
 export class DataView {
@@ -62,7 +64,7 @@ export class DataView {
       if (!p || !(this.active === 'collars' || this.active === 'surveys' || this.active === 'issues' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
     for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
     state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
-    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if (this.section === 'models' && this.el.offsetParent) this.render(); });
+    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check')) && this.el.offsetParent) this.render(); });
   }
 
   /** Set by the shell. */
@@ -99,8 +101,9 @@ export class DataView {
         this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', this.editing) : null),
       h('div', { class: 'section-sub' }, cur.sub),
     );
-    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' ? null : state.scope();
+    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' || this.section === 'check' ? null : state.scope();
     if (sc) this.top.append(h('div', { class: 'scope-note' }, h('span', null, `Showing ${sc.area.name} only${hasDepth(sc.area) ? `, RL ${r2(sc.area.lo)} to ${r2(sc.area.hi)} m` : ''}. ${this.section === 'data' ? 'Collars and surveys of the holes that pass through it, and the samples and logging inside it.' : this.section === 'analysis' ? 'Only samples inside it are counted.' : 'Runs whose middle is inside it.'}`), h('button', { class: 'btn link', onclick: () => state.setInArea(null) }, 'Show all data')));
+    if (this.section === 'check') { this.body.append(renderModelCheck({ redraw: () => { if (this.section === 'check') this.render(); }, ...this.models })); return; }
     if (this.section === 'models') { this.body.append(renderModelReport({ redraw: () => this.render(), ...this.models })); return; }
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();

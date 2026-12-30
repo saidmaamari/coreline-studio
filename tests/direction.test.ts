@@ -1,6 +1,8 @@
 // The direction of the grade, on made-up drilling where the right answer is known.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runModel, type ModelRequest } from '../src/model/engine';
+
+vi.setConfig({ testTimeout: 20_000 }); // each search takes a few seconds, more when other tests run beside it
 
 const random = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
 type Body = (x: number, y: number, z: number) => boolean;

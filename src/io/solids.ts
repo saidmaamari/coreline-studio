@@ -81,6 +81,29 @@ function columns(t: Float64Array, g: { ox: number; oy: number; dx: number; dy: n
   for (const [k, z] of hits) each(k, z.sort((p, q) => p - q));
 }
 
+/** Says for any point whether it is inside a closed solid. Faces are sorted by place first, so many points are quick. */
+export function insideOf(s: Solid): (x: number, y: number, z: number) => boolean {
+  const t = s.tris, [x0, y0, z0, x1, y1, z1] = s.box, n = Math.max(1, Math.min(200, Math.ceil(Math.sqrt(t.length / 18)))), dx = (x1 - x0) / n || 1, dy = (y1 - y0) / n || 1, cells: number[][] = Array.from({ length: n * n }, () => []);
+  const at = (v: number, o: number, d: number) => Math.max(0, Math.min(n - 1, Math.floor((v - o) / d)));
+  for (let i = 0; i < t.length; i += 9) {
+    const a = at(Math.min(t[i], t[i + 3], t[i + 6]), x0, dx), b = at(Math.max(t[i], t[i + 3], t[i + 6]), x0, dx), c = at(Math.min(t[i + 1], t[i + 4], t[i + 7]), y0, dy), d = at(Math.max(t[i + 1], t[i + 4], t[i + 7]), y0, dy);
+    for (let j = c; j <= d; j++) for (let k = a; k <= b; k++) cells[j * n + k].push(i);
+  }
+  const ex = dx * 1.234e-6, ey = dy * 2.345e-6; // a hair off, so no line runs exactly along an edge
+  return (px, py, z) => {
+    if (px < x0 || px > x1 || py < y0 || py > y1 || z < z0 || z > z1) return false;
+    const x = px + ex, y = py + ey;
+    let above = 0;
+    for (const i of cells[at(py, y0, dy) * n + at(px, x0, dx)]) {
+      const ax = t[i], ay = t[i + 1], bx = t[i + 3], by = t[i + 4], cx = t[i + 6], cy = t[i + 7], area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+      if (Math.abs(area) < 1e-12) continue; // upright face
+      const u = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / area, w = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / area;
+      if (u >= 0 && w >= 0 && u + w <= 1 && t[i + 2] + u * (t[i + 5] - t[i + 2]) + w * (t[i + 8] - t[i + 2]) > z) above++;
+    }
+    return above % 2 === 1;
+  };
+}
+
 /** Blocks around solids, on whole multiples of the block size. */
 export function gridAround(s: Solid[], size: number): GridDef {
   const lo = [0, 1, 2].map((d) => Math.floor(Math.min(...s.map((q) => q.box[d])) / size) * size), hi = [0, 1, 2].map((d) => Math.ceil(Math.max(...s.map((q) => q.box[d + 3])) / size) * size);

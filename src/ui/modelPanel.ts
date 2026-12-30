@@ -1,78 +1,28 @@
-import { cssVar } from './theme';
 import { defaultCategoryColor, rampColor, rgbToHex } from '../core/color';
-import { compositeCategorical, compositeNumeric } from '../core/intervals';
-import { positionAt } from '../core/desurvey';
-import { autoAnisotropy, type Aniso, type GridDef, type ModelRequest, type ModelResult } from '../model/engine';
+import { autoAnisotropy, type Aniso, type GridDef } from '../model/engine';
+import { fitOf } from '../model/grade';
+import { closedIn } from '../io/solids';
+import { groundOver, kindOf, METHOD, signOf, partsOf, requestFor, samplesOf, uses, type Inside, type Plan, type Samples, type Settings } from './modelRequest';
+import { variogramChart } from './variogram';
 import { runModelAsync } from '../model/client';
 import { removeTarget } from './remove';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
-import { blockCentre, fromGrid, toGrid } from '../core/grid';
+import { fromGrid, toGrid } from '../core/grid';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
 import { tickList } from './menu';
 import { int, r2 } from '../measure';
 import { classSolids, codeSolids } from '../views/shells';
 
-type Res = 'draft' | 'standard' | 'fine';
-const TARGET: Record<Res, number> = { draft: 100000, standard: 400000, fine: 1400000 };
-type Kind = 'grade' | 'geology';
-
-/** How one column is estimated. */
-interface Settings {
-  method: 'ok' | 'idw';
-  composite: number;
-  neighbours: number;
-  /** Most samples from one hole. */
-  perHole?: number;
-  maxDist: number;
-  power: number;
-  aniso: Aniso;
-  anisoSet: boolean;
-  topCut: boolean;
-  smooth: number;
-  /** Geology: smooth implicit surfaces (default) or the classic indicator model. */
-  geoMethod?: 'implicit' | 'indicator';
-  /** Geology implicit: 1 tight .. 5 very smooth. */
-  contactSmooth?: number;
-  composites: number; // filled after a build
-  /** Raised when the defaults change, so older settings can follow. */
-  v?: number;
-  /** What the last build used, to skip a column that has not changed. */
-  made?: string;
-}
-
-/** A whole model: which columns it holds and the blocks they share. */
-interface Plan {
-  fields: string[];
-  res: Res;
-  /** 'auto' = size from Resolution; 'match' = exactly the blocks of the imported model; 'size' = blockSize metres. */
-  blocks: 'auto' | 'match' | 'size';
-  blockSize: number;
-  /** Model whose blocks are copied when blocks is 'match'. */
-  like?: string;
-  /** Dataset of holes that is used, or 'all'. */
-  team: string;
-  /** Only use holes whose name starts with this (empty = all). */
-  holePrefix: string;
-  per: Record<string, Settings>;
-}
-
-const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
-
+const TARGET: Record<Plan['res'], number> = { draft: 100000, standard: 400000, fine: 1400000 };
 /** Fewer samples than this cannot carry a model. */
 const LEAST = 5;
-/** Way of estimating. Models built with an older one say so. */
-const METHOD = 'v4';
-
-/** One number that changes when any of the values, their places or their order do. */
-function fingerprint(...lists: ArrayLike<number>[]): number {
-  let k = 7;
-  for (const l of lists) for (let i = 0; i < l.length; i++) k = (k * 31 + Math.round((l[i] || 0) * 1e4)) % 4294967291;
-  return k;
-}
+/** Sides of a block when the user sets them: east, north, height. */
+const sizeOf = (p: Plan): [number, number, number] => [p.blockSize, p.blockY ?? p.blockSize, p.blockZ ?? p.blockSize].map((v) => Math.max(0.25, v)) as [number, number, number];
+const blockText = (g: GridDef) => (g.dx === g.dy && g.dy === g.dz ? String(r2(g.dx)) : [g.dx, g.dy, g.dz].map(r2).join(' × '));
 
 export class ModelPanel {
   readonly el: HTMLElement;
@@ -81,6 +31,8 @@ export class ModelPanel {
   private open: string | null = null;
   /** Column whose settings and results are shown. */
   private cur: string | null = null;
+  /** Part whose variogram is shown. */
+  private part = '';
   private advOpen = false;
   private running: { id: string; cancel: () => void } | null = null;
   private progress: { id: string; pct: number; msg: string } | null = null;
@@ -155,12 +107,11 @@ export class ModelPanel {
       s.perHole ??= d.perHole;
     }
     if ((s.v ?? 1) < 3) { // rock codes used to be composited to the usual logged length, which wiped out thin units
-      if (this.kindOf(ref) === 'geology' && s.composite === Math.max(1, Math.round(this.usualLength(ref, p.team)))) s.composite = this.defaults(ref, p.team).composite;
+      if (kindOf(ref) === 'geology' && s.composite === Math.max(1, Math.round(this.usualLength(ref, p.team)))) s.composite = this.defaults(ref, p.team).composite;
       s.v = 3;
     }
     return s;
   }
-  private kindOf(ref: string): Kind { return state.field(ref)?.kind === 'categorical' ? 'geology' : 'grade'; }
 
   /** Median length of the intervals of a column. */
   private usualLength(ref: string, team: Plan['team']): number {
@@ -174,7 +125,7 @@ export class ModelPanel {
     const med = Math.max(1, Math.round(this.usualLength(ref, team)));
     return {
       method: 'ok',
-      composite: this.kindOf(ref) === 'geology' ? Math.min(2, med) : med, // logged units can be long, but the thin ones between them must survive
+      composite: kindOf(ref) === 'geology' ? Math.min(2, med) : med, // logged units can be long, but the thin ones between them must survive
       v: 3,
       neighbours: 12,
       perHole: 3,
@@ -220,13 +171,12 @@ export class ModelPanel {
     el.append(this.form(m, built));
   }
 
-  private uses(p: Plan, holeId: string): boolean { return (p.team === 'all' || state.setOf(holeId) === p.team) && (!p.holePrefix || holeId.startsWith(p.holePrefix)); }
 
   /** Samples behind a column, in the holes this model uses. */
   private count(ref: string, p: Plan): number {
     const f = state.field(ref);
     let n = 0;
-    for (const r of f?.table.rows ?? []) { const v = r.values[f!.column]; if (v !== null && v !== undefined && v !== '' && this.uses(p, r.holeId)) n++; }
+    for (const r of f?.table.rows ?? []) { const v = r.values[f!.column]; if (v !== null && v !== undefined && v !== '' && uses(p, r.holeId)) n++; }
     return n;
   }
 
@@ -252,6 +202,7 @@ export class ModelPanel {
     });
     const names = () => [...on].map((f) => state.field(f)?.column ?? '').join(', ');
     const pick = tickList([{ label: 'Grades', items: items('numeric') }, { label: 'Rock codes', items: items('categorical') }], on, () => names() || 'Choose from your drill data', () => {
+      for (const f of [...on]) { const by = p.per[f]?.inside; if (by?.by === 'rock' && !on.has(by.ref) && state.field(by.ref)) { on.add(by.ref); toast(`${columnOf(by.ref)} stays in, because ${columnOf(f)} is kept inside it`, 'info', 5000); } }
       p.fields = state.fields().map((f) => f.ref).filter((f) => on.has(f));
       if (!this.cur || !on.has(this.cur)) this.cur = p.fields[0] ?? null;
       if (!isDraft) state.touch();
@@ -265,8 +216,12 @@ export class ModelPanel {
       { value: 'auto', label: 'Automatic size' }, { value: 'size', label: 'My own size' },
       ...files.map((q) => { const g = q.result!.grid; return { value: `=${q.id}`, label: `Same as ${q.name} (${[g.dx, g.dy, g.dz].map(r2).join(' × ')} m)` }; }),
     ], how === 'match' ? `=${imp!.id}` : how, (v) => { if (v[0] === '=') { p.blocks = 'match'; p.like = v.slice(1); } else p.blocks = v as Plan['blocks']; rerender(); })));
-    if (how === 'size') wrap.append(field('Block size, m', numInput(p.blockSize, (v) => { if (v > 0) p.blockSize = v; })));
-    if (how === 'auto') wrap.append(field('Detail', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], p.res, (v) => { p.res = v as Res; })));
+    if (how === 'size') {
+      const [x, y, z] = sizeOf(p), side = (label: string, v: number, set: (v: number) => void) => field(label, numInput(v, (q) => { if (q > 0) set(q); rerender(); }, { min: '0.25' }));
+      wrap.append(h('div', { class: 'field-label' }, 'Block size, m'), h('div', { class: 'row3' },
+        side('East', x, (v) => { p.blockY ??= y; p.blockZ ??= z; p.blockSize = v; }), side('North', y, (v) => { p.blockY = v; p.blockZ ??= z; }), side('Height', z, (v) => { p.blockZ = v; p.blockY ??= y; })));
+    }
+    if (how === 'auto') wrap.append(field('Detail', select([{ value: 'draft', label: 'Draft (fast)' }, { value: 'standard', label: 'Standard' }, { value: 'fine', label: 'Fine (slower)' }], p.res, (v) => { p.res = v as Plan['res']; })));
     const sets = state.holeSets.filter((q) => state.setCount(q.id));
     if (sets.length > 1) holes.append(field('Holes used', select([{ value: 'all', label: 'All holes together' }, ...sets.map((q) => ({ value: q.id, label: `${q.name} (${state.setCount(q.id)})` }))], p.team, (v) => { p.team = v as Plan['team']; p.per = {}; p.fields = p.fields.filter((f) => this.count(f, p) >= LEAST); rerender(); })));
     const pre = h('input', { type: 'text', value: p.holePrefix, placeholder: 'All of them' });
@@ -300,9 +255,9 @@ export class ModelPanel {
 
   /** Classes, estimator and search for one column. */
   private columnSettings(m: ModelEntry, p: Plan, ref: string): HTMLElement {
-    const s = this.per(p, ref), kind = this.kindOf(ref), wrap = h('div', { class: 'form-card' });
+    const s = this.per(p, ref), kind = kindOf(ref), wrap = h('div', { class: 'form-card' });
     if (p.fields.length > 1) wrap.append(field('Settings for', select(p.fields.map((f) => ({ value: f, label: state.field(f)?.label ?? '' })), ref, (v) => { this.cur = v; if (m.attrs.some((a) => a.meta.field === v) && state.activeModel() === m) state.setAttr(m.id, v); this.render(); })));
-    if (kind === 'grade') wrap.append(this.gradeColours(ref));
+    if (kind === 'grade') wrap.append(this.gradeColours(ref), this.insideOf(p, s));
     else wrap.append(this.unitColours(ref));
 
     // Advanced
@@ -328,28 +283,52 @@ export class ModelPanel {
       field('Max reach (m)', numInput(s.maxDist, (v) => { s.maxDist = Math.max(1, v); }), 'How far from holes to model'),
     );
     if (kind === 'grade') adv.append(field('Most samples from one hole', numInput(s.perHole ?? 3, (v) => { s.perHole = Math.round(Math.max(1, Math.min(48, v))); }), 'Keeps one hole from deciding a block alone'));
-    const an = s.aniso, says = an.ratioMinor === 1 && an.ratioSemi === 1 ? 'same in every direction' : `azimuth ${an.azimuth}°, plunge ${an.plunge}°, tilt ${an.tilt}°, shape 1 : ${an.ratioSemi} : ${an.ratioMinor}`;
+    const an = s.aniso, says = an.ratioMinor === 1 && an.ratioSemi === 1 ? 'same in every direction' : `azimuth ${an.azimuth}°, plunge ${an.plunge}°, tilt ${an.tilt}°, shape 1 : ${r2(an.ratioSemi)} : ${r2(an.ratioMinor)}`;
     adv.append(
-      h('div', { class: 'field-label', style: 'margin-top:8px' }, s.anisoSet ? `Direction set by you: ${says}` : s.made ? `Direction found from your holes: ${says}` : 'Direction: found from your holes when you build'),
+      h('div', { class: 'field-label', style: 'margin-top:8px' }, s.anisoSet ? `Direction set by you: ${says}` : s.made ? `Direction found from your holes${partsOf(s) ? ', in the part with the most samples' : ''}: ${says}` : 'Direction: found from your holes when you build'),
       h('div', { class: 'row3' },
         field('Azimuth', numInput(an.azimuth, (v) => { an.azimuth = v; s.anisoSet = true; })),
         field('Plunge', numInput(an.plunge, (v) => { an.plunge = v; s.anisoSet = true; })),
         field('Tilt', numInput(an.tilt, (v) => { an.tilt = v; s.anisoSet = true; })),
       ),
       h('div', { class: 'row2' },
-        field('Semi / major', numInput(an.ratioSemi, (v) => { an.ratioSemi = Math.max(0.05, Math.min(1, v)); s.anisoSet = true; })),
-        field('Minor / major', numInput(an.ratioMinor, (v) => { an.ratioMinor = Math.max(0.02, Math.min(1, v)); s.anisoSet = true; })),
+        field('Semi / major', numInput(+an.ratioSemi.toFixed(3), (v) => { an.ratioSemi = Math.max(0.05, Math.min(1, v)); s.anisoSet = true; })),
+        field('Minor / major', numInput(+an.ratioMinor.toFixed(3), (v) => { an.ratioMinor = Math.max(0.02, Math.min(1, v)); s.anisoSet = true; })),
       ),
       s.anisoSet ? h('button', { class: 'btn small', onclick: () => { s.anisoSet = false; this.advOpen = true; this.render(); } }, 'Find the direction from the holes instead') : h('span', { class: 'hint' }, kind === 'grade' ? 'Each hole is predicted from its neighbours, and the direction that predicts best is used.' : 'Taken from the shape of the logged units.'),
     );
     if (kind === 'grade') {
-      const tc = h('input', { type: 'checkbox', checked: s.topCut });
-      tc.addEventListener('change', () => { s.topCut = tc.checked; });
-      adv.append(h('label', { class: 'inline' }, tc, 'Top-cut at P99.5'));
+      const how = !s.topCut ? 'none' : s.topCutAt === undefined ? 'auto' : 'own', sort = () => Array.from(samplesOf(ref, s.composite, p, s).vals).sort((a, b) => a - b);
+      adv.append(field('Top cut', select([{ value: 'auto', label: 'Automatic: the highest 0.5% of samples' }, { value: 'own', label: 'My own value' }, { value: 'none', label: 'No top cut' }], how, (v) => {
+        s.topCut = v !== 'none'; delete s.topCutAt;
+        if (v === 'own') { const sorted = sort(); s.topCutAt = Number((sorted[Math.floor(sorted.length * 0.995)] ?? 1).toPrecision(3)); }
+        this.advOpen = true; this.render();
+      }), 'Very high samples are lowered to this value, so one of them cannot make a large area look rich.'));
+      if (how === 'own') { const sorted = sort(), n = sorted.filter((v) => v > s.topCutAt!).length; adv.append(field(`Cut at${state.field(ref)?.unit ? `, ${state.field(ref)!.unit}` : ''}`, numInput(s.topCutAt!, (v) => { if (v > 0) s.topCutAt = v; this.advOpen = true; this.render(); }), `${n} of ${sorted.length.toLocaleString('en-US')} composites are above it. The highest is ${fmt(sorted[sorted.length - 1] ?? 0, 3)}.`)); }
     }
     wrap.append(adv);
 
     return wrap;
+  }
+
+  /** Keep the grade inside rock types or solids. */
+  private insideOf(p: Plan, s: Settings): HTMLElement {
+    const box = h('div', { class: 'inside-box' }), rocks = state.fields().filter((f) => f.kind === 'categorical' && this.count(f.ref, p) >= LEAST), solids = state.mapLayers.filter((l) => l.kind === 'lines' && closedIn(l).length);
+    if (!rocks.length && !solids.length) return box;
+    const parts = partsOf(s), now = parts ? `${parts.by.by}:${parts.by.ref}` : '';
+    box.append(field('Keep grade inside', select([{ value: '', label: 'No limit, use all samples together' }, ...rocks.map((f) => ({ value: `rock:${f.ref}`, label: `Each type of ${f.label}, on its own` })), ...solids.map((l) => ({ value: `solid:${l.id}`, label: `Solids in ${l.name}` }))], now, (v) => {
+      const i = v.indexOf(':');
+      if (!v) delete s.inside; else s.inside = { by: v.slice(0, i) as Inside['by'], ref: v.slice(i + 1), soft: 0 };
+      if (s.inside?.by === 'rock' && !p.fields.includes(s.inside.ref)) p.fields = state.fields().map((f) => f.ref).filter((f) => f === s.inside!.ref || p.fields.includes(f));
+      this.render();
+    })));
+    if (!parts) return box;
+    const on = new Set(parts.chosen), rock = parts.by.by === 'rock';
+    box.append(h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Give a grade to'), tickList([{ label: parts.what, items: parts.names.map((n) => ({ value: n, label: n })) }], on, () => (on.size === parts.names.length ? 'All of them' : [...on].join(', ') || 'Choose at least one'), () => { s.inside!.names = parts.names.filter((n) => on.has(n)); }),
+      h('span', { class: 'hint' }, rock ? `The blocks of a type that is not ticked stay empty. ${columnOf(parts.by.ref)} is built in the same model.` : 'Blocks outside what is ticked stay empty.')));
+    box.append(field('At the contact', select([{ value: 'hard', label: 'Hard: only samples from the same side' }, { value: 'soft', label: 'Soft: also samples just across it' }], parts.by.soft > 0 ? 'soft' : 'hard', (v) => { s.inside!.soft = v === 'soft' ? Math.max(1, Math.round(s.composite * 2)) : 0; this.render(); })));
+    if (parts.by.soft > 0) box.append(field('How far across, m', numInput(parts.by.soft, (v) => { if (v > 0) s.inside!.soft = v; })));
+    return box;
   }
 
   private updateProgress() {
@@ -370,40 +349,15 @@ export class ModelPanel {
   }
 
   // ---------- Modelling ----------
-  private samples(ref: string, comp: number, kind: 'numeric' | 'categorical', p: Plan) {
-    const f = state.field(ref)!;
-    const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [], ls: number[] = [];
-    let holeNo = 0;
-    const met = new Set(kind === 'categorical' ? f.table.rows.map((r) => String(r.values[f.column] ?? '')) : []);
-    const cats = kind === 'categorical' ? state.categories(ref).filter((c) => met.has(c)) : []; // only codes that were logged
-    const ci = new Map(cats.map((c, i) => [c, i]));
-    for (const c of state.project!.collars) {
-      if (!this.uses(p, c.holeId)) continue;
-      const path = state.paths.get(c.holeId);
-      if (!path) continue;
-      const rows = state.rowsFor(ref, c.holeId);
-      if (!rows.length) continue;
-      const comps = kind === 'numeric' ? compositeNumeric(rows, f.column, comp) : compositeCategorical(rows, f.column, comp);
-      holeNo++;
-      for (const cp of comps) {
-        const p = positionAt(path, (cp.from + cp.to) / 2);
-        const v = kind === 'numeric' ? (cp.value as number) : ci.get(cp.value as string);
-        if (v === undefined || !Number.isFinite(v)) continue;
-        xs.push(p.x); ys.push(p.y); zs.push(p.z); vs.push(v); hs.push(holeNo); ls.push(cp.to - cp.from);
-      }
-    }
-    return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs), len: Float32Array.from(ls) };
-  }
-
   /** Direction from the shape of the logged units (geology), or of the richest samples (earlier grade models). */
   private shape(ref: string, s: Settings, p: Plan): Aniso {
-    const geo = this.kindOf(ref) === 'geology', smp = this.samples(ref, s.composite, geo ? 'categorical' : 'numeric', p);
+    const geo = kindOf(ref) === 'geology', smp = samplesOf(ref, s.composite, p);
     const w = geo ? Float32Array.from(smp.vals, (v) => (v === 0 ? 0 : 1)) : smp.vals; // all units but the commonest are the signal
     return autoAnisotropy(smp.xs, smp.ys, smp.zs, w, Math.max(5, state.holeSpacing(p.team === 'all' ? undefined : p.team) * 0.5));
   }
 
   /** The one block grid every column of the model is estimated on. */
-  private gridFor(p: Plan, all: { smp: ReturnType<ModelPanel['samples']>; s: Settings }[]): GridDef | string {
+  private gridFor(p: Plan, all: { smp: Samples; s: Settings }[]): GridDef | string {
     const imp = p.blocks === 'match' ? this.blocksFrom(p) : null, ref = imp?.result?.grid;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, reach = -Infinity;
     for (const { smp, s } of all) {
@@ -431,12 +385,13 @@ export class ModelPanel {
       const [x, y] = fromGrid(ref, ox, oy);
       grid = { ox: x, oy: y, oz, nx, ny, nz, dx: ref.dx, dy: ref.dy, dz: ref.dz, ...(ref.rot ? { rot: ref.rot } : {}) };
     } else {
-      const own = p.blocks === 'size' ? Math.max(0.25, p.blockSize) : 0;
-      const size = own || Math.max(0.5, Math.ceil(2 * Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res])) / 2); // to the next half metre
+      const own = p.blocks === 'size' ? sizeOf(p) : null;
+      const even = Math.max(0.5, Math.ceil(2 * Math.cbrt(((maxX - minX) * (maxY - minY) * (maxZ - minZ)) / TARGET[p.res])) / 2); // to the next half metre
+      const [dx, dy, dz] = own ?? [even, even, even];
       // Blocks start on whole multiples of their size, so benches and blocks line up.
-      const snap = (v: number) => Math.floor(v / size) * size;
-      const x0 = snap(minX), y0 = snap(minY), z0 = snap(minZ);
-      grid = { ox: x0 + size / 2, oy: y0 + size / 2, oz: z0 + size / 2, nx: Math.max(2, Math.ceil((maxX - x0) / size)), ny: Math.max(2, Math.ceil((maxY - y0) / size)), nz: Math.max(2, Math.ceil((maxZ - z0) / size)), dx: size, dy: size, dz: size };
+      const snap = (v: number, d: number) => Math.floor(v / d) * d, count = (lo: number, hi: number, d: number) => Math.max(2, Math.ceil((hi - lo) / d - 1e-9));
+      const x0 = snap(minX, dx), y0 = snap(minY, dy), z0 = snap(minZ, dz);
+      grid = { ox: x0 + dx / 2, oy: y0 + dy / 2, oz: z0 + dz / 2, nx: count(x0, maxX, dx), ny: count(y0, maxY, dy), nz: count(z0, maxZ, dz), dx, dy, dz };
     }
     const n = grid.nx * grid.ny * grid.nz;
     return n > 3_000_000 ? `${(n / 1e6).toFixed(1)} million blocks is too many here. Use a larger block size.` : grid;
@@ -446,36 +401,30 @@ export class ModelPanel {
     const p = this.plan(m);
     if (!state.project || !p.fields.length) return;
     if (this.running) this.cancelRun();
-    const all: { ref: string; f: FieldInfo; s: Settings; kind: Kind; smp: ReturnType<ModelPanel['samples']> }[] = [];
-    for (const ref of p.fields) {
-      const f = state.field(ref)!, s = this.per(p, ref), kind = this.kindOf(ref);
-      const smp = this.samples(ref, s.composite, kind === 'grade' ? 'numeric' : 'categorical', p);
+    const all: { ref: string; f: FieldInfo; s: Settings; kind: 'grade' | 'geology'; smp: Samples }[] = [];
+    // Rock types come first: a grade kept inside them needs their blocks.
+    for (const ref of [...p.fields].sort((a, b) => Number(kindOf(a) === 'grade') - Number(kindOf(b) === 'grade'))) {
+      const f = state.field(ref)!, s = this.per(p, ref), kind = kindOf(ref);
+      const smp = samplesOf(ref, s.composite, p, s), parts = kind === 'grade' ? partsOf(s) : null;
       if (smp.vals.length < LEAST) { toast(`Not enough ${f.label} samples${p.holePrefix ? ` in holes that start with "${p.holePrefix}"` : ''}. Untick it, or use more holes.`, 'error', 6000); return; }
+      if (kind === 'grade' && s.inside && !parts) { toast(`What ${f.label} was kept inside is no longer in this project. Choose again under "Keep grade inside".`, 'error', 7000); this.cur = ref; this.render(); return; }
+      if (parts && !parts.chosen.length) { toast(`Tick at least one part under "Give a grade to" for ${f.label}.`, 'error', 6000); this.cur = ref; this.render(); return; }
       if (!s.anisoSet && kind === 'geology') s.aniso = this.shape(ref, s, p);
       all.push({ ref, f, s, kind, smp });
     }
     const grid = this.gridFor(p, all);
     if (typeof grid === 'string') { toast(grid, 'error', 7000); return; }
-    const { nx, ny, nz } = grid, surface = new Float32Array(nx * ny);
-    for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) surface[iy * nx + ix] = state.topoAt(...blockCentre(grid, ix, iy));
+    const { nx, ny, nz } = grid, surface = groundOver(grid);
     const made: ModelAttr[] = [], t0 = performance.now();
     try {
       for (const [n, { ref, f, s, kind, smp }] of all.entries()) {
-        const { composites: _c, made: _m, aniso, ...how } = s;
-        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, fingerprint(smp.vals, smp.xs, smp.ys, smp.zs, smp.hole, smp.len, surface)]), had = m.attrs.find((a) => a.meta.field === ref);
+        const by = kind === 'grade' ? partsOf(s)?.by : undefined, rock = by?.by === 'rock' ? made.find((a) => a.meta.field === by.ref)?.result ?? null : null;
+        const req = requestFor(ref, s, smp, grid, surface.slice(), rock);
+        const sign = signOf(s, req), had = m.attrs.find((a) => a.meta.field === ref);
         if (had && s.made === sign && all.length > 1) { made.push(had); continue; } // nothing changed for this column
-        const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '', sorted = Array.from(smp.vals).sort((a, b) => a - b);
-        const req: ModelRequest = {
-          kind, method: s.method, xs: smp.xs, ys: smp.ys, zs: smp.zs, values: smp.vals, categories: smp.cats, grid: { ...grid }, aniso: kind === 'grade' && !s.anisoSet ? null : { ...aniso },
-          neighbours: s.neighbours, perHole: kind === 'grade' ? s.perHole ?? 3 : undefined, power: s.power, maxDist: s.maxDist,
-          topCut: kind === 'grade' && s.topCut ? sorted[Math.floor(sorted.length * 0.995)] : null,
-          surface: surface.slice(), isoLevels: [], smooth: s.smooth,
-          geoMethod: kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
-          hole: smp.hole, len: smp.len, implicitReach: 3.75,
-          contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
-        };
+        const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '';
         const count = smp.vals.length;
-        this.progress = { id: m.id, pct: 0, msg: `${head}Preparing ${count.toLocaleString('en-US')} composites, ${(nx * ny * nz).toLocaleString('en-US')} blocks of ${fmt(grid.dx, 1)} m` };
+        this.progress = { id: m.id, pct: 0, msg: `${head}Preparing ${count.toLocaleString('en-US')} composites, ${(nx * ny * nz).toLocaleString('en-US')} blocks of ${blockText(grid)} m` };
         const job = runModelAsync(req, (pct, msg) => { if (this.progress?.id === m.id) { this.progress.pct = pct; this.progress.msg = head + msg; this.updateProgress(); } });
         const mine = { id: m.id, cancel: job.cancel };
         this.running = mine;
@@ -483,8 +432,8 @@ export class ModelPanel {
         const result = await job.promise;
         if (this.running !== mine) return; // cancelled meanwhile
         s.composites = count; s.made = sign;
-        if (result.aniso) s.aniso = result.aniso;
-        made.push({ kind, result, meta: { field: ref, label: f.label, unit: f.unit, sg: 0, method: kind === 'grade' ? (s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance') : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' } });
+        if (result.aniso && !s.anisoSet) s.aniso = result.aniso;
+        made.push({ kind, result, meta: { field: ref, label: f.label, unit: f.unit, sg: 0, method: kind === 'grade' ? `${s.method === 'ok' ? 'Ordinary kriging' : 'Inverse distance'}${by ? `, kept inside ${partsOf(s)!.what}` : ''}` : (s.geoMethod ?? 'implicit') === 'implicit' ? 'Implicit surfaces (signed distance RBF)' : 'Indicator (probability) model' } });
       }
     } catch (err) {
       if (this.running?.id !== m.id) return;
@@ -495,7 +444,7 @@ export class ModelPanel {
     }
     this.running = null; this.progress = null;
     if (m === this.draft) { state.models.push(m); this.draft = null; } else if (!state.models.includes(m)) return; // deleted meanwhile
-    m.attrs = made;
+    m.attrs = p.fields.flatMap((f) => made.filter((a) => a.meta.field === f));
     m.summary = `Built from ${p.team === 'all' ? 'all holes' : state.holeSets.find((q) => q.id === p.team)?.name ?? 'some holes'}${p.holePrefix ? ` starting with ${p.holePrefix}` : ''}, blocks of ${[grid.dx, grid.dy, grid.dz].map(r2).join(' × ')} m`;
     useAttr(m, this.cur);
     this.open = m.id;
@@ -503,11 +452,35 @@ export class ModelPanel {
     toast(`${m.name} is ready with ${made.map((a) => columnOf(a.meta.field)).join(', ')}, ${((performance.now() - t0) / 1000).toFixed(1)} s`, 'ok', 5000);
   }
 
+  /** The variogram the build used, which the user can change. */
+  private variogram(a: ModelAttr, s: Settings): HTMLElement {
+    const r = a.result, all = (r.domains ?? [{ name: '', variogram: r.variogram, aniso: r.aniso! }]).filter((d) => d.variogram && d.aniso), d = all.find((q) => q.name === this.part) ?? all[0], el = h('div', { class: 'vario' });
+    if (!d) return el;
+    const v = d.variogram!, typed = s.fits?.[d.name], f = typed ?? fitOf(d.aniso, v), long = f.range, mid = f.range * f.aniso.ratioSemi, short = f.range * f.aniso.ratioMinor;
+    const set = (q: { nugget?: number; total?: number; long?: number; mid?: number; short?: number }) => {
+      const nugget = Math.max(0, q.nugget ?? f.nugget), total = Math.max(nugget * 1.0001, q.total ?? f.nugget + f.sill), range = Math.max(1, q.long ?? long), part = (m: number, least: number) => Math.max(least, Math.min(1, m / range));
+      (s.fits ??= {})[d.name] = { nugget, sill: total - nugget, range, aniso: { ...f.aniso, ratioSemi: part(q.mid ?? mid, 0.05), ratioMinor: part(q.short ?? short, 0.02) } };
+      state.touch(); this.render();
+    };
+    const box = (label: string, n: number, put: (n: number) => void) => field(label, numInput(Number(n.toPrecision(3)), (q) => { if (q >= 0) put(q); }, { min: '0' }));
+    el.append(h('div', { class: 'gt-title' }, `Variogram${typed ? ', typed by you' : ', fitted by the app'}`));
+    if (all.length > 1) el.append(field('Part', select(all.map((q) => ({ value: q.name, label: q.name })), d.name, (n) => { this.part = n; this.render(); })));
+    el.append(h('div', { class: 'hint' }, 'How different two samples are as they get farther apart. Dots are your samples, lines are what kriging uses. Change the numbers until the lines follow the dots.'),
+      variogramChart(v, f),
+      h('div', { class: 'row2' }, box('Nugget (start)', f.nugget, (n) => set({ nugget: n })), box('Sill (level)', f.nugget + f.sill, (n) => set({ total: n }))),
+      h('div', { class: 'field-label' }, 'Range: how far samples stay alike, m'),
+      h('div', { class: 'row3' }, box('Long way', long, (n) => set({ long: n })), box('Middle', mid, (n) => set({ mid: n })), box('Short way', short, (n) => set({ short: n }))));
+    const used = JSON.stringify([v.nugget, v.sill, v.range, d.aniso.ratioSemi, d.aniso.ratioMinor]) === JSON.stringify([f.nugget, f.sill, f.range, f.aniso.ratioSemi, f.aniso.ratioMinor]);
+    if (!used) el.append(h('div', { class: 'hint warn-text' }, 'Not in the model yet. Build again to use these numbers.'));
+    if (typed) el.append(h('button', { class: 'btn small', onclick: () => { delete s.fits![d.name]; if (!Object.keys(s.fits!).length) delete s.fits; state.touch(); this.render(); } }, 'Let the app fit it again'));
+    return el;
+  }
+
   private result(m: ModelEntry, a: ModelAttr, s: Settings): HTMLElement {
     const r = a.result, meta = a.meta;
     const el = h('div', { class: 'model-result' });
     const g = r.grid;
-    el.append(h('div', { class: 'hint' }, `${meta.method}, ${(g.nx * g.ny * g.nz).toLocaleString('en-US')} blocks of ${fmt(g.dx, 1)} m, ${s.composites.toLocaleString('en-US')} composites`));
+    el.append(h('div', { class: 'hint' }, `${meta.method}, ${(g.nx * g.ny * g.nz).toLocaleString('en-US')} blocks of ${blockText(g)} m, ${s.composites.toLocaleString('en-US')} composites`));
     for (const t of r.notes ?? []) el.append(h('div', { class: 'hint warn-text' }, t));
     if (r.kind === 'grade') {
       const bv = g.dx * g.dy * g.dz;
@@ -521,7 +494,11 @@ export class ModelPanel {
         h('div', { class: 'gt-title' }, `${meta.label}: volume above each cut-off`),
         h('table', { class: 'grid mini' }, h('thead', null, h('tr', null, h('th', null, `Cut-off (${meta.unit})`), h('th', null, 'Volume, m³'), h('th', null, 'Mean grade'))), h('tbody', null, ...rows)),
       );
-      if (r.variogram) el.append(variogramChart(r));
+      if (r.domains?.length) el.append(
+        h('div', { class: 'gt-title' }, `${meta.label} in each part`),
+        h('table', { class: 'grid mini' }, h('thead', null, h('tr', null, h('th', null, 'Part'), h('th', { class: 'num' }, 'Samples'), h('th', { class: 'num' }, 'Volume, m³'), h('th', { class: 'num' }, 'Mean grade'))),
+          h('tbody', null, ...r.domains.map((d) => h('tr', null, h('td', null, d.name), h('td', { class: 'num' }, int(d.samples)), h('td', { class: 'num' }, int(d.blocks * bv)), h('td', { class: 'num' }, d.blocks ? fmt(d.mean, 3) : '–'))))));
+      if (s.method === 'ok') el.append(this.variogram(a, s));
     } else {
       el.append(h('div', { class: 'gt-title' }, `${meta.label}: share of each unit`), ...r.categories.map((c, i) => {
         const col = state.project?.style.categoryColors[meta.field]?.[c] ?? '#999';
@@ -548,29 +525,3 @@ const CAT_PRESETS: { label: string; colors: (c: string, i: number, n: number) =>
   { label: 'Pastel', colors: (_c, i) => PASTEL[i % PASTEL.length] },
   { label: 'Greys', colors: (_c, i, n) => rgbToHex(rampColor('grey', n <= 1 ? 0.5 : 0.15 + (0.7 * i) / (n - 1))) },
 ];
-
-function variogramChart(r: ModelResult): HTMLElement {
-  const v = r.variogram!;
-  const W = 260, H = 130, pad = 26;
-  const cv = h('canvas', { width: W * 2, height: H * 2, style: `width:${W}px;height:${H}px` });
-  const ctx = cv.getContext('2d')!;
-  ctx.scale(2, 2);
-  const maxH = Math.max(...v.lags, v.range) * 1.1;
-  const maxG = Math.max(...v.gamma, v.nugget + v.sill) * 1.15;
-  const X = (x: number) => pad + (x / maxH) * (W - pad - 6);
-  const Y = (y: number) => H - pad + 4 - (y / maxG) * (H - pad - 4);
-  ctx.strokeStyle = cssVar('--c-grid-2'); ctx.beginPath(); ctx.moveTo(pad, 4); ctx.lineTo(pad, H - pad + 4); ctx.lineTo(W - 4, H - pad + 4); ctx.stroke();
-  ctx.fillStyle = cssVar('--c-text-2'); ctx.font = '9px system-ui';
-  ctx.fillText('γ(h)', 2, 10); ctx.fillText(`h (m) → ${maxH.toFixed(0)}`, W - 70, H - 4);
-  ctx.strokeStyle = cssVar('--c-section'); ctx.lineWidth = 1.5; ctx.beginPath();
-  for (let i = 0; i <= 60; i++) {
-    const hh = (i / 60) * maxH;
-    const r1 = Math.min(1, hh / v.range);
-    const g = hh === 0 ? 0 : v.nugget + v.sill * (hh >= v.range ? 1 : 1.5 * r1 - 0.5 * r1 ** 3);
-    if (i === 0) ctx.moveTo(X(hh), Y(g)); else ctx.lineTo(X(hh), Y(g));
-  }
-  ctx.stroke();
-  ctx.fillStyle = cssVar('--accent-2');
-  v.lags.forEach((l, i) => { ctx.beginPath(); ctx.arc(X(l), Y(v.gamma[i]), 2.5, 0, Math.PI * 2); ctx.fill(); });
-  return h('div', { class: 'vario' }, h('div', { class: 'gt-title' }, `Variogram · nugget ${v.nugget.toPrecision(2)}, sill ${(v.nugget + v.sill).toPrecision(2)}, range ${v.range.toFixed(0)} m`), cv);
-}

@@ -86,6 +86,32 @@ export function compositeNumeric(
   return out;
 }
 
+/** Ground that belongs together along a hole, such as one logged rock type. */
+export interface Run { from: number; to: number; code: number }
+
+/**
+ * Composites that never cross from one run into the next. Each run is cut into equal pieces as close to `length` as they can be,
+ * so a thin run gives one short piece instead of being lost.
+ */
+export function compositeInRuns(rows: IntervalRow[], column: string, runs: Run[], length: number, minCoverage = 0.5): { from: number; to: number; value: number; code: number }[] {
+  const out: { from: number; to: number; value: number; code: number }[] = [];
+  if (length <= 0) return out;
+  const known = rows.flatMap((r) => { const v = toNumber(r.values[column]); return v !== null && inReach(r.from) && inReach(r.to) && r.to > r.from ? [{ from: r.from, to: r.to, v }] : []; }).sort((a, b) => a.from - b.from);
+  let first = 0;
+  for (const run of [...runs].sort((a, b) => a.from - b.from)) {
+    const n = Math.max(1, Math.round((run.to - run.from) / length)), step = (run.to - run.from) / n;
+    if (!(step > 1e-6)) continue;
+    for (let i = 0; i < n; i++) {
+      const a = run.from + i * step, b = a + step;
+      let w = 0, sum = 0;
+      while (first < known.length && known[first].to <= a) first++;
+      for (let j = first; j < known.length && known[j].from < b; j++) { const o = Math.min(b, known[j].to) - Math.max(a, known[j].from); if (o > 0) { w += o; sum += o * known[j].v; } }
+      if (w >= step * minCoverage) out.push({ from: a, to: b, value: sum / w, code: run.code });
+    }
+  }
+  return out;
+}
+
 /**
  * Logged units cut into pieces of at most `length`. Every piece is one unit and every logged contact is kept,
  * so a thin unit is never outvoted by the thicker ones around it.

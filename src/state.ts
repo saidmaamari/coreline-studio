@@ -540,7 +540,10 @@ class AppState {
   }
 
   /** Call after the project's data rows were edited: recompute holes, styles, views; keep models. */
+  /** Goes up whenever the drill data changes. */
+  dataVersion = 0;
   dataChanged() {
+    this.dataVersion++;
     this.rebuild();
     this.ensureStyles();
     if (this.selectedHole && !this.paths.has(this.selectedHole)) this.selectedHole = null;
