@@ -263,7 +263,7 @@ export class LogView {
       const ints = calcIntercepts(table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).sort((a, b) => a.from - b.from);
       s.append(h('h4', null, `Intercepts: ${fi.column} ≥ ${ip.cutoff}`));
       if (!ints.length) s.append(h('div', { class: 'hint' }, 'No significant intercepts at the current cutoff.'));
-      for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit)));
+      for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit, 2, state.trueWidth(it))));
     }
   }
 }

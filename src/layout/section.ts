@@ -90,8 +90,8 @@ export function drawSectionItem(p: Pen, it: LayoutSection, v: { cx: number; cy: 
     if (fi?.kind === 'numeric') for (const q of calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: null })) {
       const h = runs.get(q.holeId), on = h && runsOf(h.t, s, q.from, q.to)[0];
       if (!h || !on) continue;
-      const g = positionAt(h.t, (on[0] + on[1]) / 2), [u, z] = at(g.x, g.y, g.z);
-      cuts.push({ txt: `${q.length.toFixed(1)} m at ${q.grade.toFixed(2)}${fi.unit ? ` ${fi.unit}` : ''}`, x: X(u), y: Y(z), rank: -q.length * q.grade });
+      const tw = state.trueWidth(q), g = positionAt(h.t, (on[0] + on[1]) / 2), [u, z] = at(g.x, g.y, g.z);
+      cuts.push({ txt: `${q.length.toFixed(1)} m${tw === null ? '' : ` (true ${tw.toFixed(1)} m)`} at ${q.grade.toFixed(2)}${fi.unit ? ` ${fi.unit}` : ''}`, x: X(u), y: Y(z), rank: -q.length * q.grade });
     }
   }
   if (it.show.planned) for (const h of state.planned) {

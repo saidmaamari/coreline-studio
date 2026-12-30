@@ -1,3 +1,4 @@
+import { look as look3d } from './ui/look';
 import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
 
@@ -151,6 +152,7 @@ const showData = (p: DataPage) => { setView('data'); data.open(p); ribbon.sync()
 const dataTool = (id: DataPage, label: string, what: string, ico: IconName) => ({ id: `data-${id}`, label, what, icon: ico, run: () => showData(id), on: () => view() === 'data' && data.page_ === id, off: needHoles });
 const toggleTool = (t: ToolKey) => () => setTool(state.tool === t && toolOnScreen() ? null : t);
 const toolLit = (t: ToolKey) => () => state.tool === t && toolOnScreen();
+look3d.at = (...a) => { setView('3d'); requestAnimationFrame(() => three.showPlace(...a)); };
 const lookFrom = (id: Parameters<typeof three.viewPreset>[0]) => { setView('3d'); requestAnimationFrame(() => three.viewPreset(id)); };
 const look = (id: Parameters<typeof three.viewPreset>[0], label: string, what: string, ico: IconName) => ({ id: `cam-${id}`, label, what, icon: ico, run: () => lookFrom(id) });
 const KEY = MOVE_KEY === 'Cmd' ? '⌘' : 'Ctrl+';

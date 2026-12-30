@@ -118,6 +118,9 @@ export interface ProjectSettings {
   density?: number;
   /** Degrees added to every azimuth of the drill holes, such as the magnetic declination. */
   magnetic?: number;
+  /** How the orebody lies, for the true width of intercepts. */
+  oreDip?: number;
+  oreDipDir?: number;
 }
 /** Points known both in the mine grid (x, y) and in a map system (e, n). `base` is that system. */
 export interface MineGrid { base: string; points: { name: string; x: number; y: number; e: number; n: number }[] }

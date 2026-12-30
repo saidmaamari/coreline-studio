@@ -80,7 +80,7 @@ export function keepFocus(host: HTMLElement, draw: () => void) {
 }
 
 /** A drawing made for the width it gets, so that its text keeps its size. */
-export function fluid(draw: (width: number) => SVGElement): HTMLElement {
+export function fluid(draw: (width: number) => Element): HTMLElement {
   const host = h('div', { class: 'fluid' });
   let w = 0;
   new ResizeObserver(() => { const n = host.clientWidth; if (n && Math.abs(n - w) > 1) { w = n; host.replaceChildren(draw(n)); } }).observe(host);

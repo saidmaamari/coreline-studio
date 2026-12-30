@@ -3,6 +3,7 @@ import { arrange, layerWith, putIn, setIdOf, type DataKey } from './core/arrange
 import { gridBox } from './core/grid';
 import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
+import { trueWidth, type Plane } from './core/trueWidth';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
 import type { SectionDef } from './core/types';
@@ -804,6 +805,24 @@ class AppState {
     if (!d) return { items: [], skipped: 0 };
     if (!this.oriented) this.oriented = orientAll(d, this.paths);
     return this.oriented;
+  }
+
+  /** How the orebody lies, when someone said so. True widths need it. */
+  get orePlane(): Plane | null {
+    const s = this.project?.settings;
+    return s?.oreDip !== undefined && s.oreDipDir !== undefined ? { dip: s.oreDip, dipDir: s.oreDipDir } : null;
+  }
+  setOrePlane(p: Plane | null) {
+    if (!this.project) return;
+    const { oreDip: _a, oreDipDir: _b, ...rest } = this.project.settings ?? {};
+    this.project.settings = p ? { ...rest, oreDip: Math.min(90, Math.max(0, Math.round(p.dip * 10) / 10)), oreDipDir: ((Math.round(p.dipDir * 10) / 10) % 360 + 360) % 360 } : rest;
+    this.touch();
+    this.emit('section');
+    this.emit('style');
+  }
+  trueWidth(i: { holeId: string; from: number; to: number }): number | null {
+    const p = this.orePlane, path = this.paths.get(i.holeId);
+    return p && path ? trueWidth(path, i.from, i.to, p) : null;
   }
 
   setStructures(d: StructureData | undefined) {

@@ -640,7 +640,8 @@ export class SectionView {
         for (const { it, run } of ints.get(c.holeId)!.flatMap((q) => { const r = this.runs(path, q.from, q.to)[0]; return r ? [{ it: q, run: r }] : []; })) {
           const m = positionAt(path, (run[0] + run[1]) / 2);
           const [u, v] = this.project(m.x, m.y, m.z);
-          labels.push({ x: this.sx(u), y: this.sy(v), w: 0, rank: -it.length * it.grade * (sel ? 1e6 : 1), txt: `${it.length.toFixed(0)}m @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
+          const tw = state.trueWidth(it);
+          labels.push({ x: this.sx(u), y: this.sy(v), w: 0, rank: -it.length * it.grade * (sel ? 1e6 : 1), txt: `${it.length.toFixed(0)}m${tw === null ? '' : ` (true ${tw.toFixed(0)}m)`} @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
         }
       }
       // Label

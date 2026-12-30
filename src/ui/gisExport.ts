@@ -12,7 +12,7 @@ type Kind = 'gpkg' | 'shp' | 'kml';
 function bestOf(): Map<string, string> {
   const ip = state.intercept, f = state.field(ip.field), out = new Map<string, string>(), top = new Map<string, number>();
   if (!f || f.kind !== 'numeric') return out;
-  for (const it of calcIntercepts(f.table, f.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: null })) if (it.gramMetres > (top.get(it.holeId) ?? 0)) { top.set(it.holeId, it.gramMetres); out.set(it.holeId, `${fmtIntercept(it, f.unit)} (${f.column})`); }
+  for (const it of calcIntercepts(f.table, f.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: null })) if (it.gramMetres > (top.get(it.holeId) ?? 0)) { top.set(it.holeId, it.gramMetres); out.set(it.holeId, `${fmtIntercept(it, f.unit, 2, state.trueWidth(it))} (${f.column})`); }
   return out;
 }
 

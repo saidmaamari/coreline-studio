@@ -1102,3 +1102,13 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .pick-row .hint { margin: 0 0 0 auto; text-align: right; }
 .legend-more { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .legend-more:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+
+.chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; align-items: start; }
+.dot-host { position: relative; } canvas.dot-chart { width: 100%; display: block; }
+.dot-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin: 4px 0; } .dot-key > span { display: inline-flex; align-items: center; gap: 5px; }
+.panel table.even-table { margin: 8px 0; }
+.stereonet { touch-action: none; cursor: crosshair; } .sn-pole { cursor: pointer; } .sn-pole.off { opacity: 0.18; }
+.sn-band { fill: var(--accent-2); fill-opacity: 0.13; stroke: none; }
+.sn-line { fill: none; stroke: var(--text); stroke-width: 0.9; stroke-opacity: 0.75; pointer-events: none; }
+.sn-ring { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-dasharray: 5 3; pointer-events: none; }
+.struct-pick { border: 1px solid var(--accent-2); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0; } .struct-pick .row-actions { margin-top: 6px; }
