@@ -1,9 +1,10 @@
-import { runModel, type ModelRequest, type ModelResult } from './engine';
+import { checkModel, runModel, type ModelRequest, type ModelResult } from './engine';
+import type { CheckRequest, CheckResult } from './grade';
 import ModelWorker from './model.worker?worker&inline';
 
 type Msg =
   | { id: number; type: 'progress'; pct: number; msg: string }
-  | { id: number; type: 'result'; res: ModelResult }
+  | { id: number; type: 'result'; res: unknown }
   | { id: number; type: 'error'; message: string };
 
 let worker: Worker | null = null;
@@ -24,13 +25,19 @@ function getWorker(): Worker | null {
 }
 
 /** Runs a model in a background worker (or on the main thread if workers are blocked). */
-export function runModelAsync(req: ModelRequest, onProgress: (pct: number, msg: string) => void): { promise: Promise<ModelResult>; cancel: () => void } {
+export const runModelAsync = (req: ModelRequest, onProgress: Report): Job<ModelResult> => send<ModelResult>({ req }, () => runModel(req, onProgress), onProgress);
+/** Compares a model with its samples, the same way. */
+export const checkModelAsync = (check: CheckRequest, onProgress: Report): Job<CheckResult> => send<CheckResult>({ check }, () => checkModel(check, onProgress), onProgress);
+
+type Report = (pct: number, msg: string) => void;
+interface Job<T> { promise: Promise<T>; cancel: () => void }
+function send<T>(work: { req: ModelRequest } | { check: CheckRequest }, here: () => T, onProgress: Report): Job<T> {
   const w = getWorker();
   if (!w) {
     return {
       promise: new Promise((resolve, reject) => {
         setTimeout(() => {
-          try { resolve(runModel(req, onProgress)); } catch (e) { reject(e); }
+          try { resolve(here()); } catch (e) { reject(e); }
         }, 30);
       }),
       cancel: () => {},
@@ -38,14 +45,14 @@ export function runModelAsync(req: ModelRequest, onProgress: (pct: number, msg: 
   }
   const id = ++seq;
   let cancelled = false;
-  const promise = new Promise<ModelResult>((resolve, reject) => {
+  const promise = new Promise<T>((resolve, reject) => {
     const handler = (e: MessageEvent<Msg>) => {
       const m = e.data;
       if (m.id !== id) return;
       if (m.type === 'progress') onProgress(m.pct, m.msg);
       else {
         w.removeEventListener('message', handler);
-        if (m.type === 'result') resolve(m.res);
+        if (m.type === 'result') resolve(m.res as T);
         else reject(new Error(m.message));
       }
     };
@@ -57,9 +64,9 @@ export function runModelAsync(req: ModelRequest, onProgress: (pct: number, msg: 
       w.removeEventListener('message', handler);
       if (cancelled) return;
       // Retry on main thread
-      try { resolve(runModel(req, onProgress)); } catch (e) { reject(e); }
+      try { resolve(here()); } catch (e) { reject(e); }
     };
-    w.postMessage({ id, req });
+    w.postMessage({ id, ...work });
   });
   return {
     promise,
