@@ -12,7 +12,7 @@ import { menu } from './menu';
 import { modelChoice, type ModelAsk } from './modelChoice';
 import { answerFrom, result } from './queryPanel';
 import { closedLines } from './shapes';
-import type { PitHost } from './pitPanel';
+import type { DesignHost } from './pitDesignPanel';
 import { keepUndo } from './undo';
 
 type Sizes = Omit<Blast, 'id' | 'name' | 'outline' | 'lo' | 'hi' | 'rows'>;
@@ -48,7 +48,7 @@ function update(b: Blast, c: Partial<Blast>, again: () => void, now = true) {
   if (now) { keepUndo(`Change ${made.name}`); again(); }
 }
 
-function create(host: PitHost, outline: Pt[], z: number | null) {
+function create(host: DesignHost, outline: Pt[], z: number | null) {
   const p = state.project;
   if (!p) return;
   const H = state.benching.height, low = Math.min(...outline.map(([x, y]) => state.topoAt(x, y))), at = state.picked ?? (z !== null ? { lo: z, hi: z + H } : (() => { const lo = Math.floor((low - state.benching.base) / H - 1 + 1e-6) * H + state.benching.base; return { lo, hi: lo + H }; })());
@@ -64,7 +64,7 @@ function create(host: PitHost, outline: Pt[], z: number | null) {
   toast(`${b.name}: ${int(holesOf(b).length)} holes`, 'ok');
 }
 
-export function blastPanel(host: PitHost): HTMLElement {
+export function blastPanel(host: DesignHost): HTMLElement {
   if (ui.of !== state.project) Object.assign(ui, { of: state.project, id: '' });
   const all = blasts(), b = ui.id === 'new' ? null : all.find((q) => q.id === ui.id) ?? all[all.length - 1] ?? null, now: Sizes = b ?? next;
   const el = h('div', { class: 'tool-body' }, h('div', { class: 'tool-head' }, h('p', null, 'Rows of blast holes on a bench, with the explosive in each hole and for each tonne of rock.')));
