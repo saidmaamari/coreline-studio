@@ -81,6 +81,7 @@ function model(m: Obj): boolean {
   m.name = text(m.name, 'Model');
   m.summary = text(m.summary);
   if (m.note !== undefined) m.note = text(m.note);
+  if (m.filters !== undefined) m.filters = objs(m.filters).filter((f) => text(f.field)).map((f) => ({ field: text(f.field), ...(isNum(f.min) ? { min: f.min } : {}), ...(isNum(f.max) ? { max: f.max } : {}), ...(Array.isArray(f.codes) ? { codes: texts(f.codes) } : {}) }));
   if (Array.isArray(m.attrs) && m.attrs.length) {
     if ((m.result || m.meta) && !modelColumn(m)) { m.result = null; m.meta = null; }
     m.attrs = objs(m.attrs).filter(modelColumn);
@@ -161,7 +162,7 @@ export function sanitiseProject(raw: unknown): Project {
   }
   if (p.areas !== undefined) {
     p.areas = objs(p.areas).filter((a) => Array.isArray(a.outline) && a.outline.length > 2 && a.outline.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1])));
-    for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; }
+    for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; if (a.dig !== 'ore' && a.dig !== 'waste') delete a.dig; }
   }
   if (p.sections !== undefined) {
     p.sections = objs(p.sections).filter((s) => text(s.id) && [s.cx, s.cy, s.azimuth, s.halfLength, s.halfWidth].every(isNum) && (s.halfLength as number) > 0 && (s.halfWidth as number) > 0);

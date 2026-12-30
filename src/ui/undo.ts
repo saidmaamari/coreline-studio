@@ -9,7 +9,7 @@ import { clearOffers } from './remove';
 let history: History | null = null, of: object | null = null, due = 0, first = 0, held = false, busy = false;
 const now = () => snap(state.project!, state.models, state.section);
 
-const NAMES: Partial<Record<Part, string>> = { name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Areas', planned: 'Planned holes', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', grid: 'Mine grid', models: 'Block models', section: 'Section' };
+const NAMES: Partial<Record<Part, string>> = { name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Outlines', planned: 'Planned holes', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', grid: 'Mine grid', models: 'Block models', section: 'Section' };
 /** What changed, in a word. Colours come along with almost everything, so they are named only when they changed alone. */
 const nameOf = (p: Part[]) => { const l = p.filter((k) => k !== 'style'), n = [...new Set((l.length ? l : p).map((k) => NAMES[k] ?? k))]; return `Change to ${n.slice(0, 2).join(' and ').toLowerCase()}`; };
 
@@ -37,7 +37,6 @@ function go(s: Step, to: Step['before'], word: string, other: { label: string; r
     state.models = out.models as ModelEntry[];
     for (const m of state.models) useAttr(m, m.meta?.field);
     const back = state.models.filter((m) => !had.has(m.id)), seen = back.find((m) => m.visible);
-    if (seen) for (const m of state.models) m.visible = m === seen;
     if (back.length) state.activeModelId = (seen ?? back[0]).id;
     if (!state.models.some((m) => m.id === state.activeModelId)) state.activeModelId = state.models[state.models.length - 1]?.id ?? null;
   }
