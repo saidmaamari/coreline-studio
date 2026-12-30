@@ -2,6 +2,7 @@
 // All maths is on typed arrays to keep memory low; no GPU needed.
 import { fromGrid, toGrid } from '../core/grid';
 import { buildImplicit } from './implicit';
+import { findSheets } from './sheets';
 
 export interface GridDef {
   ox: number; // centre of first block
@@ -58,6 +59,8 @@ export interface ModelRequest {
   geoMethod?: 'implicit' | 'indicator';
   /** Hole index per sample, ordered down each hole: finds contacts, and limits samples per hole. */
   hole?: Int32Array;
+  /** Geology: metres of hole each sample stands for, so contacts sit where they were logged. */
+  len?: Float32Array;
   /** Implicit only: how much the contact surfaces may relax (0.02 tight to 0.3 very smooth). */
   contactSmoothing?: number;
   /** Implicit only: kernel support as a multiple of the max reach (bigger = smoother between holes). */
@@ -66,6 +69,8 @@ export interface ModelRequest {
 
 export interface MeshData {
   label: string;
+  /** A unit modelled as a sheet, usually thinner than the blocks: sections draw its walls as well. */
+  thin?: boolean;
   positions: Float32Array;
   indices: Uint32Array;
 }
@@ -81,6 +86,8 @@ export interface ModelResult {
   proportions: number[]; // geology: block fraction per category
   /** Direction of continuity used. */
   aniso?: Aniso;
+  /** What the user should know before trusting the model, in plain words. */
+  notes?: string[];
 }
 
 type Progress = (pct: number, msg: string) => void;
@@ -108,7 +115,7 @@ export function makeTransform(a: Aniso): (x: number, y: number, z: number, out: 
 }
 
 /** Uniform-grid spatial index for k-nearest-neighbour queries. */
-class SpatialIndex {
+export class SpatialIndex {
   readonly pts: Float64Array;
   readonly n: number;
   private minX = 0; private minY = 0; private minZ = 0;
@@ -127,6 +134,8 @@ class SpatialIndex {
     }
     const ex = maxX - minX + 1e-6, ey = maxY - minY + 1e-6, ez = maxZ - minZ + 1e-6;
     let cs = Math.cbrt((ex * ey * ez) / Math.max(1, this.n / 4));
+    const [thin, mid, long] = [ex, ey, ez].sort((a, b) => a - b);
+    if (thin < cs) cs = Math.max(cs, Math.sqrt((mid * long) / Math.max(1, this.n / 4))); // points on a plane
     cs = Math.max(cs, Math.max(ex, ey, ez) / 200);
     while ((ex / cs + 1) * (ey / cs + 1) * (ez / cs + 1) > 2e6) cs *= 1.3;
     this.cs = cs;
@@ -156,8 +165,8 @@ class SpatialIndex {
     return (this.cellCoord(z, this.minZ, this.bz) * this.by + this.cellCoord(y, this.minY, this.by)) * this.bx + this.cellCoord(x, this.minX, this.bx);
   }
 
-  /** Fill idx/d2 with up to k nearest within maxD. Returns count found (sorted by distance). */
-  knn(x: number, y: number, z: number, k: number, maxD: number, idx: Int32Array, d2: Float64Array, hole: Int32Array | null = null, perHole = 0, skip = -1): number {
+  /** Fill idx/d2 with up to k nearest within maxD. Holes marked in `skip` are left out. Returns count found (sorted by distance). */
+  knn(x: number, y: number, z: number, k: number, maxD: number, idx: Int32Array, d2: Float64Array, hole: Int32Array | null = null, perHole = 0, skip: Uint8Array | null = null): number {
     const cx = Math.floor((x - this.minX) / this.cs), cy = Math.floor((y - this.minY) / this.cs), cz = Math.floor((z - this.minZ) / this.cs);
     let found = 0;
     const maxD2 = maxD * maxD;
@@ -191,7 +200,7 @@ class SpatialIndex {
               if (dd > maxD2) continue;
               if (hole) {
                 const h = hole[i];
-                if (h === skip) continue;
+                if (skip && skip[h]) continue;
                 if (found === k && dd >= d2[k - 1]) continue;
                 // A hole at its limit can only swap its own farthest sample for a nearer one.
                 let same = 0, far = -1;
@@ -220,56 +229,95 @@ class SpatialIndex {
   }
 }
 
+/** Direction in which grade carries on from hole to hole. */
+export const fitContinuity = (...a: Parameters<typeof findContinuity>): Aniso => findContinuity(...a).aniso;
+
 /**
  * Direction in which grade carries on from hole to hole, found by leaving each test sample's own hole out and
  * predicting it from the others. A direction is kept only when it predicts better than having none.
+ *
+ * On a regular grid the next hole along the strike repeats a dipping layer at exactly the same level, so any plane
+ * through the strike, however steep, seems to predict it. Blocks between the rows have no such neighbour. So the
+ * holes on one side line of the test sample are left out as well, a different line for each sample.
+ *
+ * `unsure`: the holes show no direction, or a clearly different one does nearly as well.
  */
-export function fitContinuity(xs: Float64Array, ys: Float64Array, zs: Float64Array, vals: Float32Array, hole: Int32Array, reach: number, progress: (f: number) => void = () => {}): Aniso {
+export function findContinuity(xs: Float64Array, ys: Float64Array, zs: Float64Array, vals: Float32Array, hole: Int32Array, reach: number, progress: (f: number) => void = () => {}): { aniso: Aniso; unsure: boolean } {
   const NONE: Aniso = { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 }, n = vals.length;
-  if (n < 60 || new Set(hole).size < 6) return NONE;
+  if (n < 60 || new Set(hole).size < 6) return { aniso: NONE, unsure: true };
   // Capped, so a few very rich samples do not decide the direction alone.
-  const sorted = Array.from(vals).sort((a, b) => a - b), cap = sorted[Math.floor(n * 0.98)], v = Float32Array.from(vals, (q) => Math.min(q, cap));
+  const sorted = Array.from(vals).sort((a, b) => a - b), cap = sorted[Math.floor(n * 0.995)], v = Float32Array.from(vals, (q) => Math.min(q, cap));
   let mx = 0, my = 0, mz = 0;
   for (let i = 0; i < n; i++) { mx += xs[i] / n; my += ys[i] / n; mz += zs[i] / n; }
-  // Half of the test samples come from the richer fifth: that is where direction shows.
-  const rich = sorted[Math.floor(n * 0.8)], pick = (list: number[], m: number) => (list.length <= m ? list : Array.from({ length: m }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / m)]));
+  // Half of the test samples come from the rich ground, a fifth of the samples or less: that is where direction shows.
+  let av = 0, dev = 0;
+  for (const q of v) av += q / n;
+  for (const q of v) dev += (q - av) ** 2 / n;
+  const rich = Math.max(sorted[Math.floor(n * 0.8)], Math.min(av + Math.sqrt(dev), sorted[Math.max(0, n - 40)])), pick = (list: number[], m: number) => (list.length <= m ? list : Array.from({ length: m }, (_, i) => list[Math.floor(((i + 0.5) * list.length) / m)]));
   const hi: number[] = [], lo: number[] = [];
   for (let i = 0; i < n; i++) (v[i] >= rich ? hi : lo).push(i);
   const test = [...pick(hi, 450), ...pick(lo, 450)], pts = new Float64Array(n * 3), K = 12, idx = new Int32Array(K), d2 = new Float64Array(K);
-  const score = (a: Aniso): number => {
+  // Middle of each hole, and per test sample the holes it may not use: its own, and those in one of four directions.
+  let H = 0;
+  for (const q of hole) if (q >= H) H = q + 1;
+  const hx = new Float64Array(H), hy = new Float64Array(H), hn = new Float64Array(H), masks = new Map<string, Uint8Array>();
+  for (let i = 0; i < n; i++) { hx[hole[i]] += xs[i] - mx; hy[hole[i]] += ys[i] - my; hn[hole[i]]++; }
+  const without = test.map((t, i) => {
+    const own = hole[t], line = i % 4, key = `${own},${line}`;
+    let m = masks.get(key);
+    if (!m) {
+      masks.set(key, (m = new Uint8Array(H)));
+      for (let q = 0; q < H; q++) if (hn[q]) m[q] = q === own || (Math.round(Math.atan2(hx[q] / hn[q] - hx[own] / hn[own], hy[q] / hn[q] - hy[own] / hn[own]) / (Math.PI / 4)) + 4) % 4 === line ? 1 : 0;
+    }
+    return m;
+  });
+  const score = (a: Aniso, every = 1): number => {
     const T = makeTransform(a);
     for (let i = 0; i < n; i++) T(xs[i] - mx, ys[i] - my, zs[i] - mz, pts, i * 3);
     const index = new SpatialIndex(pts), far = reach * 2.5;
-    let err = 0;
-    for (const t of test) {
-      const f = index.knn(pts[t * 3], pts[t * 3 + 1], pts[t * 3 + 2], K, far, idx, d2, hole, 3, hole[t]);
+    let err = 0, m = 0;
+    for (let q = 0; q < test.length; q += every, m++) {
+      const t = test[q], f = index.knn(pts[t * 3], pts[t * 3 + 1], pts[t * 3 + 2], K, far, idx, d2, hole, 3, without[q]);
       let ws = 0, est = 0;
       for (let i = 0; i < f; i++) { const w = 1 / (d2[i] + 1); ws += w; est += w * v[idx[i]]; }
       err += (v[t] - (ws ? est / ws : sorted[n >> 1])) ** 2;
     }
-    return err / test.length;
+    return err / m;
   };
   const base = score(NONE);
-  // A plane by its dip direction and dip, then the long direction inside it.
-  const R = 0.3, tried = new Map<string, { e: number; a: Aniso; dd: number; dip: number; r: number }>();
-  const look = (dd: number, dip: number, r: number) => {
+  // A plane by its dip direction and dip, then the long direction inside it. First a quick look all round, in steps small
+  // enough to meet a thin layer from one hole to the next, then a closer look around the most promising planes.
+  const R = 0.3, normal = (q: { dd: number; dip: number }) => [Math.sin(q.dd * D2R) * Math.sin(q.dip * D2R), Math.cos(q.dd * D2R) * Math.sin(q.dip * D2R), Math.cos(q.dip * D2R)];
+  const apart = (a: { dd: number; dip: number }, b: { dd: number; dip: number }) => { const m = normal(b); return Math.acos(Math.min(1, Math.abs(normal(a).reduce((s, q, i) => s + q * m[i], 0)))) / D2R; };
+  type Try = { e: number; a: Aniso; dd: number; dip: number; r: number };
+  const tried = new Map<string, Try>();
+  const look = (dd: number, dip: number, r: number): Try => {
     const key = `${((dd % 360) + 360) % 360},${dip},${r}`;
     let t = tried.get(key);
     if (!t) { const a = planeAniso(dd, dip, 0, 1, r); tried.set(key, (t = { e: score(a), a, dd, dip, r })); }
     return t;
   };
-  const plan: [number, number][] = [[0, 0]];
-  for (const dip of [30, 50, 70]) for (let dd = 0; dd < 360; dd += 30) plan.push([dd, dip]);
-  for (let dd = 0; dd < 180; dd += 30) plan.push([dd, 90]);
-  let best = look(0, 0, R);
-  plan.forEach(([dd, dip], i) => { const t = look(dd, dip, R); if (t.e < best.e) best = t; progress((i / plan.length) * 0.7); });
-  for (const step of [15, 8]) for (const [a, b] of [[step, 0], [-step, 0], [0, step], [0, -step], [step, step], [-step, -step], [step, -step], [-step, step]]) { const dip = Math.max(0, Math.min(90, best.dip + b)), t = look(best.dd + a, dip, R); if (t.e < best.e) best = t; }
+  const plan: { dd: number; dip: number; e: number }[] = [{ dd: 0, dip: 0, e: 0 }];
+  for (let dip = 6; dip <= 90; dip += 6) { const step = dip < 15 ? 45 : dip < 40 ? 20 : 15; for (let dd = 0; dd < (dip === 90 ? 180 : 360); dd += step) plan.push({ dd, dip, e: 0 }); }
+  plan.forEach((t, i) => { t.e = score(planeAniso(t.dd, t.dip, 0, 1, R), 3); if (i % 10 === 0) progress((i / plan.length) * 0.7); });
+  plan.sort((a, b) => a.e - b.e);
+  const top: typeof plan = [];
+  for (const t of plan) if (top.length < 4 && top.every((q) => apart(q, t) > 15)) top.push(t);
+  let best = look(top[0].dd, top[0].dip, R);
+  for (const { dd, dip } of top) {
+    let b = look(dd, dip, R);
+    for (const step of [8, 4]) for (const [p, q] of [[step, 0], [-step, 0], [0, step], [0, -step], [step, step], [-step, -step], [step, -step], [-step, step]]) { const t = look(b.dd + p, Math.max(0, Math.min(90, b.dip + q)), R); if (t.e < b.e) b = t; }
+    if (b.e < best.e) best = b;
+  }
+  const far = plan.find((t) => apart(t, best) >= 35), rival = Math.min(...[...tried.values(), ...(far ? [look(far.dd, far.dip, R)] : [])].filter((t) => apart(t, best) >= 35).map((t) => t.e)); // the best plane that is clearly another one
   progress(0.85);
   for (const r of [0.15, 0.2, 0.45, 0.65]) { const t = look(best.dd, best.dip, r); if (t.e < best.e) best = t; }
   let out = best.a, e = best.e;
   for (const semi of [0.6, 0.4]) for (let rake = 0; rake < 180; rake += 30) { const a = planeAniso(best.dd, best.dip, rake, semi, Math.min(best.r, semi)), q = score(a); if (q < e * 0.99) { e = q; out = a; } }
   progress(1);
-  return e < base * 0.98 ? out : NONE;
+  const kept = e < base * 0.92;
+  const mean = test.reduce((s, t) => s + v[t], 0) / test.length, spread = test.reduce((s, t) => s + (v[t] - mean) ** 2, 0) / test.length;
+  return { aniso: kept ? out : NONE, unsure: Math.min(e, base) > spread * 0.8 || (kept && rival < best.e * 1.1) };
 }
 
 /** Orientation from a plane (dip direction, dip) and the rake of its long axis, measured from strike. */
@@ -347,7 +395,7 @@ export function fitVariogram(pts: Float64Array, vals: Float32Array, maxLag: numb
   return { nugget: best.c0, sill: best.c, range: best.a, lags, gamma, pairs };
 }
 
-function solve(A: Float64Array, b: Float64Array, n: number): boolean {
+export function solve(A: Float64Array, b: Float64Array, n: number): boolean {
   for (let c = 0; c < n; c++) {
     let p = c;
     let mx = Math.abs(A[c * n + c]);
@@ -409,7 +457,8 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   const n = req.values.length;
   const hole = req.hole && req.hole.length === n ? req.hole : null;
   progress(1, 'Finding the direction of the grade');
-  const aniso = req.aniso ?? (req.kind === 'grade' && hole ? fitContinuity(req.xs, req.ys, req.zs, req.values, hole, req.maxDist, (f) => progress(1 + Math.round(f * 3), 'Finding the direction of the grade')) : { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 });
+  const looked = !req.aniso && req.kind === 'grade' && hole ? findContinuity(req.xs, req.ys, req.zs, req.values, hole, req.maxDist, (f) => progress(1 + Math.round(f * 3), 'Finding the direction of the grade')) : null;
+  const aniso = req.aniso ?? (looked ? looked.aniso : { azimuth: 0, plunge: 0, tilt: 0, ratioSemi: 1, ratioMinor: 1 });
   const T = makeTransform(aniso);
   // Centre coordinates to keep precision
   const cx = g.ox + (g.nx * g.dx) / 2, cy = g.oy + (g.ny * g.dy) / 2, cz = g.oz + (g.nz * g.dz) / 2;
@@ -445,8 +494,17 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
   let lastPct = -1;
   // Short axes are stretched, so the fit must look farther to join holes along them. The square root does nearly all of it for a third of the time.
   const stretch = 1 / Math.sqrt(Math.max(0.02, Math.min(1, aniso.ratioSemi, aniso.ratioMinor)));
-  const implicit = req.kind === 'geology' && req.geoMethod !== 'indicator' && hole
-    ? buildImplicit(pts, vals, hole, ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3) * stretch, req.contactSmoothing ?? 0.08, progress)
+  const smoothGeology = req.kind === 'geology' && req.geoMethod !== 'indicator' && hole !== null;
+  const len = req.len && req.len.length === n ? req.len : new Float32Array(n).fill(1);
+  // Thin units are modelled as sheets, and laid over the smooth model of everything else.
+  const sheets = smoothGeology ? findSheets(req.xs, req.ys, req.zs, vals, hole!, len, ncat, req.maxDist, Math.min(g.dx, g.dy, g.dz)) : [];
+  const inSheet = new Uint8Array(n), more = new Uint8Array(ncat);
+  for (const s of sheets) for (const i of s.samples) inSheet[i] = 1;
+  for (let i = 0; i < n; i++) if (!inSheet[i]) more[vals[i]] = 1; // units with samples outside their sheet
+  const rest = Array.from({ length: n }, (_, i) => i).filter((i) => !inSheet[i]);
+  const bySheet = sheets.length ? new Uint8Array(total) : null, depth = new Float64Array(sheets.length);
+  const implicit = smoothGeology
+    ? buildImplicit(Float64Array.from({ length: rest.length * 3 }, (_, i) => pts[rest[Math.floor(i / 3)] * 3 + (i % 3)]), Float32Array.from(rest, (i) => vals[i]), Int32Array.from(rest, (i) => hole![i]), Float32Array.from(rest, (i) => len[i]), ncat, Math.max(req.maxDist * (req.implicitReach ?? 2.5), g.dx * 3) * stretch, req.contactSmoothing ?? 0.08, progress)
     : null;
   const sdv = new Float64Array(Math.max(1, ncat));
   // The implicit fields are smooth, so evaluate them on a lattice of every 2nd block and blend in between.
@@ -532,6 +590,16 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
         } else if (implicit) {
           const pb = b * ncat;
           latticeAt(ix, iy, iz, sdv);
+          if (sheets.length) {
+            let top = -Infinity;
+            for (let c = 0; c < ncat; c++) if (more[c] && sdv[c] > top) top = sdv[c];
+            for (let c = 0; c < ncat; c++) if (!more[c]) sdv[c] = top - 1e6;
+            let on = -1;
+            sheets.forEach((s, i) => { depth[i] = s.inside(x, y, z); if (depth[i] > 0 && (on < 0 || depth[i] > depth[on])) on = i; });
+            // Twice the depth, so the difference to the rock around it is zero exactly on the wall.
+            sheets.forEach((s, i) => { sdv[s.unit] = Math.max(sdv[s.unit], top + 2 * (on < 0 || i === on ? depth[i] : Math.min(depth[i], depth[on] * 0.5))); });
+            if (on >= 0) bySheet![b] = on + 1;
+          }
           let best = 0, bp = -Infinity;
           for (let c = 0; c < ncat; c++) { probs![pb + c] = sdv[c]; if (sdv[c] > bp) { bp = sdv[c]; best = c; } }
           out[b] = best;
@@ -539,7 +607,7 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
           const pb = b * ncat;
           let ws = 0;
           for (let i = 0; i < f; i++) {
-            const w = 1 / (Math.pow(d2[i], pw / 2) + 1e-6);
+            const w = len[idx[i]] / (Math.pow(d2[i], pw / 2) + 1e-6);
             ws += w;
             probs![pb + (vals[idx[i]] | 0)] += w;
           }
@@ -566,22 +634,42 @@ function estimate(req: ModelRequest, progress: Progress): ModelResult {
     const counts = new Float64Array(ncat);
     for (let i = 0; i < total; i++) if (out[i] >= 0) { valid++; counts[out[i]]++; }
     for (let c = 0; c < ncat; c++) proportions.push(valid ? counts[c] / valid : 0);
+    const cell = (v: number, o: number, d: number, m: number) => Math.max(0, Math.min(m - 1, Math.round((v - o) / d)));
+    const room = (x: number, y: number, z: number) => Math.min(x - g.ox + g.dx / 2, g.ox + (g.nx - 0.5) * g.dx - x, y - g.oy + g.dy / 2, g.oy + (g.ny - 0.5) * g.dy - y, z - g.oz + g.dz / 2, g.oz + (g.nz - 0.5) * g.dz - z, surfaceAt(req, cell(x, g.ox, g.dx, g.nx), cell(y, g.oy, g.dy, g.ny)) - z);
     for (let c = 0; c < ncat; c++) {
       progress(86 + Math.floor((c / ncat) * 12), `Building ${req.categories[c]} solid`);
+      const own = sheets.findIndex((s) => s.unit === c), solid = own < 0 ? null : sheets[own].solid(room);
+      if (solid && !more[c]) { meshes.push({ label: req.categories[c], thin: true, ...solid }); continue; }
       if (counts[c] === 0) { meshes.push({ label: req.categories[c], positions: new Float32Array(0), indices: new Uint32Array(0) }); continue; }
       for (let i = 0; i < total; i++) {
         if (out[i] < 0) { field[i] = -Infinity; continue; }
+        if (solid && bySheet![i] === own + 1) { field[i] = -1e-3; continue; } // already in the sheet's own solid
         const pb = i * ncat;
         let other = ncat > 1 ? -Infinity : probs![pb + c] - 1; // signed distances can all be below zero
         for (let o = 0; o < ncat; o++) if (o !== c && probs![pb + o] > other) other = probs![pb + o];
         field[i] = probs![pb + c] - other;
       }
       const m = surfaceNets(field, g, req.smooth);
-      meshes.push({ label: req.categories[c], ...m });
+      meshes.push({ label: req.categories[c], ...(solid ? { thin: true, ...join(m, solid) } : m) });
     }
   }
+  const notes: string[] = [];
+  if (looked?.unsure) notes.push('The holes do not show clearly in which direction the grade carries on. If you know the dip of the ore, type it in under Advanced settings and build again.');
+  const size = Math.max(g.dx, g.dy, g.dz), fewer = sheets.filter((s) => s.thickness < size).map((s) => `${req.categories[s.unit]} (about ${s.thickness.toFixed(1)} m)`);
+  if (fewer.length) notes.push(`Thinner than the ${Math.round(size * 100) / 100} m blocks: ${fewer.join(', ')}. The solid is right, but volumes and tonnes counted from the blocks are rough. Use smaller blocks for those.`);
+  if (req.kind === 'geology') {
+    const logged = new Set(vals), gone = req.categories.filter((_, c) => logged.has(c) && !out.includes(c) && !sheets.some((s) => s.unit === c));
+    if (gone.length) notes.push(`Logged, but too thin or too scattered to show in this model: ${gone.join(', ')}.`);
+  }
   progress(100, 'Done');
-  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions, aniso };
+  return { kind: req.kind, grid: g, values: out, meshes, variogram: vario, elapsedMs: performance.now() - t0, categories: req.categories, proportions, aniso, ...(notes.length ? { notes } : {}) };
+}
+
+function join(a: Omit<MeshData, 'label'>, b: Omit<MeshData, 'label'>): Omit<MeshData, 'label'> {
+  const positions = new Float32Array(a.positions.length + b.positions.length), indices = new Uint32Array(a.indices.length + b.indices.length), k = a.positions.length / 3;
+  positions.set(a.positions); positions.set(b.positions, a.positions.length);
+  indices.set(a.indices); b.indices.forEach((v, i) => { indices[a.indices.length + i] = v + k; });
+  return { positions, indices };
 }
 
 /**

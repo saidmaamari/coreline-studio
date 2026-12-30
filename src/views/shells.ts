@@ -29,3 +29,20 @@ export function codeSolids(r: ModelResult): MeshData[] {
   if (!m) rocks.set(r.values, (m = r.categories.map((label, c) => ({ label, ...surfaceNets(Float32Array.from(r.values, (v) => (v < 0 ? -Infinity : v === c ? 1 : -1)), r.grid, 3) }))));
   return m;
 }
+
+/** Where a mesh meets a plane: pieces of line in (u, v). `project` turns a point into (u, v, distance to the plane). */
+export function cutMesh(m: Pick<MeshData, 'positions' | 'indices'>, project: (x: number, y: number, z: number) => [number, number, number]): [[number, number], [number, number]][] {
+  const n = m.positions.length / 3, P = new Float64Array(n * 3), out: [[number, number], [number, number]][] = [];
+  for (let i = 0; i < n; i++) P.set(project(m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2]), i * 3);
+  for (let t = 0; t < m.indices.length; t += 3) {
+    const at: [number, number][] = [];
+    for (let e = 0; e < 3; e++) {
+      const a = m.indices[t + e] * 3, b = m.indices[t + ((e + 1) % 3)] * 3, da = P[a + 2], db = P[b + 2];
+      if (da > 0 === db > 0) continue;
+      const k = da / (da - db);
+      at.push([P[a] + (P[b] - P[a]) * k, P[a + 1] + (P[b + 1] - P[a + 1]) * k]);
+    }
+    if (at.length === 2) out.push([at[0], at[1]]);
+  }
+  return out;
+}

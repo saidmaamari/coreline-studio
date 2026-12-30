@@ -65,8 +65,9 @@ function modelResult(r: unknown): boolean {
   if (n > MAX_CELLS || n !== r.values.length) return false;
   r.categories = texts(r.categories);
   r.meshes = objs(r.meshes).filter((m) => m.positions instanceof Float32Array && m.indices instanceof Uint32Array);
-  for (const m of r.meshes as Obj[]) m.label = text(m.label);
+  for (const m of r.meshes as Obj[]) { m.label = text(m.label); if (m.thin !== true) delete m.thin; }
   if (!Array.isArray(r.proportions)) r.proportions = [];
+  if (r.notes !== undefined) r.notes = texts(r.notes).slice(0, 10);
   return true;
 }
 

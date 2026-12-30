@@ -86,45 +86,30 @@ export function compositeNumeric(
   return out;
 }
 
-/** Categorical composites: majority (by length) category per composite. */
+/**
+ * Logged units cut into pieces of at most `length`. Every piece is one unit and every logged contact is kept,
+ * so a thin unit is never outvoted by the thicker ones around it.
+ */
 export function compositeCategorical(
   rows: IntervalRow[],
   column: string,
   length: number,
 ): { from: number; to: number; value: string }[] {
-  const out: { from: number; to: number; value: string }[] = [];
-  if (rows.length === 0 || length <= 0) return out;
-  const sorted = rows.filter((r) => inReach(r.from) && inReach(r.to)).sort((a, b) => a.from - b.from);
-  if (!sorted.length) return out;
-  const start = Math.floor(sorted[0].from / length) * length;
-  const end = Math.max(...sorted.map((r) => r.to));
-  let j0 = 0;
-  for (let a = start; a < end - 1e-9; a += length) {
-    const b = a + length;
-    const acc = new Map<string, number>();
-    while (j0 < sorted.length && sorted[j0].to <= a) j0++;
-    for (let j = j0; j < sorted.length && sorted[j].from < b; j++) {
-      const r = sorted[j];
-      const v = r.values[column];
-      if (v === null || v === undefined || v === '') continue;
-      const ov = Math.min(b, r.to) - Math.max(a, r.from);
-      if (ov <= 0) continue;
-      const k = String(v);
-      acc.set(k, (acc.get(k) ?? 0) + ov);
-    }
-    let best: string | null = null;
-    let bw = 0;
-    let total = 0;
-    for (const [k, w] of acc) {
-      total += w;
-      if (w > bw) {
-        bw = w;
-        best = k;
-      }
-    }
-    if (best !== null && total >= length * 0.5) out.push({ from: a, to: b, value: best });
+  const runs: { from: number; to: number; value: string }[] = [];
+  if (length <= 0) return runs;
+  let end = -Infinity;
+  for (const r of rows.filter((q) => inReach(q.from) && inReach(q.to)).sort((a, b) => a.from - b.from)) {
+    const v = r.values[column], from = Math.max(r.from, end); // ground logged twice counts once
+    if (v === null || v === undefined || v === '' || r.to - from <= 1e-6) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.value === String(v) && from - last.to < 0.01) last.to = r.to;
+    else runs.push({ from, to: r.to, value: String(v) });
+    end = r.to;
   }
-  return out;
+  return runs.flatMap(({ from, to, value }) => {
+    const n = Math.max(1, Math.ceil((to - from) / length - 1e-6)), step = (to - from) / n;
+    return Array.from({ length: n }, (_, i) => ({ from: from + i * step, to: from + (i + 1) * step, value }));
+  });
 }
 
 export interface InterceptParams {

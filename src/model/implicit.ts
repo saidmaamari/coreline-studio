@@ -1,7 +1,7 @@
 // Implicit geology modelling: one smooth signed-distance field per rock unit.
 //
-// 1. Contacts: wherever the logged unit changes down a hole, the midpoint between the two
-//    samples is a contact point of both units.
+// 1. Contacts: wherever the logged unit changes down a hole, the point where one sample ends and
+//    the next begins is a contact point of both units.
 // 2. Signed distance: every sample gets, for every unit, its 3D distance to that unit's
 //    nearest contact (positive inside the unit, negative outside), capped at `cap`.
 // 3. Interpolation: a global radial basis function fit (compact Wendland C2 kernel, which is
@@ -97,6 +97,7 @@ export function buildImplicit(
   pts: Float64Array, // transformed sample positions (n * 3)
   cats: Float32Array, // unit index per sample
   hole: Int32Array, // hole index per sample (samples ordered down each hole)
+  len: Float32Array, // metres of hole each sample stands for
   ncat: number,
   radiusIn: number, // kernel support (transformed metres)
   smoothing: number, // ridge term, ~0.02 (tight) to 0.3 (very smooth)
@@ -111,7 +112,7 @@ export function buildImplicit(
   let contacts = 0;
   for (let i = 0; i + 1 < n; i++) {
     if (hole[i] !== hole[i + 1] || cats[i] === cats[i + 1]) continue;
-    const mx = (pts[3 * i] + pts[3 * i + 3]) / 2, my = (pts[3 * i + 1] + pts[3 * i + 4]) / 2, mz = (pts[3 * i + 2] + pts[3 * i + 5]) / 2;
+    const t = len[i] / (len[i] + len[i + 1] || 1), mx = pts[3 * i] + (pts[3 * i + 3] - pts[3 * i]) * t, my = pts[3 * i + 1] + (pts[3 * i + 4] - pts[3 * i + 1]) * t, mz = pts[3 * i + 2] + (pts[3 * i + 5] - pts[3 * i + 2]) * t;
     cps[cats[i] | 0].push(mx, my, mz);
     cps[cats[i + 1] | 0].push(mx, my, mz);
     nearContact[i] = nearContact[i + 1] = 1;

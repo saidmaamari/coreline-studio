@@ -1,4 +1,5 @@
 import { structureColor } from './structures';
+import { cutMesh } from './shells';
 import { demSample, demTint, projectDem, traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
@@ -189,7 +190,11 @@ export class SectionView {
     return [d0, ...Array.from(path.md).filter((d) => d > d0 && d < d1), d1].map((d) => { const p = positionAt(path, d), [u, v] = this.project(p.x, p.y, p.z); return [this.sx(u), this.sy(v)]; });
   }
 
+  /** Cuts of the thin units on this section, made when first drawn. */
+  private thinCuts = new Map<string, ReturnType<typeof cutMesh>>();
+
   private rebuildSlice() {
+    this.thinCuts.clear();
     this.sliceImg = null;
     this.sliceRect = null;
     const r = state.model, meta = state.modelMeta, s = state.section;
@@ -239,6 +244,27 @@ export class SectionView {
     this.sliceRect = { u0, u1, v0, v1 };
   }
 
+  /** Walls of the thin units, which the blocks show only as scattered squares: exact, and never thinner than a visible line. */
+  private drawThin() {
+    const m = state.activeModel(), ctx = this.ctx;
+    if (!m?.result || !m.meta || m.result.kind !== 'geology') return;
+    for (const q of m.result.meshes) {
+      if (!q.thin || !state.classShown(m.meta.field, q.label)) continue;
+      const path = new Path2D(), L = this.mode === 'section' ? state.section!.halfLength : Infinity;
+      const off = this.mode === 'level' ? state.level.rl - this.slab().mid : 0;
+      let cut = this.thinCuts.get(q.label);
+      if (!cut) this.thinCuts.set(q.label, (cut = cutMesh(q, (x, y, z) => { const p = this.project(x, y, z); p[2] -= off; return p; })));
+      for (const [a, b] of cut) {
+        if (Math.max(Math.abs(a[0]), Math.abs(b[0])) > L) continue;
+        path.moveTo(this.sx(a[0]), this.sy(a[1])); path.lineTo(this.sx(b[0]), this.sy(b[1]));
+      }
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = cssVar('--c-text'); ctx.lineWidth = 3.5; ctx.stroke(path); // a dark edge, so pale colours show too
+      ctx.strokeStyle = state.project!.style.categoryColors[m.meta.field]?.[q.label] ?? '#999999'; ctx.lineWidth = 2; ctx.stroke(path);
+      ctx.lineCap = 'butt';
+    }
+  }
+
   draw() {
     const ctx = this.ctx;
     const W = this.W, H = this.H;
@@ -267,6 +293,7 @@ export class SectionView {
       ctx.drawImage(this.sliceImg, this.sx(r.u0), this.sy(r.v1), (r.u1 - r.u0) * this.scale, (r.v1 - r.v0) * this.scale);
     }
     this.drawGrid();
+    if (this.showModel) this.drawThin();
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
     this.drawAreas();

@@ -65,7 +65,7 @@ const CONTACT_SMOOTH = [0.01, 0.03, 0.06, 0.12, 0.25];
 /** Fewer samples than this cannot carry a model. */
 const LEAST = 5;
 /** Way of estimating. Models built with an older one say so. */
-const METHOD = 'v3';
+const METHOD = 'v4';
 
 /** One number that changes when any of the values, their places or their order do. */
 function fingerprint(...lists: ArrayLike<number>[]): number {
@@ -372,7 +372,7 @@ export class ModelPanel {
   // ---------- Modelling ----------
   private samples(ref: string, comp: number, kind: 'numeric' | 'categorical', p: Plan) {
     const f = state.field(ref)!;
-    const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [];
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [], vs: number[] = [], hs: number[] = [], ls: number[] = [];
     let holeNo = 0;
     const met = new Set(kind === 'categorical' ? f.table.rows.map((r) => String(r.values[f.column] ?? '')) : []);
     const cats = kind === 'categorical' ? state.categories(ref).filter((c) => met.has(c)) : []; // only codes that were logged
@@ -389,10 +389,10 @@ export class ModelPanel {
         const p = positionAt(path, (cp.from + cp.to) / 2);
         const v = kind === 'numeric' ? (cp.value as number) : ci.get(cp.value as string);
         if (v === undefined || !Number.isFinite(v)) continue;
-        xs.push(p.x); ys.push(p.y); zs.push(p.z); vs.push(v); hs.push(holeNo);
+        xs.push(p.x); ys.push(p.y); zs.push(p.z); vs.push(v); hs.push(holeNo); ls.push(cp.to - cp.from);
       }
     }
-    return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs) };
+    return { xs: Float64Array.from(xs), ys: Float64Array.from(ys), zs: Float64Array.from(zs), vals: Float32Array.from(vs), cats, hole: Int32Array.from(hs), len: Float32Array.from(ls) };
   }
 
   /** Direction from the shape of the logged units (geology), or of the richest samples (earlier grade models). */
@@ -462,7 +462,7 @@ export class ModelPanel {
     try {
       for (const [n, { ref, f, s, kind, smp }] of all.entries()) {
         const { composites: _c, made: _m, aniso, ...how } = s;
-        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, fingerprint(smp.vals, smp.xs, smp.ys, smp.zs, smp.hole, surface)]), had = m.attrs.find((a) => a.meta.field === ref);
+        const sign = METHOD + JSON.stringify([how, s.anisoSet ? aniso : null, grid, smp.cats, smp.vals.length, fingerprint(smp.vals, smp.xs, smp.ys, smp.zs, smp.hole, smp.len, surface)]), had = m.attrs.find((a) => a.meta.field === ref);
         if (had && s.made === sign && all.length > 1) { made.push(had); continue; } // nothing changed for this column
         const head = all.length > 1 ? `${f.column}, ${n + 1} of ${all.length}. ` : '', sorted = Array.from(smp.vals).sort((a, b) => a - b);
         const req: ModelRequest = {
@@ -471,7 +471,7 @@ export class ModelPanel {
           topCut: kind === 'grade' && s.topCut ? sorted[Math.floor(sorted.length * 0.995)] : null,
           surface: surface.slice(), isoLevels: [], smooth: s.smooth,
           geoMethod: kind === 'geology' ? s.geoMethod ?? 'implicit' : undefined,
-          hole: smp.hole, implicitReach: 3.75,
+          hole: smp.hole, len: smp.len, implicitReach: 3.75,
           contactSmoothing: CONTACT_SMOOTH[(s.contactSmooth ?? 2) - 1],
         };
         const count = smp.vals.length;
@@ -508,6 +508,7 @@ export class ModelPanel {
     const el = h('div', { class: 'model-result' });
     const g = r.grid;
     el.append(h('div', { class: 'hint' }, `${meta.method}, ${(g.nx * g.ny * g.nz).toLocaleString('en-US')} blocks of ${fmt(g.dx, 1)} m, ${s.composites.toLocaleString('en-US')} composites`));
+    for (const t of r.notes ?? []) el.append(h('div', { class: 'hint warn-text' }, t));
     if (r.kind === 'grade') {
       const bv = g.dx * g.dy * g.dz;
       const cuts = state.materials(meta.field).breaks;
