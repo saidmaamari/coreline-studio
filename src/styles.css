@@ -1062,3 +1062,18 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .bench-cut { overflow-x: auto; }
 .parts .swatch { margin-right: 6px; }
 .parts td { white-space: nowrap; }
+
+/* ---------- Several models at once, and which of their blocks are drawn ---------- */
+.legend-part + .legend-part { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+.under.many { max-width: min(36vw, 480px); white-space: nowrap; }
+.under.many i { font-style: normal; color: var(--text-3); }
+.under.many i:not(:first-child) { margin-left: 8px; }
+.filter-editor { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.filter-row { width: 100%; border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px; }
+.filter-head { display: flex; align-items: center; gap: 4px; }
+.filter-head select { flex: 1; min-width: 0; }
+.filter-range { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.filter-num { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.filter-num input { width: 100%; min-width: 0; }
+.filter-codes { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 168px; overflow: auto; }
+.filter-codes .inline { gap: 6px; }

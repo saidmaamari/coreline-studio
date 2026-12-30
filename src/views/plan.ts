@@ -18,6 +18,7 @@ import { openSection } from '../ui/sections';
 import { leg, type P3 } from '../core/ruler';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
+import { drawn } from '../models';
 import { levelImage } from './blockDraw';
 import { freeLabels } from './labels';
 import { GroundImage } from './groundImage';
@@ -36,7 +37,7 @@ export class PlanView {
   private blockLayer = L.layerGroup();
   private areaLayer = L.layerGroup();
   /** Thin lines between blocks, only when zoomed in enough to see them. */
-  private blockLines = false;
+  private blockLines = '';
   private plannedLayer = L.layerGroup();
   private banner = h('div', { class: 'map-banner hidden', role: 'status' });
   /** Set by the Plan tool: a click on the map places a hole here. */
@@ -132,8 +133,7 @@ export class PlanView {
         cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) });
       });
       this.map.on('zoomend', () => {
-        const g = state.model?.grid;
-        if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
+        if (this.linesNow() !== this.blockLines) this.drawBlocks();
       });
       this.map.on('moveend', () => this.drawNames());
       this.map.on('mouseout', () => cursor.set(null));
@@ -370,16 +370,17 @@ export class PlanView {
     return this.map.latLngToContainerPoint(this.toLL(g.ox, g.oy)).distanceTo(this.map.latLngToContainerPoint(this.toLL(g.ox + g.dx, g.oy)));
   }
 
-  /** Blocks of the shown model at the level picked on the ladder. */
+  /** Which of the shown models have blocks large enough on screen for lines between them. */
+  private linesNow(): string { return state.shownModels.filter((m) => this.blockPx(m.result!.grid) >= 9).map((m) => m.id).join(); }
+  /** Blocks of the shown models at the level picked on the ladder. The leading one lies on top. */
   private drawBlocks() {
     this.blockLayer.clearLayers();
-    const m = state.activeModel();
-    if (!this.map || !m || !m.visible || !m.result || !m.meta) return;
-    this.blockLines = this.blockPx(m.result.grid) >= 9;
-    const im = levelImage(m, state.mapRl, this.blockLines);
-    if (!im) return;
-    const b = im.bounds;
-    new GroundImage(im.url, this.corners(b), { pane: 'blocks', opacity: 0.88, interactive: false, className: this.blockLines ? '' : 'block-image' }).addTo(this.blockLayer);
+    if (!this.map) return;
+    this.blockLines = this.linesNow();
+    for (const m of state.shownModels) {
+      const lines = this.blockPx(m.result!.grid) >= 9, im = levelImage(drawn(m), state.mapRl, lines);
+      if (im) new GroundImage(im.url, this.corners(im.bounds), { pane: 'blocks', opacity: 0.88, interactive: false, className: lines ? '' : 'block-image' }).addTo(this.blockLayer);
+    }
   }
 
   private drawAreas() {

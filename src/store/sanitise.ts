@@ -81,6 +81,7 @@ function model(m: Obj): boolean {
   m.name = text(m.name, 'Model');
   m.summary = text(m.summary);
   if (m.note !== undefined) m.note = text(m.note);
+  if (m.filters !== undefined) m.filters = objs(m.filters).filter((f) => text(f.field)).map((f) => ({ field: text(f.field), ...(isNum(f.min) ? { min: f.min } : {}), ...(isNum(f.max) ? { max: f.max } : {}), ...(Array.isArray(f.codes) ? { codes: texts(f.codes) } : {}) }));
   if (Array.isArray(m.attrs) && m.attrs.length) {
     if ((m.result || m.meta) && !modelColumn(m)) { m.result = null; m.meta = null; }
     m.attrs = objs(m.attrs).filter(modelColumn);

@@ -17,7 +17,8 @@ import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noModel, noSolids, saveSolids, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
 import { openFiles, openImport } from './ui/importer';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
-import { renderLegend } from './ui/legend';
+import { filtersText } from './models';
+import { modelLegend, renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
 import { DataView, type Section as DataPage } from './views/data';
 import { reportOn } from './views/modelReport';
@@ -236,8 +237,8 @@ const ribbon = new Ribbon([
       { id: 'box', small, label: '3D box', what: 'Show or hide the box around your data in 3D, with its floor grid and coordinates.', icon: 'box3d', run: () => { setView('3d'); three.setBox(!three.boxShown); ribbon.sync(); }, on: () => three.boxShown },
     ] },
     { label: 'Appearance', tools: [
-      { id: 'ghost', small, label: 'See through', more: true, what: 'How solid the block model looks in 3D.', icon: 'ghost', off: noModel, run: (b) => menu(b, ([[1, 'Solid'], [0.75, 'A little'], [0.5, 'Half'], [0.25, 'Mostly']] as const).map(([v, label]) => ({ label, on: Math.abs(three.modelLook().opacity - v) < 0.01, run: () => modelLook({ opacity: v }) }))) },
-      { id: 'as-blocks', small, label: 'As blocks', what: 'Draw the model as its own blocks in 3D, instead of smooth solids.', icon: 'blocks', off: noModel, on: () => three.modelLook().blocks, run: () => { modelLook({ blocks: !three.modelLook().blocks }); ribbon.sync(); } },
+      { id: 'ghost', small, label: 'See through', more: true, what: 'How solid the block model looks in 3D. With several on screen: the one you clicked last.', icon: 'ghost', off: noModel, run: (b) => menu(b, ([[1, 'Solid'], [0.75, 'A little'], [0.5, 'Half'], [0.25, 'Mostly']] as const).map(([v, label]) => ({ label, on: Math.abs(three.modelLook().opacity - v) < 0.01, run: () => modelLook({ opacity: v }) }))) },
+      { id: 'as-blocks', small, label: 'As blocks', what: 'Draw the model as its own blocks in 3D, instead of smooth solids. With several on screen: the one you clicked last.', icon: 'blocks', off: noModel, on: () => three.modelLook().blocks, run: () => { modelLook({ blocks: !three.modelLook().blocks }); ribbon.sync(); } },
       { id: 'exag', small, label: 'Stretch', more: true, what: 'Stretch 3D heights so flat ground is easier to read.', icon: 'stretch', on: () => three.getExag() !== 1,
         run: (b) => menu(b, [1, 1.5, 2, 3, 5].map((v) => ({ label: v === 1 ? 'True scale' : `${v} times`, on: three.getExag() === v, run: () => { setView('3d'); three.setExag(v); ribbon.sync(); } }))) },
       { id: 'basemap', label: 'Background', more: true, what: 'Satellite or street map behind your data. Off until you switch it on. The pictures come from Esri or OpenStreetMap, who can see which area you are looking at, but not your holes or grades.', icon: 'basemap', on: () => plan.basemap !== 'none',
@@ -333,7 +334,7 @@ const search = () => {
     { label: 'Layers', list: () => [
       ...state.layers.map((l) => ({ name: l.name, where: 'Layer', icon: 'folder' as const, run: () => reveal(l.id) })),
       ...state.holeSets.filter((q) => state.setCount(q.id)).map((q) => ({ name: q.name, where: 'Drill holes', icon: 'holes' as const, run: () => { reveal(setKey(q.id)); state.setHolesShown(true, q.id); } })),
-      ...state.builtModels().map((m) => ({ name: m.name, where: 'Block model', also: m.attrs.map((a) => a.meta.label).join(' '), icon: 'blocks' as const, run: () => { reveal(modelKey(m.id)); state.showModel(m.id); } })),
+      ...state.builtModels().map((m) => ({ name: m.name, where: 'Block model', also: m.attrs.map((a) => a.meta.label).join(' '), icon: 'blocks' as const, run: () => { reveal(modelKey(m.id)); state.setModelsShown([m.id], true); } })),
       ...state.mapLayers.map((l) => ({ name: l.name, where: 'File', icon: 'lines' as const, run: () => { if (!l.visible) state.updateMapLayer(l.id, { visible: true }); reveal(mapKey(l.id)); state.setTarget({ kind: 'layer', id: l.id }); zoom(); } })),
     ] },
     { label: 'Sections', list: () => savedSections().map((q) => ({ name: q.name, where: 'Saved section', also: 'section', icon: 'section' as const, run: () => { openSection(q.id); setView('section'); section.show('section'); } })) },
@@ -357,7 +358,7 @@ const header = h('header', { class: 'topbar' },
 const tree = new LayerTree({
   addFiles: (layer) => addData(layer),
   buildModel: (id) => { modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
-  modelLook: (p) => three.modelLook(p),
+  modelLook: (p, id) => three.modelLook(p, id),
   section: (id) => { openSection(id); setView(view() === 'map' && !layout.shown ? 'map' : 'section'); if (view() === 'section') section.show('section'); },
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
 });
@@ -404,7 +405,11 @@ function syncModes() {
   modesDue = requestAnimationFrame(() => {
     const out: Mode[] = [], m = state.activeModel(), s = state.picked;
     if (state.tool && !wide(state.activeView)) out.push({ label: TOOL_NAMES[state.tool], out: 'Close this tool', leave: () => setTool(null) });
-    if (m?.visible && m.result) out.push({ label: `${m.name}, ${m.meta?.label ?? ''}`, out: 'Hide this block model', leave: () => state.showModel(null) });
+    for (const q of [...state.shownModels].reverse()) {
+      out.push({ label: `${q.name}, ${q.meta?.label ?? ''}`, out: 'Hide this block model', leave: () => state.setModelsShown([q.id], false) });
+      const only = filtersText(q);
+      if (only) out.push({ label: `Only ${only}`, out: `Show every block of ${q.name}`, leave: () => state.setFilters(q.id, []) });
+    }
     if (s) out.push({ label: `Level ${s.lo} to ${s.hi} m`, out: 'Show all levels', leave: () => state.clearSlice() });
     if (s && state.cut.on) out.push({ label: '3D cut', out: 'Stop cutting the 3D view', leave: () => { state.cut.on = false; state.emit('level'); } });
     if (three.corridor) out.push({ label: 'Section only', out: 'Show everything in 3D again', leave: () => { three.setCorridor(false); ribbon.sync(); syncModes(); } });
@@ -413,7 +418,7 @@ function syncModes() {
     if (gone.length) out.push({ label: gone.length === 1 ? `${gone[0].name} hidden` : `${gone.length} areas hidden`, action: 'Show', out: 'Show these areas', leave: () => state.setAreasShown(true) });
     const off = state.mapLayers.filter((l) => !l.visible);
     if (off.length) out.push({ label: off.length === 1 ? `${off[0].name} hidden` : `${off.length} layers hidden`, action: 'Show', out: 'Show these layers', leave: () => off.forEach((l) => state.updateMapLayer(l.id, { visible: true })) });
-    if (m?.visible && [...state.hiddenClasses].some((k) => k.startsWith(`${m.meta?.field}|`))) out.push({ label: 'Some materials hidden', action: 'Show', out: 'Show every material', leave: () => { state.hiddenClasses.clear(); state.touch(); state.emit('style'); } });
+    if (m?.visible && state.shownModels.some((q) => [...state.hiddenClasses].some((k) => k.startsWith(`${q.meta?.field}|`)))) out.push({ label: 'Some materials hidden', action: 'Show', out: 'Show every material', leave: () => { state.hiddenClasses.clear(); state.touch(); state.emit('style'); } });
     showModes(modes, out, () => { setTool(null); three.setCorridor(false); state.resetView(); if (state.activeView === '3d') three.viewPreset('iso'); else if (state.activeView === 'map') plan.fit(); });
   });
 }
@@ -455,7 +460,7 @@ function setTool(t: ToolKey | null, go = true) {
     placing = true;
     // Show what the holes are being planned against.
     if (!state.model) { const m = state.models.find((x) => x.imported); if (m) { state.showModel(m.id); lent = m.id; } }
-  } else if (lent) { const id = lent; lent = null; if (state.activeModelId === id) state.showModel(null); } // put the picture back as it was
+  } else if (lent) { const id = lent; lent = null; state.setModelsShown([id], false); } // put the picture back as it was
   plan.onPlace = t === 'plan' && placing ? placeHole : null;
   plan.syncCursor();
   if (t !== was) state.touch();
@@ -511,8 +516,7 @@ function renderLegendAll() {
   const a = document.getElementById('plan-legend');
   const b = document.getElementById('three-legend');
   const b2 = document.getElementById('three-legend2');
-  const meta = state.modelMeta, title = meta ? `${state.activeModel()!.name}, ${meta.label}` : undefined;
-  for (const el of [a, b]) if (el) renderLegend(el, meta ? meta.field : state.colorBy, title);
+  for (const el of [a, b]) if (el) { if (state.model) modelLegend(el); else renderLegend(el, state.colorBy); }
   if (b2) {
     if (state.holesShowOther) renderLegend(b2, state.holeField, `Drill holes · ${state.field(state.holeField)?.label ?? ''}`);
     else { const sf = state.holesVisible() ? state.stripField : null; renderLegend(b2, sf, sf ? `Secondary · ${state.field(sf)?.label ?? ''}` : undefined); }

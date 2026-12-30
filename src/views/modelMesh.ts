@@ -5,7 +5,7 @@ import type { ModelResult } from '../model/engine';
 import { state, type ModelEntry } from '../state';
 import { classSolids, codeSolids } from './shells';
 
-export interface ModelLook { origin: THREE.Vector3; clip: THREE.Plane[]; /** Elevations shown when the view is cut to a level. */ band: { lo: number; hi: number } | null; opacity: number; blocks: boolean; /** Ground kept when only the section is shown, in project coordinates. */ corridor: Corridor | null; /** Planes for blocks, when these differ from `clip`. */ blockClip?: THREE.Plane[] }
+export interface ModelLook { origin: THREE.Vector3; clip: THREE.Plane[]; /** Elevations shown when the view is cut to a level. */ band: { lo: number; hi: number } | null; opacity: number; blocks: boolean; /** Ground kept when only the section is shown, in project coordinates. */ corridor: Corridor | null; /** Planes for blocks, when these differ from `clip`. */ blockClip?: THREE.Plane[]; /** Number of models drawn in front of this one where they share the same ground. */ behind?: number }
 /** A vertical slab: its middle, the direction across it, and half its width. */
 export interface Corridor { cx: number; cy: number; vx: number; vy: number; half: number }
 /** Models with more cells than this are drawn as blocks; smooth solids would take too long to make. */
@@ -38,7 +38,7 @@ export function addModel(to: THREE.Group, m: ModelEntry, o: ModelLook) {
     const op = q.below ? o.opacity * (ore ? 0.12 : 0.4) : r.kind === 'grade' ? Math.min(1, o.opacity * (0.45 + 0.55 * ((i + 1) / nShell))) : o.opacity;
     const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
       color: new THREE.Color(q.hex), roughness: 0.65, metalness: 0.05, transparent: op < 1, opacity: op,
-      side: THREE.DoubleSide, depthWrite: op >= 0.95, clippingPlanes: o.clip, polygonOffset: true, polygonOffsetFactor: 1,
+      side: THREE.DoubleSide, depthWrite: op >= 0.95, clippingPlanes: o.clip, polygonOffset: true, polygonOffsetFactor: 1 + (o.behind ?? 0), polygonOffsetUnits: (o.behind ?? 0) * 4,
     }));
     mesh.name = q.key;
     mesh.userData.faint = q.below && ore;
@@ -81,7 +81,7 @@ function addBlocks(to: THREE.Group, m: ModelEntry, o: ModelLook) {
       const a = alpha(c), ids = list[c], stride = Math.max(1, Math.ceil(ids.length / Math.max(room, 20_000))), count = Math.ceil(ids.length / stride);
       room -= count;
       if (!count) continue;
-      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: o.blockClip ?? o.clip, transparent: a < 1, opacity: a });
+      const mat = new THREE.MeshLambertMaterial({ color: new THREE.Color(colors[c]), clippingPlanes: o.blockClip ?? o.clip, transparent: a < 1, opacity: a, polygonOffset: !!o.behind, polygonOffsetFactor: o.behind ?? 0, polygonOffsetUnits: (o.behind ?? 0) * 4 });
       const inst = new THREE.InstancedMesh(a < 1 ? sizes.glass : sizes.solid, mat, count);
       for (let k = 0; k < count; k++) {
         const i = ids[k * stride], iz = Math.floor(i / sz), iy = Math.floor((i - iz * sz) / sy), ix = i - iz * sz - iy * sy;

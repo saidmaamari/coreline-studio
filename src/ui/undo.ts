@@ -37,7 +37,6 @@ function go(s: Step, to: Step['before'], word: string, other: { label: string; r
     state.models = out.models as ModelEntry[];
     for (const m of state.models) useAttr(m, m.meta?.field);
     const back = state.models.filter((m) => !had.has(m.id)), seen = back.find((m) => m.visible);
-    if (seen) for (const m of state.models) m.visible = m === seen;
     if (back.length) state.activeModelId = (seen ?? back[0]).id;
     if (!state.models.some((m) => m.id === state.activeModelId)) state.activeModelId = state.models[state.models.length - 1]?.id ?? null;
   }

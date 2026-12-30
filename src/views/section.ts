@@ -7,7 +7,8 @@ import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
 import { runsWithin } from '../core/inside';
 import { rgbToHex } from '../core/color';
-import { sectionSlice, sliceImage } from './sectionSlice';
+import { sectionSlice, sliceImage, type Slice } from './sectionSlice';
+import { drawn } from '../models';
 import { askName, askSeries, openSection, savedNow, savedSections, step, stepTo } from '../ui/sections';
 import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
@@ -18,9 +19,9 @@ import { tip } from '../ui/tip';
 import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { HolePath, Intercept, IntervalRow } from '../core/types';
-import { state } from '../state';
+import { state, type ModelEntry } from '../state';
 import { download, h, numInput, select } from '../ui/dom';
-import { renderLegend } from '../ui/legend';
+import { modelLegend, renderLegend } from '../ui/legend';
 import { niceStep } from './three3d';
 import { stepDecimals } from '../core/steps';
 import { placeTags } from './labels';
@@ -37,8 +38,8 @@ export class SectionView {
   private ctx: CanvasRenderingContext2D;
   private mode: Mode = 'section';
   private u0 = 0; private v0 = 0; private scale = 1; // view transform
-  private sliceImg: HTMLCanvasElement | null = null;
-  private sliceRect: { u0: number; u1: number; v0: number; v1: number } | null = null;
+  /** The shown models where they are cut, the leading one last. */
+  private slices: { img: HTMLCanvasElement; u0: number; u1: number; v0: number; v1: number }[] = [];
   private showModel = true;
   private showIntercepts = true;
   private drawn: DrawnInterval[] = [];
@@ -209,28 +210,29 @@ export class SectionView {
 
   private rebuildSlice() {
     this.thinCuts.clear();
-    this.sliceImg = null;
-    this.sliceRect = null;
-    const m = state.activeModel(), s = state.section;
-    if (!state.model || !state.modelMeta || !m || (this.mode === 'section' && !s)) return;
-    if (this.mode === 'section' && s) { const q = sectionSlice(m, s, 150); if (q) { this.sliceImg = q.img; this.sliceRect = q; } return; }
-    const g = state.model.grid, [u0, v0, u1, v1] = gridBox(g);
+    this.slices = state.shownModels.flatMap((m) => this.sliceOf(drawn(m)) ?? []);
+  }
+
+  private sliceOf(m: ModelEntry): Slice | null {
+    const s = state.section;
+    if (this.mode === 'section') return s && sectionSlice(m, s, 150);
+    const g = m.result!.grid, [u0, v0, u1, v1] = gridBox(g);
     let nu = g.nx, nv = g.ny;
     if (g.rot) { const st = Math.max(Math.min(g.dx, g.dy) / 4, Math.max(u1 - u0, v1 - v0) / 2000); nu = Math.ceil((u1 - u0) / st); nv = Math.ceil((v1 - v0) / st); }
-    this.sliceImg = sliceImage(m, nu, nv, (i, j) => [u0 + ((i + 0.5) / nu) * (u1 - u0), v1 - ((j + 0.5) / nv) * (v1 - v0), state.level.rl], 150);
-    if (this.sliceImg) this.sliceRect = { u0, u1, v0, v1 };
+    const img = sliceImage(m, nu, nv, (i, j) => [u0 + ((i + 0.5) / nu) * (u1 - u0), v1 - ((j + 0.5) / nv) * (v1 - v0), state.level.rl], 150);
+    return img && { img, u0, u1, v0, v1 };
   }
 
   /** Walls of the thin units, which the blocks show only as scattered squares: exact, and never thinner than a visible line. */
-  private drawThin() {
-    const m = state.activeModel(), ctx = this.ctx;
-    if (!m?.result || !m.meta || m.result.kind !== 'geology') return;
+  private drawThin(m: ModelEntry) {
+    const ctx = this.ctx;
+    if (!m.result || !m.meta || m.result.kind !== 'geology') return;
     for (const q of m.result.meshes) {
       if (!q.thin || !state.classShown(m.meta.field, q.label)) continue;
       const path = new Path2D(), L = this.mode === 'section' ? state.section!.halfLength : Infinity;
       const off = this.mode === 'level' ? state.level.rl - this.slab().mid : 0;
-      let cut = this.thinCuts.get(q.label);
-      if (!cut) this.thinCuts.set(q.label, (cut = cutMesh(q, (x, y, z) => { const p = this.project(x, y, z); p[2] -= off; return p; })));
+      let cut = this.thinCuts.get(`${m.id}|${q.label}`);
+      if (!cut) this.thinCuts.set(`${m.id}|${q.label}`, (cut = cutMesh(q, (x, y, z) => { const p = this.project(x, y, z); p[2] -= off; return p; })));
       for (const [a, b] of cut) {
         if (Math.max(Math.abs(a[0]), Math.abs(b[0])) > L) continue;
         path.moveTo(this.sx(a[0]), this.sy(a[1])); path.lineTo(this.sx(b[0]), this.sy(b[1]));
@@ -258,19 +260,17 @@ export class SectionView {
     const lg1 = document.getElementById('section-legend') ?? h('div'), lg2 = document.getElementById('section-legend2') ?? h('div');
     if (!p || needSection) { lg1.classList.add('hidden'); lg2.classList.add('hidden'); return; }
     const holesOn = state.holesVisible();
-    const on = this.showModel ? state.modelMeta : null;
-    if (on) renderLegend(lg1, on.field, `${state.activeModel()!.name}, ${on.label}`); else renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
+    if (this.showModel && state.model) modelLegend(lg1); else renderLegend(lg1, holesOn ? state.holeField : state.colorBy);
     const strip = holesOn ? state.stripField : null;
     renderLegend(lg2, strip, state.field(strip)?.label ? `◂ ${state.field(strip)!.label}` : undefined);
     // Model slice
-    if (this.showModel && this.sliceImg && this.sliceRect) {
-      const r = this.sliceRect;
+    if (this.showModel) for (const r of this.slices) {
       ctx.imageSmoothingEnabled = false;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(this.sliceImg, this.sx(r.u0), this.sy(r.v1), (r.u1 - r.u0) * this.scale, (r.v1 - r.v0) * this.scale);
+      ctx.drawImage(r.img, this.sx(r.u0), this.sy(r.v1), (r.u1 - r.u0) * this.scale, (r.v1 - r.v0) * this.scale);
     }
     this.drawGrid();
-    if (this.showModel) this.drawThin();
+    if (this.showModel) for (const m of state.shownModels) this.drawThin(drawn(m));
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
     this.drawAreas();

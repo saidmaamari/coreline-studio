@@ -9,9 +9,10 @@ import type { SectionDef } from './core/types';
 import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type AveragesView, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import { copy, same } from './core/history';
+import type { BlockFilter } from './core/blockFilter';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
-import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
+import { activeFilters, reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
@@ -50,6 +51,8 @@ export interface ModelEntry {
   density?: Float32Array | null;
   /** One line about where it came from. */
   note?: string;
+  /** Only blocks that meet all of these are drawn. */
+  filters?: BlockFilter[];
 }
 
 export interface ModelMeta {
@@ -169,7 +172,13 @@ class AppState {
     return this.models.find((m) => m.id === this.activeModelId) ?? null;
   }
 
-  /** The one model drawn in the views (active, built and visible), or null. */
+  /** Every model drawn in the views. The one that was picked last comes last, so it lies on top. */
+  get shownModels(): ModelEntry[] {
+    const on = this.models.filter((m) => m.visible && m.result && m.meta), lead = on.find((m) => m.id === this.activeModelId);
+    return lead ? [...on.filter((m) => m !== lead), lead] : on;
+  }
+
+  /** The leading model of those drawn: it colours the holes and is what the tools start from. Null when none is drawn. */
   get model(): ModelResult | null {
     const m = this.activeModel();
     return m && m.visible && m.result ? m.result : null;
@@ -293,12 +302,39 @@ class AppState {
     this.emit('style');
   }
 
-  /** Show one model in every view, or none. */
+  /** Show only this model in every view, or none. */
   showModel(id: string | null) {
     for (const m of this.models) m.visible = m.id === id;
     if (id) this.activeModelId = id;
     this.emit('model');
     this.emit('style');
+  }
+
+  /** Switch models on or off beside the others. The leading one is always one that is shown. */
+  setModelsShown(ids: string[], on: boolean) {
+    for (const m of this.models) if (ids.includes(m.id)) m.visible = on;
+    const last = ids[ids.length - 1];
+    if (on && last) this.activeModelId = last;
+    else if (!this.model) this.activeModelId = this.shownModels.at(-1)?.id ?? this.activeModelId;
+    this.emit('model');
+    this.emit('style');
+  }
+
+  /** Let a model that is drawn lead the others. */
+  leadModel(id: string) {
+    if (this.activeModelId === id || !this.models.some((m) => m.id === id && m.visible)) return;
+    this.activeModelId = id;
+    this.emit('model');
+    this.emit('style');
+  }
+
+  /** Draw only the blocks that meet all conditions. */
+  setFilters(id: string, filters: BlockFilter[]) {
+    const m = this.models.find((x) => x.id === id);
+    if (!m) return;
+    const was = JSON.stringify(activeFilters(m));
+    m.filters = filters.length ? filters : undefined;
+    this.emit(JSON.stringify(activeFilters(m)) === was ? 'arrange' : 'model'); // an empty condition changes nothing on screen
   }
 
   /** Show another column of a model: gold instead of copper, or its rock types. */
@@ -451,7 +487,7 @@ class AppState {
 
   removeModel(id: string) {
     this.models = this.models.filter((m) => m.id !== id);
-    if (this.activeModelId === id) this.activeModelId = this.models.length ? this.models[this.models.length - 1].id : null;
+    if (this.activeModelId === id) this.activeModelId = (this.shownModels.at(-1) ?? this.models.at(-1))?.id ?? null;
     this.emit('model');
     this.emit('style');
   }
@@ -500,6 +536,7 @@ class AppState {
       this.displayField = fieldOk(ui.displayField) ?? this.displayField;
       this.secondary = fieldOk(ui.secondary);
       this.holesWithModel = ui.holesWithModel === 'model' || ui.holesWithModel === 'other' ? ui.holesWithModel : ui.showHolesWithModel ? 'model' : 'off';
+      if (!this.model) this.activeModelId = this.shownModels.at(-1)?.id ?? this.activeModelId;
       if (ui.mode === 'explore') for (const m of this.models) m.visible = false; // projects saved before the one-window layout
       if (ui.tool) this.tool = ['plan', 'model', 'query'].includes(ui.tool as string) ? ui.tool : null; // earlier versions had other tools
       // Layout tables that put two models side by side now count one: the first of the two, or the one the table was about.
