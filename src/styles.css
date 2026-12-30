@@ -1062,3 +1062,36 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .bench-cut { overflow-x: auto; }
 .parts .swatch { margin-right: 6px; }
 .parts td { white-space: nowrap; }
+
+/* Views side by side */
+.views.split { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 3px; background: var(--line-2); }
+.views.split > .view { position: relative; inset: auto; min-width: 0; min-height: 0; background: var(--bg); }
+.views.split > .section-view { grid-area: 2 / 1 / 3 / 3; }
+.views.split > .view.front::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--on); pointer-events: none; z-index: 700; }
+.tab.split-btn { margin-left: 6px; } .tab.split-btn.on { color: var(--text); background: var(--on-soft); }
+.twin { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 650; }
+.twin::before, .twin::after { content: ''; position: absolute; background: var(--c-hl); box-shadow: 0 0 0 1px var(--tip-bg); }
+.twin::before { left: -8px; top: -1px; width: 16px; height: 2px; } .twin::after { left: -1px; top: -8px; width: 2px; height: 16px; }
+@media (max-width: 900px) { .tab.split-btn { display: none; } }
+
+/* Draw lines, Geology model */
+.seg-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .seg-tools .btn:last-child { grid-column: 1 / 3; }
+.seg-tools .btn.on { background: var(--on-soft); border-color: var(--on); color: var(--text); }
+.draw-new { display: grid; grid-template-columns: 1fr 64px; gap: 8px; } .draw-new input[type=color] { width: 100%; height: 34px; }
+.drawn-list { display: flex; flex-direction: column; } .drawn-row { display: flex; align-items: center; gap: 8px; min-height: 28px; } .drawn-row .hint { margin-left: auto; }
+.event-list { display: flex; flex-direction: column; gap: 6px; } .event-end { font-size: 12px; color: var(--text-3); text-align: center; }
+.event { border: 1px solid var(--line); border-radius: var(--r-s); background: var(--bg); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; } .event select { width: 100%; }
+.event.fault { border-style: dashed; border-color: var(--line-2); }
+.event-head { display: flex; align-items: center; gap: 6px; } .event-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .event-head .icon-btn { min-width: 24px; padding: 3px; } .event-head .icon-btn.on { background: var(--on-soft); color: var(--text); }
+.fault-mark { width: 12px; height: 12px; flex: none; background: linear-gradient(to top right, transparent 42%, var(--danger) 42% 58%, transparent 58%); }
+/* One legend is enough for all three, clear of the buttons on the right. */
+.views.split .plan-view .map-legend, .views.split .section-view .map-legend { display: none; }
+.views.split .three-view .map-legend { right: auto; left: 8px; bottom: 8px; max-height: 45%; overflow: auto; font-size: 11px; }
+.views.split .three-view .map-legend.second { left: 8px; bottom: auto; top: 90px; }
+.views.split .three-view .map-legend { min-width: 128px; padding: 6px 8px; }
+/* The panel says what to do next where there is no room for it over the drawing. */
+.draw-say { display: none; } .tool-panel label.inline { white-space: normal; }
+@media (min-width: 901px) {
+  .views.split .map-banner.pen { display: none; }
+  body:has(.views.split) .draw-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-s); font-weight: 600; }
+}

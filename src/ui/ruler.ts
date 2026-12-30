@@ -5,6 +5,9 @@ import { h } from './dom';
 import { cssVar } from './theme';
 
 let current: Ruler | null = null;
+export const stopRuler = () => current?.stop();
+/** Told when measuring starts, so other tools that take clicks can stop. */
+export const rulerStarts: (() => void)[] = [];
 
 export class Ruler {
   readonly banner = h('div', { class: 'map-banner hidden' });
@@ -25,7 +28,7 @@ export class Ruler {
     state.on('project', () => this.stop());
   }
 
-  start() { if (current !== this) current?.stop(); current = this; this.points = []; this.at = null; this.on = true; this.sync(); }
+  start() { for (const f of rulerStarts) f(); if (current !== this) current?.stop(); current = this; this.points = []; this.at = null; this.on = true; this.sync(); }
   stop() { if (!this.on && !this.points.length) return; this.on = false; this.points = []; this.sync(); }
   finish() { this.on = false; this.at = null; if (this.points.length < 2) this.points = []; this.sync(); }
   add(p: P3) {

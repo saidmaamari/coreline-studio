@@ -2,6 +2,7 @@
 // All maths is on typed arrays to keep memory low; no GPU needed.
 import { checkGrade, estimateGrade, type CheckRequest, type CheckResult } from './grade';
 import { fromGrid, toGrid } from '../core/grid';
+import { estimateEvents, type EventPlan } from './events';
 import { buildImplicit } from './implicit';
 import { findSheets } from './sheets';
 
@@ -87,6 +88,8 @@ export interface ModelRequest {
   contactSmoothing?: number;
   /** Implicit only: kernel support as a multiple of the max reach (bigger = smoother between holes). */
   implicitReach?: number;
+  /** Geology: build from an order of events instead. */
+  events?: EventPlan;
 }
 
 export interface MeshData {
@@ -476,11 +479,13 @@ function upright(req: ModelRequest): ModelRequest {
   if (!rot) return req;
   const xs = new Float64Array(req.xs.length), ys = new Float64Array(req.xs.length), fit = (f?: Fit) => f && { ...f, aniso: turned(f.aniso, -rot) };
   for (let i = 0; i < xs.length; i++) [xs[i], ys[i]] = toGrid(g, req.xs[i], req.ys[i]);
-  return { ...req, xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && turned(req.aniso, -rot), fit: fit(req.fit), domains: req.domains && { ...req.domains, list: req.domains.list.map((d) => ({ ...d, fit: fit(d.fit) })) } };
+  const back = (xyz: ArrayLike<number>) => { const q = Float64Array.from(xyz); for (let i = 0; i < q.length; i += 3) [q[i], q[i + 1]] = toGrid(g, q[i], q[i + 1]); return q; };
+  const events = req.events && { ends: back(req.events.ends), list: req.events.list.map((e) => ({ ...e, lines: e.lines?.map((l) => ({ ...l, xyz: back(l.xyz) })), points: e.points && [...back(e.points)], dipDir: e.dipDir === undefined ? undefined : e.dipDir - rot })) };
+  return { ...req, ...(events ? { events } : {}), xs, ys, grid: { ...g, rot: undefined }, aniso: req.aniso && turned(req.aniso, -rot), fit: fit(req.fit), domains: req.domains && { ...req.domains, list: req.domains.list.map((d) => ({ ...d, fit: fit(d.fit) })) } };
 }
 
 export function runModel(req: ModelRequest, progress: Progress): ModelResult {
-  const g = req.grid, rot = g.rot, r = (req.kind === 'grade' ? estimateGrade : estimateGeology)(upright(req), progress);
+  const g = req.grid, rot = g.rot, r = (req.kind === 'grade' ? estimateGrade : req.events ? estimateEvents : estimateGeology)(upright(req), progress);
   if (!rot) return r;
   for (const { positions: p } of r.meshes) for (let i = 0; i < p.length; i += 3) [p[i], p[i + 1]] = fromGrid(g, p[i], p[i + 1]);
   return { ...r, grid: g, aniso: r.aniso && turned(r.aniso, rot), ...(r.domains ? { domains: r.domains.map((d) => ({ ...d, aniso: turned(d.aniso, rot) })) } : {}) };
