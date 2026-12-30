@@ -17,6 +17,8 @@ import { isDrawn } from '../core/drawn';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { digColour, digSetup } from '../dig';
+import { drawn } from '../models';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import type { ValuePart } from '../core/values';
@@ -86,9 +88,9 @@ export class ThreeView {
   private infoAt: THREE.Vector3 | null = null;
   private infoEl: HTMLElement;
   readonly ruler: Ruler;
-  private opacity = 0.75;
+  /** How each model is drawn, by its id. */
+  private looks = new Map<string, { opacity: number; blocks: boolean }>();
   private showTopo = true;
-  private showBlocks = false;
   private initialised = false;
 
   constructor() {
@@ -575,16 +577,18 @@ export class ThreeView {
     this.disposeGroup(this.areaGroup);
     if (!this.areaGroup.parent) this.world.add(this.areaGroup);
     const full = state.fullRange();
+    const set = state.areas.some((a) => a.dig) ? digSetup() : undefined;
     for (const a of state.shownAreas) {
-      const lo = a.lo ?? full.lo, hi = a.hi ?? full.hi, sel = state.isTarget('area', a.id), col = cssHex(sel ? '--c-hl' : '--c-area');
+      const lo = a.lo ?? full.lo, hi = a.hi ?? full.hi, sel = state.isTarget('area', a.id), own = digColour(a, set), col = own && !sel ? new THREE.Color(own) : cssHex(sel ? '--c-hl' : '--c-area');
       if (!(hi > lo) || a.outline.length < 3) continue;
       const flat = a.outline.map(([x, y]) => new THREE.Vector2(x - this.origin.x, y - this.origin.y));
       const g = new THREE.ExtrudeGeometry(new THREE.Shape(flat), { depth: hi - lo, bevelEnabled: false });
       g.translate(0, 0, lo - this.origin.z);
-      const body = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: sel ? 0.3 : 0.18, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
+      const body = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: sel ? 0.3 : own ? 0.35 : 0.18, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
       body.renderOrder = 70;
       const edge = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1), new THREE.LineBasicMaterial({ color: col, transparent: true, depthTest: false, clippingPlanes: this.clipPlanes }));
       edge.renderOrder = 71;
+      if (a.dig && !sel) { this.areaGroup.add(body, edge); continue; } // many small blocks: only the selected one is named
       const [lx, ly] = labelPoint(a.outline), tag = new CSS2DObject(h('div', { class: 'area-label3d' }, a.name));
       tag.renderOrder = 10; // above the hole names
       tag.position.set(lx - this.origin.x, ly - this.origin.y, hi - this.origin.z);
@@ -819,8 +823,12 @@ export class ThreeView {
   private buildModel() {
     if (!this.renderer) return;
     this.disposeGroup(this.modelGroup);
-    const m = state.activeModel();
-    if (m && state.model) addModel(this.modelGroup, m, { origin: this.origin, clip: this.clipPlanes, band: this.band(), opacity: this.opacity, blocks: this.showBlocks, corridor: this.corridorGround(), blockClip: this.levelPlanes });
+    const all = state.shownModels;
+    all.forEach((m, i) => {
+      const n = this.modelGroup.children.length;
+      addModel(this.modelGroup, drawn(m), { origin: this.origin, clip: this.clipPlanes, band: this.band(), ...this.modelLook(undefined, m.id), corridor: this.corridorGround(), blockClip: this.levelPlanes, behind: all.length - 1 - i });
+      for (const c of this.modelGroup.children.slice(n)) c.userData.model = m.id;
+    });
     this.applyExag();
     this.needsRender = true;
   }
@@ -866,10 +874,11 @@ export class ThreeView {
   get corridor(): boolean { return this.clipCorridor; }
   setTopo(on: boolean) { this.showTopo = on; if (this.topo) this.topo.visible = on; this.needsRender = true; }
   get topoShown(): boolean { return this.showTopo; }
-  /** How the shown model is drawn. */
-  modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean } {
-    if (p) { if (p.opacity !== undefined) this.opacity = p.opacity; if (p.blocks !== undefined) this.showBlocks = p.blocks; this.buildModel(); }
-    return { opacity: this.opacity, blocks: this.showBlocks };
+  /** How a model is drawn: the leading one, unless another is named. */
+  modelLook(p?: { opacity?: number; blocks?: boolean }, id = state.activeModelId ?? ''): { opacity: number; blocks: boolean } {
+    const look = { opacity: 0.75, blocks: false, ...this.looks.get(id), ...p };
+    if (p) { this.looks.set(id, look); this.buildModel(); }
+    return look;
   }
 
   private updateClipping() {
@@ -976,8 +985,8 @@ export class ThreeView {
     const seen = [this.tubeMesh, ...this.userGroup.children.filter((c) => c.userData.solid)].filter((x): x is THREE.Mesh => !!x);
     let k = ray.intersectObjects(seen, false).find((q) => kept(q.point))?.distance ?? Infinity;
     // Blocks: walk along the ray through the model, which is much quicker than testing each block.
-    const m = state.activeModel(), g = m?.result?.grid;
-    if (m?.visible && g) {
+    for (const m of state.shownModels.map(drawn)) {
+      const g = m.result!.grid;
       const colour = blockColour(m), waste = m.kind === 'grade' && !this.band() && !this.clipCorridor ? state.materials(m.meta!.field).breaks[0] : -Infinity, shown = (v: number) => v >= waste && colour(v) !== null;
       const step = Math.max(Math.min(g.dx, g.dy, g.dz * this.exag) * 0.7, 0.2), box = new THREE.Vector3(g.nx * g.dx, g.ny * g.dy, g.nz * g.dz * this.exag).length(), start = Math.max(0, o.distanceTo(this.local(g.ox, g.oy, g.oz)) - box * 1.5), end = Math.min(k, start + box * 4), p = new THREE.Vector3();
       for (let q = start, n = 0; q < end && n < 6000; q += step, n++) {
@@ -1158,13 +1167,15 @@ export class ThreeView {
   /** No hole under the pointer: try the model, and show the block that was clicked. */
   private pickBlock(ray: THREE.Raycaster, add: boolean) {
     this.hideInfo();
-    const m = state.activeModel(), seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth');
+    const seen = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth');
     // Each thing is cut by its own planes: blocks of a section are kept whole.
     const first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => (((q.object as THREE.Mesh).material as THREE.Material).clippingPlanes ?? []).every((p) => p.distanceToPoint(q.point) >= -0.05));
     const solid = first(this.userGroup.children.filter((c) => c.userData.solid)), hit = add ? undefined : first(seen.filter((c) => !c.userData.faint)) ?? first(seen.filter((c) => c.userData.faint)); // the ore that is seen, not the glassy waste in front of it
     if (solid && (!hit || solid.distance <= hit.distance)) { state.pick({ kind: 'layer', id: solid.object.userData.solid }, add); return; }
     if (add) return;
+    const m = hit && state.shownModels.find((q) => q.id === hit.object.userData.model);
     if (!hit || !m?.result || !m.meta) { state.setTargets([]); return; }
+    state.leadModel(m.id);
     state.pick({ kind: 'model', id: m.id });
     const q = hit.point.clone().addScaledVector(ray.ray.direction, m.result.grid.dz * 0.05);
     const x = q.x + this.origin.x, y = q.y + this.origin.y, z = q.z / this.exag + this.origin.z;

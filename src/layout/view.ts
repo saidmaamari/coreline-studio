@@ -15,7 +15,7 @@ import { savedSections, sectionForPage } from '../ui/sections';
 
 const NAMES: Record<LayoutItem['type'], string> = { map: 'Map', section: 'Section', text: 'Text', legend: 'Legend', scale: 'Scale', north: 'North arrow', table: 'Table', picture: 'Picture', frame: 'Frame' };
 const ICONS: Record<LayoutItem['type'], IconName> = { map: 'map', section: 'crosscut', text: 'text', legend: 'legend', scale: 'ruler', north: 'compass', table: 'table', picture: 'image', frame: 'frame' };
-const PARTS: [MapPart, string][] = [['blocks', 'Blocks'], ['grid', 'Grid lines'], ['coords', 'Coordinates'], ['design', 'Design lines'], ['areas', 'Areas'], ['labels', 'Dig block labels'], ['holes', 'Drill holes'], ['planned', 'Planned holes'], ['holeNames', 'Hole names']];
+const PARTS: [MapPart, string][] = [['blocks', 'Blocks'], ['grid', 'Grid lines'], ['coords', 'Coordinates'], ['design', 'Design lines'], ['areas', 'Dig blocks and areas'], ['labels', 'Dig block labels'], ['holes', 'Drill holes'], ['planned', 'Planned holes'], ['holeNames', 'Hole names']];
 const CUTS: [SectionPart, string][] = [['blocks', 'Blocks'], ['grid', 'Grid lines'], ['coords', 'Coordinates'], ['ground', 'Ground'], ['design', 'Design lines and solids'], ['holes', 'Drill holes'], ['holeNames', 'Hole names'], ['intercepts', 'Intercepts'], ['planned', 'Planned holes']];
 const SIDES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 const r1 = (v: number) => Math.round(v * 10) / 10;

@@ -71,7 +71,7 @@ export function openSettings(done: () => void, start: Page = 'project') {
     defaults: { label: 'Holes and sheets', el: h('div', null,
       h('div', { class: 'row2' }, field('Planned holes start with', text(s.holePrefix ?? 'PH-', (v) => { s.holePrefix = v; })), field('Usual depth, m', numInput(s.holeDepth ?? 10, (v) => { if (v > 0) s.holeDepth = v; }))),
       field('Usual hole type', select(['RC', 'Blast hole', 'Diamond'].map((t) => ({ value: t, label: t })), s.holeType ?? 'RC', (v) => { s.holeType = v; })),
-      state.areas.length ? field('Dig block numbers start with', text(s.digPrefix, (v) => { s.digPrefix = v; }, 'For example RAK'), 'Gives numbers like RAK-480-01') : null,
+      state.areas.length ? field('Dig block numbers start with', text(s.digPrefix, (v) => { s.digPrefix = v; }, 'For example RAK'), 'Gives names like RAK-480-01') : null,
       field('Prepared by', text(s.preparedBy, (v) => { s.preparedBy = v; }, 'Shown on map sheets'))) },
     look: { label: 'Appearance', el: h('div', null,
       field('Theme', select([{ value: 'system', label: 'Same as this computer' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }], theme0, (v) => setThemePref(v as ThemePref))),

@@ -1063,6 +1063,25 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .parts .swatch { margin-right: 6px; }
 .parts td { white-space: nowrap; }
 
+/* ---------- Several models at once, and which of their blocks are drawn ---------- */
+.legend-part + .legend-part { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+.under.many { max-width: min(36vw, 480px); white-space: nowrap; }
+.under.many i { font-style: normal; color: var(--text-3); }
+.under.many i:not(:first-child) { margin-left: 8px; }
+.filter-editor { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.filter-row { width: 100%; border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px; }
+.filter-head { display: flex; align-items: center; gap: 4px; }
+.filter-head select { flex: 1; min-width: 0; }
+.filter-range { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.filter-num { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.filter-num input { width: 100%; min-width: 0; }
+.filter-codes { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 168px; overflow: auto; }
+.filter-codes .inline { gap: 6px; }
+
+/* ---------- Dig blocks ---------- */
+.dig-table td .btn.link { display: inline-flex; align-items: center; gap: 6px; padding: 0; text-align: left; }
+.dig-table tr.sel td { background: var(--hover); }
+
 /* Views side by side */
 .views.split { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 3px; background: var(--line-2); }
 .views.split > .view { position: relative; inset: auto; min-width: 0; min-height: 0; background: var(--bg); }
@@ -1095,6 +1114,18 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
   .views.split .map-banner.pen { display: none; }
   body:has(.views.split) .draw-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-s); font-weight: 600; }
 }
+
+/* ---------- Reconciliation, month by month ---------- */
+.months h3 { margin: 4px 0 0; font-size: 14px; }
+.months table.grid thead th.span { text-align: center; border-left: 1px solid var(--line); }
+.months-in input[type=number] { width: 100%; min-width: 84px; text-align: right; }
+.months-in input[type=month] { min-width: 150px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-s); }
+.months-in .row-actions { display: flex; align-items: center; gap: 4px; }
+.months-in tbody th .hint { font-weight: 400; max-width: 220px; white-space: normal; }
+.months-out td.good { color: var(--ok); } .months-out td.fair { color: var(--warn-text); } .months-out td.bad { color: var(--danger-text); }
+.month-blocks { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px; margin-top: 4px; }
+.month-level { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 0 0 24px; }
+.month-blocks .inline { gap: 6px; }
 svg.chart .ore { fill: var(--s2); } svg.chart .waste { fill: var(--c-hole); } svg.chart .hit { fill: transparent; cursor: pointer; } svg.chart .hit:hover, svg.chart .hit.on { fill: var(--on-soft); }
 .chart-key.boxes span::before { height: 10px; width: 10px; }
 .chart-title { font-size: 12px; font-weight: 650; margin: 6px 0 2px; }

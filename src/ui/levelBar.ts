@@ -2,7 +2,8 @@
 import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
 import { crsName } from '../core/crs';
 import { r2 } from '../measure';
-import { state } from '../state';
+import { drawn } from '../models';
+import { state, type ModelEntry } from '../state';
 import { blockColour, gradeAt } from '../views/blockDraw';
 import { describe } from './remove';
 import { cursor } from './cursor';
@@ -54,15 +55,20 @@ export class LevelBar {
 
   /** Name and value of the block under the pointer. */
   private under(p: { x: number; y: number; z: number | null; at?: number } | null) {
-    const m = state.activeModel();
     this.value.replaceChildren();
-    if (!p || !m?.visible || !m.result || !m.meta || (state.activeView !== 'map' && state.activeView !== '3d' && state.activeView !== 'section')) return;
+    if (!p || (state.activeView !== 'map' && state.activeView !== '3d' && state.activeView !== 'section')) return;
     const z = state.activeView === 'section' ? p.at ?? p.z : state.mapRl;
+    const all = state.shownModels;
+    this.value.classList.toggle('many', all.length > 1);
+    for (const m of [...all].reverse().slice(0, 3)) this.block(drawn(m), p, z, all.length > 1);
+  }
+  private block(m: ModelEntry, p: { x: number; y: number }, z: number | null, named: boolean) {
     const colour = blockColour(m), v = gradeAt(m, p.x, p.y, z, (q) => colour(q) !== null); // the block that is seen, not one that is switched off
-    if (v === null) return;
-    if (m.kind === 'geology') { const c = m.result.categories[v]; this.value.append(h('span', { class: 'swatch', style: `background:${state.project!.style.categoryColors[m.meta.field]?.[c] ?? '#999'}` }), c); return; }
+    if (v === null || !m.result || !m.meta) return;
+    const who = named ? h('i', null, m.name) : '';
+    if (m.kind === 'geology') { const c = m.result.categories[v]; this.value.append(who, h('span', { class: 'swatch', style: `background:${state.project!.style.categoryColors[m.meta.field]?.[c] ?? '#999'}` }), c); return; }
     const mat = state.materials(m.meta.field), i = classOf(mat.breaks, v);
-    this.value.append(h('span', { class: 'swatch', style: `background:${mat.colors[i]}` }), `${mat.names[i]}, ${fmt(v)} ${m.meta.unit}`);
+    this.value.append(who, h('span', { class: 'swatch', style: `background:${mat.colors[i]}` }), `${mat.names[i]}, ${fmt(v)} ${m.meta.unit}`);
   }
 
   setLevels(on: boolean) { this.host.classList.toggle('hidden', !on); this.el.classList.toggle('hidden', !on); }
