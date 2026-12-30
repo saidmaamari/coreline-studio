@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { maxClosure, whole } from '../src/core/maxClosure';
-import { bestPits, cellsOf, columnsAt, cutoffOf, floorOf, ontoModel, pitFaces, topOfBlocks, wallSteps, workGrid, type Money, type PitRequest, type Walls } from '../src/core/pitLimit';
+import { bestPits, cellsOf, columnsAt, cutoffOf, floorOf, levelLines, ontoModel, pitFaces, topOfBlocks, wallSteps, workGrid, type Money, type PitRequest, type Walls } from '../src/core/pitLimit';
 import { enoughTotal, orderOf, periodName, presentValue, schedule, usualOre, type Dig } from '../src/core/schedule';
+import { stagePits } from '../src/ui/schedulePanel';
+import { sanitiseProject } from '../src/store/sanitise';
 import type { GridDef } from '../src/model/engine';
 
 const rnd = (seed: number) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -130,6 +132,23 @@ describe('schedule', () => {
     expect(schedule(dig, o, { ore: Infinity, total: Infinity }).periods.length).toBe(1); const only = schedule(dig, o, { ore: 4e5, total: Infinity }); expect(only.periods.length).toBe(Math.ceil(o.oreTotal / 4e5));
   });
   it('finds how much must be moved', () => { const m = enoughTotal(dig, o, 4e5), s = schedule(dig, o, { ore: 4e5, total: m }); expect(s.periods.length).toBeLessThanOrEqual(Math.ceil((o.oreTotal / 4e5) * 1.1) + 1); expect(m).toBeLessThan(total); expect(usualOre(10e6)).toBe(890000); });
+  it('strips the next stage in time, so the plant is not left without ore', () => {
+    // Two stages side by side: 10 benches of ore, then 8 benches of waste over 10 of ore.
+    const g: GridDef = { ox: 5, oy: 5, oz: 5, nx: 20, ny: 10, nz: 20, dx: 10, dy: 10, dz: 10 }, n = 4000, k = (i: number) => Math.floor(i / 200), ore = (i: number) => (i % 20 < 10 ? k(i) >= 10 && k(i) < 20 : k(i) < 10), stage = Uint8Array.from({ length: n }, (_, i) => (i % 20 < 10 ? (k(i) >= 10 ? 1 : 0) : k(i) < 18 ? 2 : 0));
+    const d: Dig = { grid: g, cells: { tonnes: Float32Array.from(stage, (s) => (s ? 1000 : 0)), metal: [Float32Array.from(stage, (s, i) => (s && ore(i) ? 1000 : 0))] }, top: new Float64Array(200).fill(200), stage, stages: 2, money: null, cutoff: 0.5 }, q = orderOf(d, bench, 0);
+    const s = schedule(d, q, { ore: 1e5, total: 2e5 }), gaps = s.periods.slice(0, -1).filter((p) => p.ore < 9e4).length;
+    expect(q.oreTotal).toBe(2e6); expect(gaps).toBeLessThanOrEqual(1); expect(s.periods.length).toBeLessThanOrEqual(21); expect(s.periods[0].waste).toBe(0); expect(enoughTotal(d, q, 1e5)).toBeLessThanOrEqual(2.1e5);
+  });
+  it('picks stages of about equal size', () => { expect(stagePits([1, 5, 10, 20, 30], 5, 1)).toEqual([5]); expect(stagePits([1, 5, 10, 20, 30], 5, 3)).toEqual([3, 4, 5]); expect(stagePits([0, 0, 29.5, 30], 4, 3)).toEqual([4]); });
+  it('leaves room for a designed pit wider than the model, and draws lines on the benches', () => {
+    const w = workGrid(block, () => false, 100, [45, 45, 45, 45], null, undefined, [[-95, 0], [500, 100]])!; expect(w.pad[0]).toBeGreaterThanOrEqual(9); expect(w.grid.ox + (w.grid.nx - 0.5) * w.grid.dx).toBeGreaterThanOrEqual(500);
+    const l = levelLines(Float64Array.from([0, 0, 0, 10, 0, 0, 10, 10, 20, 0, 10, 20]), 0, 10); expect([...new Set([...l].filter((_, i) => i % 3 === 2))]).toEqual([5, 15]); expect(l[1]).toBeCloseTo(2.5, 9);
+  });
+  it('keeps good settings of a saved project and drops broken ones', () => {
+    const base = { id: 'a', name: 'P', collars: [], surveys: [], tables: [], areas: [], planned: [] }, pit = { products: [{ field: 'x', price: 9000, per: 't', selling: 500, recovery: 88 }], mining: 2, deeper: 0.1, plant: 12, loss: 5, dilution: 5, walls: [45, 40, 45, 50], share: 0.8, layer: 'q' }, plan = { unit: 'month', start: '2027-01', stages: 2, from: 90, rate: 8, own: { 3: { total: 0 } } };
+    const ok = sanitiseProject({ ...base, pit, schedule: plan }); expect(ok.pit).toEqual(pit); expect(ok.schedule).toEqual(plan);
+    const bad = sanitiseProject({ ...base, pit: { walls: ['a'] }, schedule: { unit: 'week', start: 'x' } }); expect(bad.pit).toBeUndefined(); expect(bad.schedule).toBeUndefined();
+  });
   it('takes a lowest grade instead of prices', () => { const q = orderOf({ ...dig, money: null, cutoff: 1 }, bench, 0); expect(q.oreTotal).toBeGreaterThan(0); expect(q.oreTotal).toBeLessThan(o.oreTotal); });
   it('names periods and discounts', () => {
     expect([periodName('2027-01', 'month', 13), periodName('2027-04', 'quarter', 3), periodName('2027-01', 'year', 2), periodName('2027-07', 'year', 1)]).toEqual(['Feb 2028', 'Q1 2028', '2029', 'Jul 2028 to Jun 2029']);

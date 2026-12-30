@@ -179,7 +179,7 @@ export function sanitiseProject(raw: unknown): Project {
     const q = p.pit as Obj, per = (v: unknown, or: number) => Math.min(100, Math.max(0, num(v, or)));
     if (!isObj(q) || !Array.isArray(q.walls) || q.walls.length !== 4 || !q.walls.every(isNum)) delete p.pit;
     else p.pit = { ...Object.fromEntries(['model', 'ground', 'join', 'layer'].filter((k) => text(q[k])).map((k) => [k, text(q[k])])), products: objs(q.products).filter((r) => text(r.field)).slice(0, 8).map((r) => ({ field: text(r.field), ...(text(r.unit) ? { unit: text(r.unit) } : {}), price: Math.max(0, num(r.price, 0)), per: text(r.per, 't'), selling: Math.max(0, num(r.selling, 0)), recovery: per(r.recovery, 90) })),
-      ...Object.fromEntries(['mining', 'deeper', 'plant'].map((k) => [k, Math.max(0, num(q[k], 0))])), loss: per(q.loss, 0), dilution: per(q.dilution, 0), walls: (q.walls as number[]).map((v) => Math.min(89, Math.max(5, v))), ...(q.sides === true ? { sides: true } : {}), ...(q.example === true ? { example: true } : {}) };
+      ...Object.fromEntries(['mining', 'deeper', 'plant'].map((k) => [k, Math.max(0, num(q[k], 0))])), loss: per(q.loss, 0), dilution: per(q.dilution, 0), walls: (q.walls as number[]).map((v) => Math.min(89, Math.max(5, v))), ...(q.sides === true ? { sides: true } : {}), ...(q.example === true ? { example: true } : {}), ...(isNum(q.share) ? { share: q.share } : {}) };
   }
   if (p.schedule !== undefined) {
     const q = p.schedule as Obj, some = (o: Obj, keys: string[]) => Object.fromEntries(keys.filter((k) => isNum(o[k]) && (o[k] as number) >= 0).map((k) => [k, o[k]]));

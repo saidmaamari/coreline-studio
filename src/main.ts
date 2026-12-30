@@ -550,7 +550,7 @@ const eventsHost: EventsHost = {
 };
 pen.onChange = () => { if (state.tool === 'draw') renderTool(); ribbon.sync(); };
 
-const mineHost: PitHost = { again: () => renderTool(), open: (t) => setTool(t), show: (id) => { if (!onScreen('3d')) setView('3d'); requestAnimationFrame(() => three.fit(groundOf([{ kind: 'layer', id }]))); } };
+const mineHost: PitHost = { again: () => renderTool(), top: () => { toolBody.scrollTop = 0; }, open: (t) => { setTool(t); toolBody.scrollTop = 0; }, show: (id) => { if (!onScreen('3d')) setView('3d'); requestAnimationFrame(() => three.fit(groundOf([{ kind: 'layer', id }]))); } };
 const checkHost: CheckHost = {
   show: (g, where) => { if (layout.shown || view() !== where) setView(where); setTimeout(() => { if (where === '3d') three.fit(g); else plan.fit(g ?? undefined); }, 60); },
   rows: (t, id) => { data.showRows(t, id); showData('data'); },

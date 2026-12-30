@@ -1,6 +1,6 @@
 // Best pit limit: what each block earns or costs, which blocks must go before it for the walls to stand, and the most valuable pit.
 import type { GridDef } from '../model/engine';
-import { fromGrid } from './grid';
+import { fromGrid, toGrid } from './grid';
 import { maxClosure, whole } from './maxClosure';
 import type { Pt } from './mine';
 
@@ -49,8 +49,8 @@ export const JOINS: [number, number, number][] = [[1, 1, 1], [2, 2, 1], [2, 2, 2
 /** Blocks to work with when the app chooses how many to join, and the most it can handle. */
 export const EASY_CELLS = 2e6, MOST_CELLS = 8e6;
 
-/** Room for the walls of every block that `holds` says may be ore. `top`: highest ground. `join` null = as fine as can be handled. */
-export function workGrid(g: GridDef, holds: (i: number) => boolean, top: number, walls: Walls, join: [number, number, number] | null, most = join ? MOST_CELLS : EASY_CELLS): WorkGrid | null {
+/** Room for the walls of every block that `holds` says may be ore. `top`: highest ground. `join` null = as fine as can be handled. `around`: points that must lie inside too. */
+export function workGrid(g: GridDef, holds: (i: number) => boolean, top: number, walls: Walls, join: [number, number, number] | null, most = join ? MOST_CELLS : EASY_CELLS, around: Pt[] = []): WorkGrid | null {
   const s = sides(g, walls), over = [0, 0, 0, 0], ez = g.oz - g.dz / 2;
   // Only the first and the last ore block of each row matter.
   for (let k = 0, i = 0; k < g.nz; k++) {
@@ -61,6 +61,7 @@ export function workGrid(g: GridDef, holds: (i: number) => boolean, top: number,
     over[0] = Math.max(over[0], h * s[0] - x0 * g.dx); over[1] = Math.max(over[1], h * s[1] - y0 * g.dy);
     over[2] = Math.max(over[2], h * s[2] - (g.nx - 1 - x1) * g.dx); over[3] = Math.max(over[3], h * s[3] - (g.ny - 1 - y1) * g.dy);
   }
+  for (const p of around) { const [x, y] = toGrid(g, p[0], p[1]), u = x - g.ox + g.dx / 2, v = y - g.oy + g.dy / 2; over[0] = Math.max(over[0], -u); over[1] = Math.max(over[1], -v); over[2] = Math.max(over[2], u - g.nx * g.dx); over[3] = Math.max(over[3], v - g.ny * g.dy); }
   for (const j of join ? [join] : JOINS) {
     const dx = g.dx * j[0], dy = g.dy * j[1], dz = g.dz * j[2], room = (v: number, d: number) => (v > 0 ? Math.ceil(v / d) + 1 : 0);
     const west = room(over[0], dx), south = room(over[1], dy), nx = west + Math.ceil(g.nx / j[0]) + room(over[2], dx), ny = south + Math.ceil(g.ny / j[1]) + room(over[3], dy), nz = Math.max(Math.ceil(g.nz / j[2]), Math.ceil((top - ez) / dz - 1e-6));
@@ -251,15 +252,30 @@ export function floorOf(r: Pick<PitResult, 'work' | 'top' | 'cells'>, dug: (i: n
   for (let c = 0; c < n2; c++) for (let k = 0; k < g.nz; k++) { const i = k * n2 + c; if (r.cells.tonnes[i] > 0 && dug(i)) { const b = g.oz + (k - 0.5) * g.dz; z[c] = floor ? Math.max(b, floor[c]) : b; any[c] = 1; break; } }
   return { z, any };
 }
-/** Four-cornered faces from column to column over what was dug and one column around it. Null when nothing was. */
+/** Four-cornered faces from column to column over what was dug and one column around it. Where only one corner was dug the face is a triangle, with its last point twice, so that the rim has no teeth. Null when nothing was. */
 export function pitFaces(g: GridDef, z: Float64Array, any: Uint8Array): Float64Array | null {
   const out: number[] = [], { nx, ny } = g, base = { ox: g.ox, oy: g.oy, rot: g.rot }, at = (x: number, y: number): Pt => fromGrid(base, g.ox + x * g.dx, g.oy + y * g.dy);
   for (let y = 0; y + 1 < ny; y++) for (let x = 0; x + 1 < nx; x++) {
     const a = y * nx + x, c = [a, a + 1, a + nx + 1, a + nx];
     if (!c.some((q) => any[q]) || c.some((q) => Number.isNaN(z[q]))) continue;
-    for (const q of c) { const p = at(q % nx, Math.floor(q / nx)); out.push(p[0], p[1], z[q]); }
+    const lone = c.filter((q) => any[q]).length === 1 ? c.findIndex((q) => any[q]) : -1;
+    for (const q of lone < 0 ? c : [c[(lone + 3) % 4], c[lone], c[(lone + 1) % 4], c[(lone + 1) % 4]]) { const p = at(q % nx, Math.floor(q / nx)); out.push(p[0], p[1], z[q]); }
   }
   return out.length ? Float64Array.from(out) : null;
+}
+
+/** Level lines over four-cornered faces, halfway up every `step`: two points, six numbers, per piece. */
+export function levelLines(faces: Float64Array, base: number, step: number): Float64Array {
+  const out: number[] = [];
+  for (let i = 0; i < faces.length; i += 12) for (const t of [[0, 1, 2], [0, 2, 3]]) {
+    const p = t.map((k) => i + 3 * k), z = p.map((k) => faces[k + 2]), lo = Math.min(...z), hi = Math.max(...z);
+    for (let n = Math.ceil((lo - base) / step - 0.5); base + (n + 0.5) * step < hi; n++) {
+      const at = base + (n + 0.5) * step, cut: number[] = [];
+      for (let e = 0; e < 3; e++) { const a = p[e], b = p[(e + 1) % 3], za = z[e], zb = z[(e + 1) % 3]; if (za < at !== zb < at) { const f = (at - za) / (zb - za); cut.push(faces[a] + f * (faces[b] - faces[a]), faces[a + 1] + f * (faces[b + 1] - faces[a + 1]), at); } }
+      if (cut.length === 6) out.push(...cut);
+    }
+  }
+  return Float64Array.from(out);
 }
 
 /** What was found, on the blocks of the model itself. */

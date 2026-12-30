@@ -4,8 +4,9 @@ import { boxOf } from '../core/makeSolid';
 import { boxesOverlap, demSample, layerBounds, projectDem } from '../core/layers';
 import { gridBox } from '../core/grid';
 import { mapKey, modelKey } from '../core/arrange';
-import { columnsAt, cutoffOf, floorOf, GRADE_UNITS, ontoModel, pitFaces, PRICE_UNITS, spread, topOfBlocks, workGrid, type Money, type PitRequest, type PitResult, type Walls, type WorkGrid } from '../core/pitLimit';
+import { columnsAt, cutoffOf, floorOf, GRADE_UNITS, levelLines, ontoModel, pitFaces, PRICE_UNITS, spread, topOfBlocks, workGrid, type Money, type PitRequest, type PitResult, type Walls, type WorkGrid } from '../core/pitLimit';
 import { rampColor, rgbToHex } from '../core/color';
+import type { Pt } from '../core/mine';
 import type { DemLayer, LinesLayer, PitPlan } from '../core/types';
 import { plainName, unitIn } from '../io/blockModel';
 import { solidsDxf } from '../io/solids';
@@ -23,7 +24,7 @@ import { surfaces } from './surveysPanel';
 import { keepUndo } from './undo';
 import { short, svg, ticks } from './variogram';
 
-export interface PitHost { again(): void; open(t: 'pit' | 'schedule'): void; /** Bring the 3D view up, on this layer. */ show(id: string): void }
+export interface PitHost { again(): void; /** To the start of the panel, where the answer is. */ top(): void; open(t: 'pit' | 'schedule'): void; /** Bring the 3D view up, on this layer. */ show(id: string): void }
 
 /** Round numbers to start from, not today's market. Only for metals people usually sell. */
 const USUAL: Record<string, { price: number; per: string; selling: number; recovery: number }> = {
@@ -42,9 +43,11 @@ export const cash = (v: number) => { const a = Math.abs(v), s = v < 0 ? '−' : 
 export const g3 = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 || v === 0 ? v.toFixed(2) : v.toFixed(3));
 
 export const modelOf = (p: PitPlan | undefined): ModelEntry | null => { const all = graded(); return all.find((m) => m.id === p?.model) ?? (all.includes(state.activeModel()!) ? state.activeModel() : null) ?? all[0] ?? null; };
-const gradeAttr = (m: ModelEntry, f: string): ModelAttr | undefined => m.attrs.find((a) => a.kind === 'grade' && a.meta.field === f);
+export const gradeAttr = (m: ModelEntry, f: string): ModelAttr | undefined => m.attrs.find((a) => a.kind === 'grade' && a.meta.field === f);
 /** Unit of a grade column, when it is one that can be turned into metal. */
-const unitOf = (a: ModelAttr): string | null => { const u = (a.meta.unit || unitIn(a.meta.label) || '').toLowerCase().replace(/\s/g, ''); return u in GRADE_UNITS ? u : null; };
+export const unitOf = (a: ModelAttr): string | null => { const u = (a.meta.unit || unitIn(a.meta.label) || '').toLowerCase().replace(/\s/g, ''); return u in GRADE_UNITS ? u : null; };
+/** The label without its unit, which is written behind the number. */
+export const plainLabel = (a: ModelAttr) => a.meta.label.replace(/\s*\([^)]*\)\s*$/, '') || a.meta.label;
 const nameOf = (a: ModelAttr) => plainName(a.meta.label.replace(/\(.*\)/, ''));
 const product = (a: ModelAttr): PitPlan['products'][number] => ({ field: a.meta.field, ...(USUAL[nameOf(a)] ?? { price: 0, per: 't', selling: 0, recovery: 90 }) });
 
@@ -89,14 +92,14 @@ export function filled(m: ModelEntry): (i: number) => boolean {
   return (i) => (!!d && d[i] > 0) || v.some((q) => (q.g ? !Number.isNaN(q.v[i]) : q.v[i] >= 0));
 }
 /** The blocks to work on and the ground over them. Room for the walls depends on the height of the ground, so it is looked at twice. */
-export function workOn(m: ModelEntry, ground: string, holds: (i: number) => boolean, walls: Walls, join: [number, number, number] | null): { work: WorkGrid; top: Float64Array } | null {
+export function workOn(m: ModelEntry, ground: string, holds: (i: number) => boolean, walls: Walls, join: [number, number, number] | null, around: Pt[] = []): { work: WorkGrid; top: Float64Array } | null {
   const g = m.attrs[0].result.grid, fill = filled(m), one: WorkGrid = { grid: g, join: [1, 1, 1], pad: [0, 0] }, s = surfaces().find((q) => q.id === ground), at = s ? sampler(s, Math.min(g.dx, g.dy) / 2) : (x: number, y: number) => state.topoAt(x, y);
   const topOn = (w: WorkGrid) => (ground === 'blocks' ? topOfBlocks(g, fill, w) : spread(columnsAt(w.grid, at), w.grid.nx, w.grid.ny));
   const highest = (t: Float64Array) => t.reduce((a, b) => (b > a ? b : a), -Infinity);
   let high = highest(topOn(one));
   for (let n = 0; ; n++) {
     if (!Number.isFinite(high)) return null;
-    const work = workGrid(g, holds, high, walls, join);
+    const work = workGrid(g, holds, high, walls, join, undefined, around);
     if (!work) return null;
     const top = topOn(work), now = highest(top);
     if (n > 1 || now <= high + 1e-6) return { work, top };
@@ -107,13 +110,15 @@ export const wallsOf = (p: PitPlan): Walls => (p.sides ? p.walls : [p.walls[0], 
 export const moneyOf = (m: ModelEntry, p: PitPlan): Money => ({ mining: p.mining, deeper: p.deeper, plant: p.plant, loss: p.loss / 100, dilution: p.dilution / 100, products: p.products.map((q) => { const k = PRICE_UNITS[q.per] ?? 1, a = gradeAttr(m, q.field)!; return { content: GRADE_UNITS[unitOf(a) ?? q.unit ?? ''] ?? 0, price: q.price * k, selling: q.selling * k, recovery: q.recovery / 100 }; }) });
 
 export interface Done { project: string; key: string; model: ModelEntry; values: Float32Array[]; density: unknown; ground: string; plan: PitPlan; money: Money; r: PitResult; units: string[]; names: string[] }
-let done: Done | null = null, chosen = 0;
+let done: Done | null = null;
+/** Number of the pit the user looks at, from 1: the one that earns the most until they choose another. 0 = none pays. */
+function chosenOf(d: Done): number { const s = state.project?.pit?.share, own = s === undefined ? -1 : d.r.shares.indexOf(s), full = d.r.shares.indexOf(1); return own >= 0 && d.r.stats[own].ore > 0 ? own + 1 : d.r.stats[full].ore > 0 ? full + 1 : 0; }
 let running: { project: string; job: Job<PitResult> | null; pct: number; msg: string } | null = null;
 /** The last answer for this project, with the pit the user looks at (its number from 1). */
-export const pitDone = (): { d: Done; pit: number } | null => (done && done.project === state.project?.id ? { d: done, pit: chosen } : null);
+export const pitDone = (): { d: Done; pit: number } | null => (done && done.project === state.project?.id ? { d: done, pit: chosenOf(done) } : null);
 /** Everything the answer depends on, apart from the blocks themselves. */
 const keyOf = (m: ModelEntry, p: PitPlan) => { const g = groundOf(m, p), s = surfaces().find((q) => q.id === g); return JSON.stringify([m.id, moneyOf(m, p), wallsOf(p), p.join, g, rockDensity(m), s?.kind === 'dem' ? [s.zmin, s.zmax, s.nx] : s?.bbox]); };
-export const stale = (d: Done): boolean => { const m = state.models.find((q) => q.id === d.model.id); return !m || d.key !== keyOf(m, planOf(m)) || d.density !== m.density || planOf(m).products.some((q, i) => gradeAttr(m, q.field)?.result.values !== d.values[i]); };
+export const stale = (d: Done): boolean => { const m = state.models.find((q) => q.id === d.model.id); return !m || modelOf(state.project?.pit)?.id !== m.id || d.key !== keyOf(m, planOf(m)) || d.density !== m.density || planOf(m).products.some((q, i) => gradeAttr(m, q.field)?.result.values !== d.values[i]); };
 
 /** Why it cannot be worked out yet, in words for the user. */
 function lacking(m: ModelEntry, p: PitPlan): string | null {
@@ -142,32 +147,39 @@ export function runPits(host: PitHost, then?: () => void) {
       if (running !== mine) return;
       running = null;
       if (state.project !== project) return;
-      done = { project: project.id, key, model: m, values: grades, density: m.density, ground, plan: p, money, r, units: attrs.map((a, i) => unitOf(a) ?? p.products[i].unit ?? ''), names: attrs.map((a) => a.meta.label) };
+      const again = done?.project === project.id;
+      done = { project: project.id, key, model: m, values: grades, density: m.density, ground, plan: p, money, r, units: attrs.map((a, i) => unitOf(a) ?? p.products[i].unit ?? ''), names: attrs.map(plainLabel) };
       project.pit = { ...p, layer: project.pit?.layer };
-      const full = r.shares.indexOf(1);
-      chosen = r.stats[full].ore > 0 ? full + 1 : 0;
-      if (chosen) { showPit(host); if (then) then(); } else state.touch();
+      if (again) delete project.pit.share; // after opening the project, the pit chosen last time
+      if (chosenOf(done)) { showPit(host); if (then) then(); } else state.touch();
     } catch (e) {
       if (running !== mine) return;
       toast(e instanceof Error ? e.message : String(e), 'error', 8000);
-    } finally { if (running === mine) running = null; if (state.project === project) host.again(); }
+    } finally { if (running === mine) running = null; if (state.project === project) { host.again(); if (done?.project === project.id) host.top(); } }
   }, 40);
 }
 function stop(host: PitHost) { running?.job?.cancel(); running = null; host.again(); }
 
-/** Put faces in the project as one surface, in the place of the one with the same id. Gives its id. */
-export function putSurface(id: string | undefined, name: string, xyz: Float64Array, color: string, source: string): string {
-  const p = state.project!, list = (p.mapLayers ??= []), at = list.findIndex((l) => l.id === id && l.kind === 'lines'), old = at < 0 ? null : (list[at] as LinesLayer), n = xyz.length / 12;
-  const l: LinesLayer = { id: old?.id ?? newId(), kind: 'lines', name, source, visible: true, opacity: old?.opacity ?? 1, xyz, starts: Uint32Array.from({ length: n + 1 }, (_, i) => i * 4), kinds: new Uint8Array(n).fill(2), group: new Uint16Array(n), groupNames: [name], groupColors: [old?.groupColors[0] ?? color], draped: false, bbox: boxOf(xyz) };
+/** How far the search is, with a way to stop it; null when nothing runs. */
+export const pitBusy = (host: PitHost): HTMLElement | null => (running?.project === state.project?.id && running ? h('div', { class: 'tool-body' }, h('div', { class: 'progress pit-run' }, h('div', { class: 'bar', style: `width:${running.pct}%` }), h('span', { class: 'msg' }, running.msg)), h('button', { class: 'btn', onclick: () => stop(host) }, 'Stop')) : null);
+
+/** Put faces in the project as one surface with a line on every bench, in the place of the one with the same id. Gives its id. `step`: height of the blocks. */
+export function putSurface(id: string | undefined, name: string, xyz: Float64Array, color: string, source: string, step: number): string {
+  const p = state.project!, list = (p.mapLayers ??= []), at = list.findIndex((l) => l.id === id && l.kind === 'lines'), old = at < 0 ? null : (list[at] as LinesLayer), n = xyz.length / 12, lines = levelLines(xyz, state.benching.base, Math.max(state.benching.height, step)), k = lines.length / 6, all = new Float64Array(xyz.length + lines.length);
+  all.set(xyz); all.set(lines, xyz.length);
+  const l: LinesLayer = { id: old?.id ?? newId(), kind: 'lines', name, source, visible: true, opacity: old?.opacity ?? 1, xyz: all, starts: Uint32Array.from({ length: n + k + 1 }, (_, i) => (i <= n ? i * 4 : n * 4 + (i - n) * 2)), kinds: Uint8Array.from({ length: n + k }, (_, i) => (i < n ? 2 : 0)), group: Uint16Array.from({ length: n + k }, (_, i) => (i < n ? 0 : 1)), groupNames: ['Pit', 'Bench lines'], groupColors: old?.groupColors.length === 2 ? old.groupColors : [color, '#5f3d1e'], ...(old?.hiddenGroups ? { hiddenGroups: old.hiddenGroups } : {}), draped: false, bbox: boxOf(xyz) };
   if (old) list[at] = l; else list.push(l);
   return l.id;
 }
-const pitName = (r: PitResult, n: number) => (r.shares[n - 1] === 1 ? 'Best pit' : `Pit at ${Math.round(r.shares[n - 1] * 100)}% of the price`);
+/** Two pits over each other hide one another, so only one is on. */
+export const hideLayer = (id: string | undefined) => { const l = state.mapLayers.find((q) => q.id === id); if (l) l.visible = false; };
+export const pitName = (r: PitResult, n: number) => (r.shares[n - 1] === 1 ? 'Best pit' : `Pit at ${Math.round(r.shares[n - 1] * 100)}% of the price`);
 function showPit(host: PitHost) {
-  const d = done!, f = floorOf(d.r, (i) => d.r.pit[i] > 0 && d.r.pit[i] <= chosen), xyz = pitFaces(d.r.work.grid, f.z, f.any);
+  const d = done!, chosen = chosenOf(d), f = floorOf(d.r, (i) => d.r.pit[i] > 0 && d.r.pit[i] <= chosen), xyz = pitFaces(d.r.work.grid, f.z, f.any);
   if (!xyz) return;
-  const was = state.project!.pit?.layer, had = state.mapLayers.some((l) => l.id === was), name = pitName(d.r, chosen), id = putSurface(was, name, xyz, '#c98f5a', 'Best pit limit');
+  const was = state.project!.pit?.layer, had = state.mapLayers.some((l) => l.id === was), name = pitName(d.r, chosen), id = putSurface(was, name, xyz, '#d9a066', 'Best pit limit', d.r.work.grid.dz);
   state.project!.pit = { ...planOf(d.model), layer: id };
+  hideLayer(state.project!.schedule?.layer);
   const home = state.layerOf(modelKey(d.model.id));
   if (!had && home) state.putIn([mapKey(id)], home.id);
   state.emit('layers');
@@ -237,7 +249,7 @@ export function pitPanel(host: PitHost): HTMLElement {
   if (!m) { el.append(h('div', { class: 'hint' }, 'Open or build a block model with grades first.')); return el; }
   const p = planOf(m), set = (patch: Partial<PitPlan>, own = false) => { state.project!.pit = { ...p, ...patch, layer: state.project!.pit?.layer, ...(own ? { example: undefined } : {}) }; state.touch(); host.again(); };
   const num = (label: string, k: 'mining' | 'deeper' | 'plant' | 'loss' | 'dilution', hint?: string) => field(label, numInput(p[k], (v) => set({ [k]: Math.max(0, k === 'loss' || k === 'dilution' ? Math.min(90, v) : v) }, k === 'mining' || k === 'plant'), { min: '0' }), hint);
-  const d = pitDone()?.d ?? null, answer = d && !running ? result(d, m, host) : null;
+  const got = pitDone()?.d, d = got?.model.id === m.id ? got : null, answer = d && !running ? result(d, m, host) : null;
   if (p.example) el.append(h('div', { class: 'verdict warn' }, 'These prices and costs are only examples to try the tool. Write your own before you trust the answer.'));
   if (answer) el.append(...answer);
   const models = graded();
@@ -273,7 +285,8 @@ export function pitPanel(host: PitHost): HTMLElement {
     densityField(m, host.again),
     field('Blocks for the calculation', select([{ value: '', label: 'Chosen by the app' }, ...sizes.map((s) => ({ value: s.join('x'), label: `${r2(b.dx * s[0])} × ${r2(b.dy * s[1])} × ${r2(b.dz * s[2])} m` }))], p.join ?? '', (v) => set({ join: v || undefined })), 'Larger blocks are faster and mix more waste into the ore.'));
   const why = lacking(m, p);
-  if (running?.project === state.project!.id) el.append(h('div', { class: 'progress pit-run' }, h('div', { class: 'bar', style: `width:${running.pct}%` }), h('span', { class: 'msg' }, running.msg)), h('button', { class: 'btn', onclick: () => stop(host) }, 'Stop'));
+  const busy = pitBusy(host);
+  if (busy) el.append(busy);
   else el.append(why ? h('div', { class: 'verdict warn' }, why) : '', h('button', { class: 'btn primary', disabled: !!why, onclick: () => runPits(host) }, d ? 'Find the best pit again' : 'Find the best pit'));
   el.append(h('div', { class: 'hint' }, 'A first outline for a design. It has no ramps or benches yet, its floor may be too narrow for trucks, and money is not discounted for time.'));
   return el;
@@ -281,9 +294,10 @@ export function pitPanel(host: PitHost): HTMLElement {
 
 function result(d: Done, m: ModelEntry, host: PitHost): HTMLElement[] {
   const r = d.r, full = r.shares.indexOf(1), best = r.stats[full], out: HTMLElement[] = [];
+  let chosen = chosenOf(d);
   if (stale(d)) out.push(h('div', { class: 'verdict warn' }, 'Something changed since this was worked out.'), h('button', { class: 'btn primary', onclick: () => runPits(host) }, 'Find the best pit again'));
   if (!chosen) { out.push(h('div', { class: 'verdict warn' }, r.stats.at(-1)!.ore > 0 ? 'No pit pays at these prices and costs, but a higher price would change that.' : 'No pit pays at these prices and costs. No block earns enough for the rock above it.')); if (!(r.stats.at(-1)!.ore > 0)) return out; chosen = r.stats.findIndex((s) => s.ore > 0) + 1; }
-  const s = r.stats[chosen - 1], strip = (q: typeof s) => (q.ore > 0 ? q.waste / q.ore : 0), pick = (i: number) => { if (r.stats[i].ore > 0) { chosen = i + 1; showPit(host); host.again(); } }, g = r.work.grid;
+  const s = r.stats[chosen - 1], strip = (q: typeof s) => (q.ore > 0 ? q.waste / q.ore : 0), pick = (i: number) => { if (r.stats[i].ore > 0) { state.project!.pit = { ...planOf(m), layer: state.project!.pit?.layer, share: r.shares[i] }; showPit(host); host.again(); } }, g = r.work.grid;
   const fact = (k: string, v: string) => [h('span', null, k), h('b', null, v)], label = (i: number) => `${Math.round(r.shares[i] * 100)}%`;
   out.push(h('div', { class: 'card-title' }, pitName(r, chosen)), h('div', { class: 'facts' }, ...fact('Earns', cash(s.value)), ...fact('Ore', mt(s.ore)), ...s.grades.flatMap((q, i) => fact(`${d.names[i]} at the plant`, `${g3(q)} ${d.units[i]}`)), ...fact('Waste', mt(s.waste)), ...fact('Waste for each tonne of ore', strip(s).toFixed(1)), ...fact('Lowest floor, RL', `${r2(s.floor)} m`)));
   const rows = r.stats.map((q, i) => ({ q, i })).filter(({ q }) => q.ore > 0), title = (q: typeof s, i: number) => `${label(i)} of the price: ${mt(q.ore)} ore, ${mt(q.waste)} waste, earns ${cash(q.value)}`;
@@ -305,10 +319,11 @@ function result(d: Done, m: ModelEntry, host: PitHost): HTMLElement[] {
   return out;
 }
 function saveDxf(d: Done) {
+  const chosen = chosenOf(d);
   const f = floorOf(d.r, (i) => d.r.pit[i] > 0 && d.r.pit[i] <= chosen), q = pitFaces(d.r.work.grid, f.z, f.any), name = pitName(d.r, chosen);
   if (q) download(`${name.replace('%', ' percent')}.dxf`, solidsDxf([{ name, tris: triangles(q) }]), 'application/dxf');
 }
-const triangles = (q: Float64Array): Float64Array => { const t = new Float64Array((q.length / 12) * 18); for (let i = 0, o = 0; i < q.length; i += 12) for (const k of [0, 1, 2, 0, 2, 3]) for (let a = 0; a < 3; a++) t[o++] = q[i + 3 * k + a]; return t; };
+const triangles = (q: Float64Array): Float64Array => { const t: number[] = []; for (let i = 0; i < q.length; i += 12) { const three = q[i + 6] === q[i + 9] && q[i + 7] === q[i + 10]; for (const k of three ? [0, 1, 2] : [0, 1, 2, 0, 2, 3]) for (let a = 0; a < 3; a++) t.push(q[i + 3 * k + a]); } return Float64Array.from(t); };
 function saveCsv(d: Done) {
   const n = (v: number, k = 0) => Number(v.toFixed(k));
   download('pits by price.csv', toCsv(['Part of the price', 'Ore t', ...d.names.map((q, i) => `${q} at the plant ${d.units[i]}`), 'Waste t', 'Waste per ore', 'Earns at the full price', ...d.names.map((q) => `${q} sold t`), 'Lowest floor RL'], d.r.stats.map((s, i) => [d.r.shares[i], n(s.ore), ...s.grades.map((q) => n(q, 4)), n(s.waste), s.ore > 0 ? n(s.waste / s.ore, 2) : '', n(s.value), ...s.metal.map((q) => n(q, 4)), Number.isFinite(s.floor) ? n(s.floor, 2) : ''])));

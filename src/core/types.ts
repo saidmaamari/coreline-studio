@@ -293,6 +293,8 @@ export interface PitPlan {
   join?: string;
   /** Prices and costs are still the examples of the app. */
   example?: boolean;
+  /** Part of the price of the pit that was chosen. Missing = the best one. */
+  share?: number;
   /** Surface that shows the chosen pit. */
   layer?: string;
 }

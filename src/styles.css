@@ -179,12 +179,12 @@ h4 { font-size: 12px; margin: 12px 0 6px; color: var(--text-2); }
 .modal:focus { outline: none; }
 
 /* Fields */
-input[type='text'], input[type='number'], input[type='search'], select, input:not([type]), textarea {
+input[type='text'], input[type='number'], input[type='month'], input[type='search'], select, input:not([type]), textarea {
   background-color: var(--field); border: 1px solid var(--ctl-line); border-radius: var(--r-s); padding: 4px 9px; min-width: 0; min-height: var(--ctl); transition: border-color 0.12s;
 }
-input[type='text']:hover, input[type='number']:hover, input[type='search']:hover, select:hover:not(:disabled), textarea:hover { border-color: var(--ctl-line-2); }
+input[type='text']:hover, input[type='number']:hover, input[type='month']:hover, input[type='search']:hover, select:hover:not(:disabled), textarea:hover { border-color: var(--ctl-line-2); }
 input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
-input[type='number'] { width: 100%; }
+input[type='number'], input[type='month'] { width: 100%; }
 select { cursor: pointer; appearance: none; -webkit-appearance: none; padding-right: 27px; background-image: var(--chev); background-repeat: no-repeat; background-position: right 8px center; text-overflow: ellipsis; }
 select:disabled { opacity: 0.55; cursor: default; }
 select option { background: var(--bg-2); color: var(--text); }
@@ -1105,4 +1105,6 @@ svg.chart .ore { fill: var(--s2); } svg.chart .waste { fill: var(--c-hole); } sv
 .pick-rows tbody tr.sel { background: var(--on-soft); }
 .sched-table { overflow: auto; max-height: 300px; border: 1px solid var(--line); border-radius: var(--r-s); }
 .sched-table thead th { position: sticky; top: 0; background: var(--bg-2); }
-.sched-table td { white-space: nowrap; }
+.sched-table td, .sched-table td .btn { white-space: nowrap; }
+svg.chart .col-on { fill: var(--on-soft); } svg.chart .box { cursor: pointer; } svg.chart .box:hover rect { stroke: var(--on); stroke-width: 1; }
+.sched-benches { max-height: 300px; overflow: auto; }

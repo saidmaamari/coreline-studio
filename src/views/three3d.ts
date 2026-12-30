@@ -809,7 +809,7 @@ export class ThreeView {
       mesh.renderOrder = 6;
       if (closedIn(l).length) mesh.userData.solid = l.id; // can be clicked; an open surface such as a pit lets clicks through
       out.push(mesh);
-      const edges = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: cols[0] ?? 0xffffff, transparent: true, opacity: 0.18 * l.opacity, clippingPlanes: this.clipPlanes }));
+      const edges = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: cols[0] ?? 0xffffff, transparent: true, opacity: (facePos.length > 54000 ? 0.05 : 0.18) * l.opacity, clippingPlanes: this.clipPlanes })); // many small faces would be all lines
       out.push(edges);
     }
     return out;
