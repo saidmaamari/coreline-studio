@@ -112,7 +112,9 @@ export function positionAt(path: HolePath, depth: number): Vec3 {
   };
 }
 
-export function desurveyAll(collars: Collar[], surveys: SurveyStation[]): Map<string, HolePath> {
+/** `turn`: degrees added to every azimuth. */
+export function desurveyAll(collars: Collar[], surveys: SurveyStation[], turn = 0): Map<string, HolePath> {
+  if (turn) { surveys = surveys.map((s) => ({ ...s, azimuth: s.azimuth + turn })); collars = collars.map((c) => (c.azimuth === null ? c : { ...c, azimuth: c.azimuth + turn })); }
   const byHole = new Map<string, SurveyStation[]>();
   for (const s of surveys) {
     let arr = byHole.get(s.holeId);

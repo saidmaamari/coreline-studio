@@ -1,6 +1,5 @@
 import { numericStats, calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
 import { groupStats, histogram, joinSamples, logCorrelation, type GroupStats, type JoinedSample } from '../core/analysis';
-import { validateProject } from '../core/validate';
 import type { CellValue, Intercept } from '../core/types';
 import { toCsv } from '../io/parse';
 import { desurveyedCsv } from '../io/export';
@@ -16,6 +15,8 @@ import { renderModelReport } from './modelReport';
 import { renderModelCheck } from './modelCheck';
 import { openCalcField } from '../ui/calcField';
 import { recomputeFormulas } from '../core/formula';
+import { detach } from '../core/history';
+import { keepUndo, undoLast } from '../ui/undo';
 
 export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check';
 
@@ -61,7 +62,7 @@ export class DataView {
     this.el = h('div', { class: 'view data-view' }, this.top, this.tabs, this.body);
     state.on('project', () => {
       const p = state.project;
-      if (!p || !(this.active === 'collars' || this.active === 'surveys' || this.active === 'issues' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
+      if (!p || !(this.active === 'collars' || this.active === 'surveys' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
     for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
     state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
     for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check')) && this.el.offsetParent) this.render(); });
@@ -78,6 +79,12 @@ export class DataView {
 
   /** Open one of the data pages. */
   open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); this.onPage(); }
+  /** The rows of one hole in the collars, the surveys or a table by its name. */
+  showRows(table: string, hole: string) {
+    if (this.editing && !this.leaveEditing()) return;
+    this.active = table === 'Collars' ? 'collars' : table === 'Surveys' ? 'surveys' : state.project?.tables.find((t) => t.name === table)?.id ?? 'collars';
+    this.filter = hole; this.page = 0; this.section = 'data';
+  }
   get page_(): Section { return this.section; }
 
   render() {
@@ -194,6 +201,7 @@ export class DataView {
     const slot = (k: string) => { let s = byTable.get(k); if (!s) byTable.set(k, (s = { edits: [], dels: new Set() })); return s; };
     for (const [k, v] of this.pending) { const [t, i, c] = splitKey(k); slot(t).edits.push([+i, +c, v]); }
     for (const k of this.deletes) { const [t, i] = splitKey(k); slot(t).dels.add(+i); }
+    detach(p); // steps before this one keep the old values
     for (const [t, s] of byTable) {
       const g = this.grid(t);
       if (!g) continue;
@@ -206,13 +214,14 @@ export class DataView {
     this.editing = false;
     for (const t of p.tables) recomputeFormulas(t);
     state.dataChanged();
+    keepUndo(`${n} ${n === 1 ? 'edit' : 'edits'} in the tables`);
     toast(`Saved ${n} change${n === 1 ? '' : 's'}.${state.models.length ? ' Rebuild your models to include them.' : ''}`, 'ok', 5000);
   }
 
   private renderData() {
     const p = state.project!;
     const sc = this.editing ? null : state.scope(), part = !this.editing && (!!sc || !!state.inSet), mine = (id: string) => state.inShownSet(id) && (sc?.holes.has(id) ?? true), of = (n: number, all: number) => (part ? `${n} of ${all}` : String(all));
-    const tabs: [string, string][] = [['collars', `Collars (${of(part ? p.collars.filter((c) => mine(c.holeId)).length : 0, p.collars.length)})`], ['surveys', `Surveys (${of(part ? p.surveys.filter((c) => mine(c.holeId)).length : 0, p.surveys.length)})`], ...p.tables.map((t) => [t.id, `${t.name} (${of(part ? this.inside(t).rows.length : 0, t.rows.length)})`] as [string, string]), ['issues', 'Validation']];
+    const tabs: [string, string][] = [['collars', `Collars (${of(part ? p.collars.filter((c) => mine(c.holeId)).length : 0, p.collars.length)})`], ['surveys', `Surveys (${of(part ? p.surveys.filter((c) => mine(c.holeId)).length : 0, p.surveys.length)})`], ...p.tables.map((t) => [t.id, `${t.name} (${of(part ? this.inside(t).rows.length : 0, t.rows.length)})`] as [string, string])];
     for (const [k, label] of tabs) this.tabs.append(h('button', { class: `subtab ${k === this.active ? 'active' : ''}`, onclick: () => { this.active = k; this.page = 0; this.render(); } }, label));
     // Edit bar
     const n = this.changeCount();
@@ -230,7 +239,6 @@ export class DataView {
         h('button', { class: 'btn small', onclick: () => this.startEditing() }, 'Edit data'),
       );
     this.body.append(editBar);
-    if (this.active === 'issues') return this.renderIssues();
     const g = this.grid(this.active);
     if (!g) return;
     const flat = this.active === 'collars' || this.active === 'surveys', held = !part ? g.rows : g.rows.filter((r) => mine(String(r.cells[0])) && (flat || !sc || sc.has(String(r.cells[0]), Number(r.cells[1]), Number(r.cells[2]))));
@@ -254,10 +262,12 @@ export class DataView {
     if (tt) {
       tools.append(h('button', { class: 'btn small', title: 'Intervals with desurveyed X/Y/Z coordinates', onclick: () => download(`${tt.name}_xyz.csv`, desurveyedCsv(this.inside(tt))) }, icon('download', 13), 'CSV with XYZ'));
       if (this.editing) tools.append(h('button', { class: 'btn small danger', onclick: async () => {
-        if (!(await ask('Remove this table?', `The whole table "${tt.name}" goes from this project. This is saved immediately.`, 'Remove table'))) return;
+        if (!(await ask('Remove this table?', `The whole table "${tt.name}" goes from this project. Undo brings it back until you close this page.`, 'Remove table'))) return;
         p.tables = p.tables.filter((x) => x !== tt);
         this.active = 'collars';
         state.dataChanged();
+        keepUndo(tt.name);
+        toast(`${tt.name} removed`, 'info', 7000, { label: 'Undo', run: undoLast });
       } }, 'Remove table'));
     }
     const slice = rows.slice(this.page * per, (this.page + 1) * per);
@@ -302,19 +312,6 @@ export class DataView {
       body,
     );
     this.body.append(tools, h('div', { class: 'table-scroll' }, table));
-  }
-
-  private renderIssues() {
-    const p = state.project!;
-    const issues = validateProject(p);
-    const counts = { error: 0, warning: 0, info: 0 };
-    for (const i of issues) counts[i.severity]++;
-    this.body.append(
-      h('div', { class: 'issue-summary' }, h('span', { class: `pill ${counts.error ? 'error' : ''}` }, `${counts.error} errors`), h('span', { class: `pill ${counts.warning ? 'warning' : ''}` }, `${counts.warning} warnings`), h('span', { class: `pill ${counts.info ? 'info' : ''}` }, `${counts.info} notes`)),
-      issues.length === 0 ? h('div', { class: 'empty' }, 'No problems found.') :
-        h('div', { class: 'table-scroll' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, h('th', null, 'Severity'), h('th', null, 'Table'), h('th', null, 'Hole'), h('th', null, 'Issue'))),
-          h('tbody', null, ...issues.slice(0, 2000).map((i) => { const tr = h('tr', null, h('td', null, h('span', { class: `pill ${i.severity}` }, i.severity)), h('td', null, i.table), h('td', null, i.holeId ?? ''), h('td', null, i.message)); if (i.holeId) tr.addEventListener('click', () => state.select(i.holeId)); return tr; })))),
-    );
   }
 
   // ======================= Analysis =======================

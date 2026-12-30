@@ -5,8 +5,10 @@ import { demSample, layerBounds, projectDem } from './core/layers';
 import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
+import type { SectionDef } from './core/types';
 import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type AveragesView, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName } from './core/types';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
+import { copy, same } from './core/history';
 import type { ModelResult } from './model/engine';
 import { emptyProject, newId, saveProject, storageMode } from './store/db';
 import { reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
@@ -15,18 +17,12 @@ import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
 import { holeValues, shortNames, type HoleValue } from './core/values';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange' | 'undo';
 
 export interface Extent { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
 
-export interface SectionDef {
-  cx: number;
-  cy: number;
-  azimuth: number; // direction of the section line (deg)
-  halfLength: number;
-  halfWidth: number; // corridor half-width
-}
 
+export type { SectionDef };
 export interface LevelDef {
   rl: number;
   thickness: number;
@@ -118,6 +114,8 @@ class AppState {
   /** Layer that files opened now go into, unless the user picks another. */
   into: string | null = null;
   showPlanned = true;
+  /** Lines of the saved sections on the map. */
+  sectionLines = true;
   /** Open tool on the right, or none. */
   tool: ToolKey | null = null;
   /** Bench, flitch or slab the user picked; null = all levels. */
@@ -277,7 +275,7 @@ class AppState {
   get untouched(): boolean {
     const p = this.project;
     if (!this.blank || !p) return false;
-    return this.blank = p.name === BLANK_NAME && !p.crs && !p.settings && !p.benching && !p.structures && !p.qc && !this.models.length && [p.collars, p.surveys, p.tables, p.layers, p.holeSets, p.mapLayers, p.areas, p.planned, p.layouts].every((l) => !l?.length);
+    return this.blank = p.name === BLANK_NAME && !p.crs && !p.settings && !p.benching && !p.structures && !p.qc && !this.models.length && [p.collars, p.surveys, p.tables, p.layers, p.holeSets, p.mapLayers, p.areas, p.planned, p.layouts, p.sections].every((l) => !l?.length);
   }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
@@ -314,7 +312,7 @@ class AppState {
 
   /** Give the rock codes of a model their colours. */
   colourAttrs(m: ModelEntry) {
-    for (const a of m.attrs) if (a.kind === 'geology') { const of = a.meta.field.startsWith(ZONES) ? this.materials(a.meta.field.slice(ZONES.length)) : null, map = (this.project!.style.categoryColors[a.meta.field] ??= {}); if (of) of.names.forEach((c, i) => { map[c] = of.colors[i]; }); a.result.categories.forEach((c, i) => { map[c] ??= defaultCategoryColor(c, i); }); }
+    for (const a of m.attrs) if (a.kind === 'geology') { const was = copy(this.project!.style.categoryColors[a.meta.field]), of = a.meta.field.startsWith(ZONES) ? this.materials(a.meta.field.slice(ZONES.length)) : null, map = (this.project!.style.categoryColors[a.meta.field] ??= {}); if (of) of.names.forEach((c, i) => { map[c] = of.colors[i]; }); a.result.categories.forEach((c, i) => { map[c] ??= defaultCategoryColor(c, i); }); if (!same(was, map)) this.onAuto('categoryColors', a.meta.field, was, map); }
   }
 
   get benching(): Benching { return this.project?.benching ?? DEFAULT_BENCHING; }
@@ -415,7 +413,7 @@ class AppState {
 
   /** Classes (waste first) of a numeric field, set up with sensible names and cut-offs the first time. */
   materials(ref: FieldRef): { breaks: number[]; colors: string[]; names: string[] } {
-    const st = (this.project!.style.numericRanges[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
+    const all = this.project!.style.numericRanges, was = copy(all[ref]), st = (all[ref] ??= { min: 0, max: 1, log: false, ramp: 'geo' });
     if (st.mode !== 'classes' && st.breaks?.length && st.colors?.length === st.breaks.length + 1) {
       st.mode = 'classes'; // cut-offs set earlier are kept
       this.touch();
@@ -430,6 +428,7 @@ class AppState {
     }
     const n = st.breaks!.length + 1;
     if (st.names?.length !== n) st.names = defaultMaterialNames(n);
+    if (!same(was, st)) this.onAuto('numericRanges', ref, was, st);
     return { breaks: st.breaks!, colors: st.colors!, names: st.names };
   }
 
@@ -459,12 +458,13 @@ class AppState {
 
   setProject(p: Project | null, blank = false) {
     this.blank = blank;
+    const again = !!p && p === this.project;
     this.project = p;
     this.models = [];
     this.activeModelId = null;
     this.selectedHole = null;
     this.targets = []; this.pickedHoles.clear();
-    this.section = null; // no section until the user draws one
+    if (!again) this.section = null; // no section until the user draws one
     this.rebuild();
     const fields = this.fields();
     const prefer = fields.find((f) => f.kind === 'numeric') ?? fields[0];
@@ -476,15 +476,15 @@ class AppState {
     this.valueDepths = v?.depths !== false;
     this.hiddenSets = new Set();
     this.showStructures = false;
+    this.sectionLines = p?.ui?.sectionLines !== false;
     this.hiddenStructureTypes.clear();
     this.selectedPlanned = null;
-    this.tool = null;
+    if (!again || this.tool !== 'averages') this.tool = null; // data added while the averages are open: they stay
     this.picked = null;
     this.cut = { on: false, above: 0, below: 0 };
     this.hiddenClasses = new Set(p?.ui?.hiddenClasses ?? []);
     this.tonnes = p?.ui?.tonnes ?? p?.ui?.compare?.tonnes ?? false;
     this.averages = { ...(p?.ui?.averages ?? {}) };
-    if (this.averages.open) this.tool = 'averages';
     this.inArea = p?.ui?.inArea ?? null;
     this.inSet = null;
     this.into = null;
@@ -530,7 +530,7 @@ class AppState {
     if (p) arrange(p);
     this.sets = new Map((p?.collars ?? []).map((c) => [c.holeId, setIdOf(c)]));
     this.close = new Set(this.holeSets.filter((q) => this.setCount(q.id) > 1 && this.holeSpacing(q.id) < 20).map((q) => q.id));
-    this.paths = p ? desurveyAll(p.collars, p.surveys) : new Map();
+    this.paths = p ? desurveyAll(p.collars, p.surveys, p.settings?.magnetic) : new Map();
     this.oriented = null;
     this.scoped = null;
     this.byHole = new Map();
@@ -551,8 +551,13 @@ class AppState {
     this.touch();
   }
 
+  /** Set by undo.ts: something may have changed, and the app itself set the colours of a column. */
+  onTouch: () => void = () => {};
+  onAuto: (kind: 'numericRanges' | 'categoryColors', ref: string, was: unknown, now: unknown) => void = () => {};
+
   /** Autosave (debounced): data, styles, models and view settings go to this browser's storage. */
   touch() {
+    this.onTouch();
     if (!this.project || this.untouched) return;
     clearTimeout(this.saveTimer);
     const p = this.project;
@@ -584,8 +589,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    if (this.tool === 'averages' || this.averages.open !== undefined) this.averages.open = this.tool === 'averages';
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'query' || this.tool === 'averages' ? null : this.tool /* earlier versions do not know these */, averages: this.averages, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes] };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'plan' || this.tool === 'model' ? this.tool : null /* earlier versions do not know the others */, averages: { ...this.averages, open: false } /* so earlier versions do not open it by themselves */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes], ...(this.sectionLines ? {} : { sectionLines: false }) };
   }
 
   fields(): FieldInfo[] {

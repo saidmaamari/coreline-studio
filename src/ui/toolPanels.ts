@@ -3,6 +3,7 @@ import { holeName, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
 import { plannedCsv } from '../io/mineExport';
 import { removeTarget } from './remove';
+import { keepUndo } from './undo';
 import { state } from '../state';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
@@ -26,6 +27,7 @@ export function placeHole(x: number, y: number) {
   state.showPlanned = true;
   state.selectedPlanned = null;
   state.emit('mine');
+  keepUndo(p.name);
 }
 
 /** Take the project's own defaults for the next planned hole. */
@@ -45,6 +47,7 @@ export async function fillArea(host: ToolHost) {
   state.showPlanned = true;
   state.selectedPlanned = null;
   state.emit('mine');
+  keepUndo(`${pts.length} planned holes`);
   toast(`${pts.length} holes added, ${plan.dx} × ${plan.dy} m`, 'ok');
 }
 

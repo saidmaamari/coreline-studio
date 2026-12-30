@@ -1,6 +1,6 @@
 // Bottom bar: where the pointer is, which bench and flitch you are on, and how the view is cut.
 import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
-import { crsOptions } from '../core/crs';
+import { crsName } from '../core/crs';
 import { r2 } from '../measure';
 import { state } from '../state';
 import { blockColour, gradeAt } from '../views/blockDraw';
@@ -116,7 +116,7 @@ export class LevelBar {
       h('div', { class: 'lv-group' }, cutBtn, extra('above', 'up'), extra('below', 'down')),
       h('span', { class: `lv-now ${s && !this.isNamed(s) ? 'odd' : ''}` }, s ? `RL ${r2(s.lo)} to ${r2(s.hi)} m` : ''),
     );
-    this.right.replaceChildren(tip(h('button', { class: 'lv-crs', onclick: () => this.onSettings() }, p.crs ? crsOptions().find((o) => o.value === p.crs)?.label.replace(/ \(EPSG.*/, '') ?? p.crs : 'Local grid'), 'Coordinate system', 'Click to change it in the project settings.', 'above'));
+    this.right.replaceChildren(tip(h('button', { class: 'lv-crs', onclick: () => this.onSettings() }, crsName(p.crs)), 'Coordinate system', 'Click to change it in the project settings.', 'above'));
   }
 }
 type IconAxis = 'up' | 'down';

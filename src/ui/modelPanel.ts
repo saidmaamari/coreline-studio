@@ -6,6 +6,7 @@ import { groundOver, kindOf, METHOD, signOf, partsOf, requestFor, samplesOf, use
 import { variogramChart } from './variogram';
 import { runModelAsync } from '../model/client';
 import { removeTarget } from './remove';
+import { keepUndo } from './undo';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { columnOf, useAttr, type ModelAttr } from '../models';
 import { newId } from '../store/db';
@@ -449,6 +450,7 @@ export class ModelPanel {
     useAttr(m, this.cur);
     this.open = m.id;
     state.showModel(m.id);
+    keepUndo(m.name);
     toast(`${m.name} is ready with ${made.map((a) => columnOf(a.meta.field)).join(', ')}, ${((performance.now() - t0) / 1000).toFixed(1)} s`, 'ok', 5000);
   }
 
