@@ -11,10 +11,14 @@ const GROUPS: { title: string; icon: IconName; note: string; rows: Row[] }[] = [
     { name: 'Assays', needs: 'Hole ID, From, To', more: 'Any grades: Cu, Au, Fe…', gives: 'Holes coloured by grade' },
     { name: 'Logging', needs: 'Hole ID, From, To', more: 'Any codes: rock type, weathering…', gives: 'Holes coloured by rock' },
   ] },
+  { title: 'Surface samples', icon: 'samples', note: 'Soil, rock chips and trenches. A trench that has From and To can also go in as a drill hole with a dip of 0.', rows: [
+    { name: 'Samples', needs: 'Easting, Northing', more: 'Elevation, sample name, any grades and codes', gives: 'Points coloured by grade, and a grid between them' },
+  ] },
   { title: 'Block model', icon: 'blocks', note: 'Any model saved as .csv: reserve, grade control or other. Large files are fine. From Datamine (.dmx), save as CSV first. No drill holes needed.', rows: [
     { name: 'Blocks', needs: 'X, Y, Z of block centres, and one column of data', more: 'Block sizes, density, more grades and codes', gives: 'Blocks in 3D, on maps and sections, with volumes. Density adds tonnes' },
   ] },
   { title: 'Surfaces, solids and maps', icon: 'lines', note: '', rows: [
+    { name: 'Shapefile, GeoPackage, KML', needs: 'Points, lines or areas from QGIS, ArcGIS or Google Earth. For a shapefile, choose the .shp, .dbf and .prj together, or a .zip of them', more: '', gives: 'Field maps and outlines in place, and points as collars or samples' },
     { name: 'DUF, DXF, OBJ', needs: 'Lines, surfaces or solids. From Datamine (.dmx), save as DXF first', more: '', gives: 'Pit surfaces and designs, ore outlines and solids' },
     { name: 'GeoTIFF', needs: 'An elevation grid or a picture', more: '', gives: 'The ground surface, or a photo on the map' },
   ] },

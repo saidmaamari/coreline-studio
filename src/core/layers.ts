@@ -1,5 +1,6 @@
 // Map layer geometry: DEM sampling, hillshade, and tracing CAD lines on sections / level plans.
 import { hexToRgb, normalise, rampColor, type RGB } from './color';
+import { sampleBounds } from './samples';
 import type { DemLayer, LinesLayer, MapLayer } from './types';
 
 /** Bilinear DEM height at (x, y); NaN outside the grid or over no-data cells. */
@@ -32,6 +33,7 @@ export function demTint(d: DemLayer): ((z: number) => RGB) | null {
 
 export function layerBounds(l: MapLayer): [number, number, number, number] {
   if (l.kind === 'dem') return [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy];
+  if (l.kind === 'points') return sampleBounds(l);
   if (l.kind === 'image') return [l.minX, l.minY, l.maxX, l.maxY];
   return [l.bbox[0], l.bbox[1], l.bbox[3], l.bbox[4]];
 }

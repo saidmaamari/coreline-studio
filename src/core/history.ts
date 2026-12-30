@@ -49,7 +49,7 @@ export function snap(p: Project, models: Model[], section: unknown): Snap {
   s.tables = p.tables.map((t) => ({ ...copy({ ...t, rows: undefined }), rows: rows(t.rows) }));
   s.structures = p.structures ? { ...p.structures, rows: rows(p.structures.rows) } : undefined;
   s.qc = p.qc ? { ...copy({ ...p.qc, samples: undefined }), samples: rows(p.qc.samples) } : undefined;
-  s.areas = p.areas?.map((a) => strip(a as unknown as Obj)); s.mapLayers = p.mapLayers?.map((l) => strip(l as unknown as Obj));
+  s.areas = p.areas?.map((a) => strip(a as unknown as Obj)); s.mapLayers = p.mapLayers?.map((l) => (l.kind === 'points' ? { ...strip({ ...l, rows: undefined }), rows: rows(l.rows) } : strip(l as unknown as Obj)));
   // The column on screen is a choice of view, and the settings only follow when the blocks themselves change.
   s.models = models.map((m) => { const { visible, kind, result, meta, shown, attrs, settings, ...rest } = m as Model & Obj; return { ...copy(rest), attrs: attrs.map((a) => ({ ...a, result: new Shared(a.result), meta: copy(a.meta) })), settings: new Aside(copy(settings)), look: new Aside({ visible, kind, result: new Shared(result), meta: copy(meta), shown }) }; });
   s.section = copy(section);

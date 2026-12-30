@@ -273,7 +273,20 @@ export interface LinesLayer extends MapLayerBase {
   bbox: [number, number, number, number, number, number];
 }
 
-export type MapLayer = DemLayer | ImageLayer | LinesLayer;
+export interface SurfaceSample { name: string; x: number; y: number; /** null: it lies on the ground. */ z: number | null; values: Record<string, CellValue> }
+/** Samples taken at the surface, such as soil, rock chips or a trench. Style refs use the layer's id as the table. */
+export interface PointsLayer extends MapLayerBase {
+  kind: 'points';
+  columns: IntervalTable['columns'];
+  rows: SurfaceSample[];
+  /** Column that colours them; missing = one plain colour. */
+  field?: string;
+  /** Drawn larger or smaller than usual; missing = 1. */
+  size?: number;
+  names?: boolean;
+}
+
+export type MapLayer = DemLayer | ImageLayer | LinesLayer | PointsLayer;
 
 export interface Project {
   id: string;

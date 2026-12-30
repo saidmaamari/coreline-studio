@@ -156,6 +156,11 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
     c.beginPath(); c.arc(sx(x), sy(y), 0.85 * k, 0, 7); c.fillStyle = fill; c.fill(); c.strokeStyle = INK; c.lineWidth = 0.25 * k; c.stroke();
     if (it.show.holeNames) p.text(name, sx(x) / k + 1.3, sy(y) / k + 0.8, 2.1);
   };
+  if (it.show.design) for (const L of state.mapLayers) if (L.kind === 'points' && L.visible) {
+    const colour = state.sampleColour(L);
+    c.lineWidth = 0.15 * k; c.strokeStyle = INK;
+    for (const q of L.rows) if (q.x >= win[0] && q.x <= win[2] && q.y >= win[1] && q.y <= win[3]) { c.beginPath(); c.arc(sx(q.x), sy(q.y), 0.7 * k * (L.size ?? 1), 0, 7); c.fillStyle = colour(q) ?? '#ffffff'; c.fill(); c.stroke(); }
+  }
   if (it.show.holes) for (const q of state.shownCollars()) dot(q.x, q.y, '#ffffff', q.holeId);
   if (it.show.planned) for (const q of state.planned) dot(q.x, q.y, q.color, q.name);
   if (it.show.areas && it.show.labels) for (const a of shown) {

@@ -6,7 +6,8 @@ import { desurveyAll, positionAt } from './core/desurvey';
 import { defaultCategoryColor, hexToRgb, normalise, rampColor, rgbToHex, type RGB } from './core/color';
 import { groupByHole, numericStats, toNumber } from './core/intervals';
 import type { SectionDef } from './core/types';
-import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type AveragesView, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName } from './core/types';
+import { fieldRef, parseFieldRef, type CellValue, type FieldRef, type HolePath, type IntervalRow, type IntervalTable, type Project, type NumericStyle, type HolesWithModel, type MapLayer, type StructureData, type Area, type AveragesView, type Benching, type Collar, type PlannedHole, type HoleSet, type Layer, type ToolKey, type LinesLayer, type RampName, type PointsLayer, type SurfaceSample } from './core/types';
+import { sampleTable } from './core/samples';
 import { DEFAULT_BENCHING, flitchFloor, flitchHeight } from './core/mine';
 import { copy, same } from './core/history';
 import type { ModelResult } from './model/engine';
@@ -595,16 +596,28 @@ class AppState {
   fields(): FieldInfo[] {
     const p = this.project;
     if (!p) return [];
-    const out: FieldInfo[] = [];
-    for (const t of p.tables)
-      for (const c of t.columns)
-        out.push({ ref: fieldRef(t.id, c.name), table: t, column: c.name, kind: c.kind, unit: c.unit ?? '', label: `${c.name}${c.unit && !c.name.toLowerCase().includes(c.unit.toLowerCase()) ? ` (${c.unit})` : ''}` });
-    return out;
+    return p.tables.flatMap(fieldsOf);
   }
 
   field(ref: FieldRef | null): FieldInfo | null {
     if (!ref) return null;
-    return this.fields().find((f) => f.ref === ref) ?? this.modelField(ref);
+    return this.fields().find((f) => f.ref === ref) ?? this.sampleFields().find((f) => f.ref === ref) ?? this.modelField(ref);
+  }
+
+  private sampled = new WeakMap<object, { l: number; id: string; name: string; fields: FieldInfo[] }>();
+  /** Columns of the surface samples. They are not among fields(): nothing is modelled from them. */
+  sampleFields(only?: PointsLayer): FieldInfo[] {
+    return this.mapLayers.flatMap((l) => {
+      if (l.kind !== 'points' || (only && l !== only)) return [];
+      let q = this.sampled.get(l.rows);
+      if (!q || q.l !== l.columns.length || q.id !== l.id || q.name !== l.name) this.sampled.set(l.rows, (q = { l: l.columns.length, id: l.id, name: l.name, fields: fieldsOf(sampleTable(l)) }));
+      return q.fields;
+    });
+  }
+  /** Colour of one sample, or null without a value. */
+  sampleColour(l: PointsLayer): (r: SurfaceSample) => string | null {
+    const ref = l.field ? fieldRef(l.id, l.field) : null;
+    return (r) => { const c = ref ? this.colorOf(ref, r.values[l.field!]) : null; return c && rgbToHex(c); };
   }
 
   /** A column that only block models have, such as RQD: it has no drill hole rows. */
@@ -649,7 +662,7 @@ class AppState {
   ensureStyles() {
     const p = this.project;
     if (!p) return;
-    for (const f of this.fields()) {
+    for (const f of [...this.fields(), ...this.sampleFields()]) {
       if (f.kind === 'categorical') {
         const map = (p.style.categoryColors[f.ref] ??= {});
         this.categories(f.ref).forEach((c, i) => {
@@ -734,7 +747,7 @@ class AppState {
     const x: number[] = [], y: number[] = [], z: number[] = [];
     const box = (b: [number, number, number, number]) => { x.push(b[0], b[2]); y.push(b[1], b[3]); };
     for (const m of this.models) { const g = m.result?.grid; if (g) { box(gridBox(g)); z.push(g.oz - g.dz / 2, g.oz + (g.nz - 0.5) * g.dz); } }
-    for (const l of this.mapLayers) { box(layerBounds(l)); if (l.kind === 'dem') z.push(l.zmin, l.zmax); else if (l.kind === 'lines' && !l.draped) z.push(l.bbox[2], l.bbox[5]); }
+    for (const l of this.mapLayers) { box(layerBounds(l)); if (l.kind === 'dem') z.push(l.zmin, l.zmax); else if (l.kind === 'points') for (const r of l.rows) { if (r.z !== null) z.push(r.z); } else if (l.kind === 'lines' && !l.draped) z.push(l.bbox[2], l.bbox[5]); }
     for (const a of this.areas) { for (const q of a.outline) { x.push(q[0]); y.push(q[1]); } for (const v of [a.lo, a.hi]) if (v !== undefined) z.push(v); }
     for (const q of this.planned) { x.push(q.x); y.push(q.y); z.push(q.z, q.z - q.depth); }
     const ok = (l: number[]) => l.filter(Number.isFinite), X = ok(x), Y = ok(y), Z = ok(z);
@@ -813,6 +826,7 @@ class AppState {
   addMapLayer(l: MapLayer) {
     if (!this.project) return;
     (this.project.mapLayers ??= []).push(l); // several elevation grids can be kept; projectDem picks the ground
+    if (l.kind === 'points') this.ensureStyles();
     this.emit('layers');
   }
 
@@ -822,7 +836,7 @@ class AppState {
     this.emit('layers');
   }
 
-  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName } & Partial<Pick<LinesLayer, 'xyz' | 'starts' | 'kinds' | 'group' | 'bbox'>>) {
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName } & Partial<Pick<PointsLayer, 'rows' | 'columns' | 'field' | 'size' | 'names'>> & Partial<Pick<LinesLayer, 'xyz' | 'starts' | 'kinds' | 'group' | 'bbox'>>) {
     const l = this.mapLayers.find((x) => x.id === id);
     if (!l) return;
     Object.assign(l, patch);
@@ -836,7 +850,7 @@ class AppState {
       const z = demSample(dem, x, y);
       if (Number.isFinite(z)) return z;
     }
-    const c = this.project?.collars ?? [];
+    const c: { x: number; y: number; z: number }[] = this.project?.collars.length ? this.project.collars : this.heights();
     if (!c.length) return 0;
     let ws = 0, vs = 0;
     const best: { d: number; z: number }[] = [];
@@ -848,6 +862,14 @@ class AppState {
     }
     for (const b of best) { const w = 1 / b.d; ws += w; vs += w * b.z; }
     return vs / ws;
+  }
+
+  private spot: { rows: unknown; list: { x: number; y: number; z: number }[] } = { rows: null, list: [] };
+  /** Without collars, surface samples with a height say where the ground is. */
+  private heights() {
+    const l = this.mapLayers.find((q): q is PointsLayer => q.kind === 'points' && q.rows.some((r) => r.z !== null));
+    if (this.spot.rows !== (l?.rows ?? null)) { const all = (l?.rows ?? []).filter((r): r is SurfaceSample & { z: number } => r.z !== null), step = Math.ceil(all.length / 2000) || 1; this.spot = { rows: l?.rows ?? null, list: all.filter((_, i) => i % step === 0) }; }
+    return this.spot.list;
   }
 
   positionAt(holeId: string, depth: number) {
@@ -889,6 +911,8 @@ class AppState {
     if (focus && holeId) this.emit('focus');
   }
 }
+
+const fieldsOf = (t: IntervalTable): FieldInfo[] => t.columns.map((c) => ({ ref: fieldRef(t.id, c.name), table: t, column: c.name, kind: c.kind, unit: c.unit ?? '', label: `${c.name}${c.unit && !c.name.toLowerCase().includes(c.unit.toLowerCase()) ? ` (${c.unit})` : ''}` }));
 
 /** Colour for a value under a numeric style (smooth ramp or user cut-off classes). */
 export function numericColor(st: NumericStyle, v: number): RGB {

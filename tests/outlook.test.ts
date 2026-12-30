@@ -54,7 +54,7 @@ describe('what the user will see', () => {
   });
   it('a file it cannot place, a missing column and degrees are explained', () => {
     expect(outlook([file('x.csv', 'Name,Colour\na,b\n')], none)[0].title).toMatch(/left out/);
-    expect(outlook([file('blocks.xlsx', 'X,Y,Z,Cu\n1,2,3,4\n')], none)[0].text).toMatch(/Hole ID.*block model/);
+    expect(outlook([file('blocks.xlsx', 'X,Y,Z,Cu\n1,2,3,4\n')], none)[0].text).toMatch(/colour them by Cu.*block model/);
     expect(find(outlook([file('c.csv', 'HoleID,Longitude,Latitude,Depth\nA,56.5,23.1,50\n')], none), /degrees/)).toBeTruthy();
   });
 });

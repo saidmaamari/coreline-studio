@@ -1095,3 +1095,10 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
   .views.split .map-banner.pen { display: none; }
   body:has(.views.split) .draw-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-s); font-weight: 600; }
 }
+/* A list of things to tick, with what each one is. */
+.pick-list { display: flex; flex-direction: column; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); }
+.pick-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; }
+.pick-row + .pick-row { border-top: 1px solid var(--line); }
+.pick-row .hint { margin: 0 0 0 auto; text-align: right; }
+.legend-more { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.legend-more:first-child { margin-top: 0; padding-top: 0; border-top: 0; }

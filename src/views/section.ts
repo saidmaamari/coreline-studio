@@ -1,6 +1,7 @@
 import { structureColor } from './structures';
 import { cutMesh } from './shells';
 import { demSample, demTint, projectDem, traceLines } from '../core/layers';
+import { PLAIN } from '../ui/samplesPanel';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox } from '../core/grid';
@@ -296,6 +297,7 @@ export class SectionView {
     if (this.showModel) this.drawThin();
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
+    this.drawSamples();
     this.drawAreas();
     this.waiting = 0;
     this.taken.push(...covered(this.canvas.parentElement!, '.map-legend'));
@@ -524,6 +526,22 @@ export class SectionView {
       ctx.globalAlpha = 1;
     }
     ctx.restore();
+  }
+
+  /** Surface samples within the width of the section, or in the level. */
+  private drawSamples() {
+    const ctx = this.ctx, s = state.section, half = this.mode === 'section' && s ? s.halfWidth : this.slab().half;
+    for (const l of state.mapLayers) {
+      if (l.kind !== 'points' || !l.visible) continue;
+      const colour = state.sampleColour(l), r = 3.5 * (l.size ?? 1);
+      ctx.globalAlpha = l.opacity; ctx.lineWidth = 0.8; ctx.strokeStyle = cssVar('--c-collar-edge');
+      for (const q of l.rows) {
+        let [u, v, off] = this.project(q.x, q.y, q.z ?? 0);
+        if (this.mode === 'section' && s) { if (Math.abs(off) > half || Math.abs(u) > s.halfLength) continue; if (q.z === null) v = state.topoAt(q.x, q.y); } else { if (q.z === null) off = state.topoAt(q.x, q.y) - this.slab().mid; if (Math.abs(off) > half) continue; }
+        ctx.beginPath(); ctx.arc(this.sx(u), this.sy(v), r, 0, 7); ctx.fillStyle = colour(q) ?? PLAIN; ctx.fill(); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   private drawHoles() {

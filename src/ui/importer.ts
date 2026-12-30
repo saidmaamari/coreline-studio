@@ -1,17 +1,20 @@
-import { importLayerFiles, isLayerFile } from './layersPanel';
+import { importLayerFiles, isLayerFile, onTables } from './layersPanel';
+import { newSamples } from './samplesPanel';
+import { utmOf } from '../io/gis';
 import { crsName, gridTurn, transformer } from '../core/crs';
 import { crsPicker } from './crsPicker';
 import { countText, showChecks } from './checks';
 import { addIntervals } from '../core/merge';
 import { recomputeFormulas } from '../core/formula';
-import { setIdOf, setKey } from '../core/arrange';
+import { mapKey, setIdOf, setKey } from '../core/arrange';
 import { detach } from '../core/history';
 import { keepUndo } from './undo';
 import { layerPick } from './layerPick';
 import type { Collar, ColumnKind, Project } from '../core/types';
-import { autoMap, buildCollars, buildIntervalTable, buildSurveys, collarsFromIntervals, guessField, wholeHoles, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
-import { EXTRA, FIELD_NAME, isSamples, missingFields, NEEDED, outlook } from '../io/outlook';
+import { autoMap, buildCollars, buildIntervalTable, buildSamples, buildSurveys, collarsFromIntervals, guessField, wholeHoles, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
+import { EXTRA, FIELD_NAME, inDegrees, isSamples, missingFields, NEEDED, outlook } from '../io/outlook';
 import { importGuide, outlookList } from './importGuide';
+import { LAYER_ACCEPT } from '../io/layers';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
 import { state } from '../state';
@@ -21,18 +24,18 @@ import { openBlockImport } from './blockImport';
 import { choose, download, field, h, keepFocus, modal, select, toast } from './dom';
 import { icon } from './icons';
 
-interface Item { raw: RawTable; map: TableMapping; file: File }
+interface Item { raw: RawTable; map: TableMapping; /** Missing for points out of a map file. */ file?: File }
 
-const KIND_LABEL: Record<TableKind, string> = { collar: 'Collars: where holes start', survey: 'Survey: how holes lean and bend', assay: 'Assays: numbers by depth', lithology: 'Logging: codes by depth', interval: 'Other data by depth', ignore: 'Leave this file out' };
+const KIND_LABEL: Record<TableKind, string> = { collar: 'Collars: where holes start', survey: 'Survey: how holes lean and bend', assay: 'Assays: numbers by depth', lithology: 'Logging: codes by depth', interval: 'Other data by depth', surface: 'Surface samples: soil, rock chips, trenches', ignore: 'Leave this file out' };
 
 /** The one window for adding data. Without files it shows what each kind of file needs. `asTable`: read these files as drill hole tables even if they look like blocks. */
-export function openImport(files?: File[], asTable = false, add = false) {
+export function openImport(files?: File[], asTable = false, add = false, given: { raw: RawTable; crs: string | null }[] = []) {
   const items: Item[] = [];
   const list = h('div', { class: 'import-list' });
   const drop = h('div', { class: 'dropzone' },
     h('div', { class: 'drop-title' }, 'Drop your files here'),
     h('button', { class: 'btn primary', onclick: () => pick() }, 'Choose files'),
-    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ or GeoTIFF. Files are read on this computer only.'),
+    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage or KML. Files are read on this computer only.'),
   );
   const guide = h('details', { class: 'advanced import-guide', open: true }, h('summary', null, 'What each file needs'), importGuide(), h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example drill hole files'));
   const ahead = h('div');
@@ -45,7 +48,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
   const empty = state.holeSets.find((q) => !state.setCount(q.id));
   const set = select([{ value: '', label: 'A new dataset' }, ...state.holeSets.map((q) => ({ value: q.id, label: q.name }))], empty?.id ?? '', () => sync());
   const into = layerPick();
-  const crs = crsPicker(p?.crs ?? '', () => sync());
+  const crs = crsPicker(given.find((t) => t.crs)?.crs ?? p?.crs ?? '', () => sync());
   /** Files in another system than the project they are added to are converted to it. */
   const converts = () => { const to = p && !fresh && target.value === 'add' ? p.crs : null; return to && crs.value && crs.value !== to ? to : null; };
   const crsLabel = h('span', { class: 'field-label' }), crsHint = h('span', { class: 'hint' });
@@ -59,10 +62,11 @@ export function openImport(files?: File[], asTable = false, add = false) {
     const here = target.value === 'add', holes = !items.length || items.some((it) => it.map.kind === 'collar' || (isSamples(it.map.kind) && it.map.fields.x !== undefined && !p?.collars.length)) || !here || !p?.collars.length;
     rows.target.classList.toggle('hidden', fresh || add);
     rows.name.classList.toggle('hidden', here);
-    rows.set.classList.toggle('hidden', !here || !holes || !state.holeSets.length);
-    const naming = holes && !(here && set.value);
+    const only = items.length > 0 && items.every((it) => it.map.kind === 'surface' || it.map.kind === 'ignore');
+    rows.set.classList.toggle('hidden', only || !here || !holes || !state.holeSets.length);
+    const naming = holes && !only && !(here && set.value);
     rows.setName.classList.toggle('hidden', !naming);
-    into.el.classList.toggle('hidden', !naming || (!here && !fresh));
+    into.el.classList.toggle('hidden', !(naming || only) || (!here && !fresh));
     const to = converts();
     crsLabel.textContent = here && p?.crs ? 'Coordinate system of these files' : 'Coordinate system';
     crsHint.textContent = to ? `Coordinates will be converted to ${crsName(to)}, the system of this project, and azimuths turned to its north. Heights stay as they are.` : here && p?.crs ? '' : 'For map backgrounds, and to line up other files. Leave it on Local grid if you are not sure.';
@@ -86,8 +90,8 @@ export function openImport(files?: File[], asTable = false, add = false) {
   const card = (it: Item, idx: number): HTMLElement => {
     const { raw, map } = it;
     const colOpts = [{ value: '', label: 'Not used' }, ...raw.headers.map((hd, i) => ({ value: String(i), label: hd }))];
-    const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k as string, label: KIND_LABEL[k] })).concat(/\.(csv|txt)$/i.test(it.file.name) ? [{ value: 'blocks', label: 'Block model' }] : []), map.kind, (v) => {
-      if (v === 'blocks') { closeModal(); toBlocks(it.file); return; }
+    const kindSel = select((Object.keys(KIND_LABEL) as TableKind[]).map((k) => ({ value: k as string, label: KIND_LABEL[k] })).concat(it.file && /\.(csv|txt)$/i.test(it.file.name) ? [{ value: 'blocks', label: 'Block model' }] : []), map.kind, (v) => {
+      if (v === 'blocks') { closeModal(); toBlocks(it.file!); return; }
       const k = v as TableKind;
       map.kind = k;
       if (k === 'collar') map.name = 'Collars';
@@ -97,7 +101,8 @@ export function openImport(files?: File[], asTable = false, add = false) {
       for (const fk of [...NEEDED[k], ...(isSamples(k) ? [] : EXTRA[k])]) { const at = map.fields[fk] ?? guessField(raw.headers, fk, taken); if (at !== undefined) { map.fields[fk] = at; taken.add(at); } }
       for (const fk of Object.keys(map.fields) as FieldKey[]) if (!NEEDED[k].includes(fk) && !EXTRA[k].includes(fk)) delete map.fields[fk];
       map.whole = false;
-      if (isSamples(k) || k === 'collar') {
+      if (k === 'surface') map.name = raw.source.replace(/\.(csv|txt|tsv|xlsx)$/i, '');
+      if (isSamples(k) || k === 'collar' || k === 'surface') {
         const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
         map.dataColumns = raw.headers.map((_, i) => i).filter((i) => !used.has(i));
       }
@@ -108,7 +113,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const was = map.fields[fk], now = v === '' ? undefined : parseInt(v, 10);
         map.fields[fk] = now;
         const used = new Set(Object.values(map.fields).filter((x): x is number => x !== undefined));
-        if (isSamples(map.kind) || map.kind === 'collar') {
+        if (isSamples(map.kind) || map.kind === 'collar' || map.kind === 'surface') {
           map.dataColumns = map.dataColumns.filter((i) => !used.has(i));
           if (was !== undefined && !used.has(was)) map.dataColumns.push(was);
         }
@@ -121,7 +126,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
       h('div', { class: 'map-group' }, h('div', { class: 'map-title' }, 'Needed'), h('div', { class: 'map-fields' }, ...NEEDED[map.kind].map((fk) => pickField(fk, true)))),
       extra.length ? h('div', { class: 'map-group' }, h('div', { class: 'map-title' }, isSamples(map.kind) ? 'Optional, if the collar is in this file too' : 'Optional'), h('div', { class: 'map-fields' }, ...extra.map((fk) => pickField(fk, false)))) : null);
     let dataCols: HTMLElement | null = null;
-    if (['assay', 'lithology', 'interval', 'collar'].includes(map.kind) && raw.headers.length > Object.values(map.fields).filter((v) => v !== undefined).length) {
+    if (['assay', 'lithology', 'interval', 'collar', 'surface'].includes(map.kind) && raw.headers.length > Object.values(map.fields).filter((v) => v !== undefined).length) {
       const used = new Set(Object.entries(map.fields).filter(([, v]) => v !== undefined).map(([, v]) => v as number));
       const box = h('input', { type: 'checkbox', checked: !!map.whole });
       box.addEventListener('change', () => { map.whole = box.checked; keepFocus(list, render); });
@@ -149,13 +154,40 @@ export function openImport(files?: File[], asTable = false, add = false) {
         h('span', { class: 'hint' }, `${raw.rows.length.toLocaleString('en-US')} rows`),
         h('span', { class: 'spacer' }),
         h('label', { class: 'inline' }, 'This file holds', kindSel),
-        isSamples(map.kind) ? nameIn : null,
+        isSamples(map.kind) || map.kind === 'surface' ? nameIn : null,
         h('button', { class: 'icon-btn', title: 'Remove', onclick: () => { items.splice(idx, 1); render(); } }, icon('close', 14)),
       ),
       map.kind === 'ignore' ? null : fields,
       dataCols,
       preview,
     );
+  };
+
+  /** Surface samples become a set of points each. `after`: holes of the same files are in the open project already. */
+  const addSamples = async (list: Item[], after = false): Promise<boolean> => {
+    const lonLat = new Set<string>(), made = list.map((it) => { const b = buildSamples(it.raw, it.map), l = newSamples(it.map.name.trim() || 'Samples', it.raw.source, b.columns, b.rows); if (inDegrees(it)) lonLat.add(l.id); return l; }).filter((l) => l.rows.length);
+    if (!made.length) { toast('No sample has a number for Easting and Northing. Check these columns.', 'error', 6000); return false; }
+    const reuse = after || joins();
+    if (lonLat.size && reuse && !state.project!.crs && !crs.value && state.extent()) { toast('These samples are in longitude and latitude, and this project is on a local grid. Set the coordinate system of the project first, in Settings.', 'error', 8000); return false; }
+    let to = reuse ? state.project!.crs || crs.value || null : crs.value || null;
+    const far = made.find((l) => lonLat.has(l.id));
+    if (far && !to) { const r = far.rows[0]; to = utmOf(r.x, r.y); }
+    for (const l of made) {
+      const from = lonLat.has(l.id) ? 'EPSG:4326' : crs.value || null, t = from && to && from !== to ? transformer(from, to) : null;
+      if (!t) continue;
+      l.rows = l.rows.flatMap((r) => { const [x, y] = t(r.x, r.y); return Number.isFinite(x) && Number.isFinite(y) ? [{ ...r, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }] : []; });
+      l.note = `Converted from ${from === 'EPSG:4326' ? 'longitude and latitude' : crsName(from)} to ${crsName(to)}`;
+    }
+    if (!reuse) { const q = emptyProject(name.value.trim() || 'Untitled project'); q.crs = to; await state.save(q); state.setProject(q); }
+    else if (!after && state.untouched) { state.project!.name = name.value.trim() || 'Untitled project'; state.project!.crs = to; state.emit('project'); }
+    else if (!state.project!.crs && to) { state.project!.crs = to; state.emit('project'); }
+    for (const l of made) state.addMapLayer(l);
+    into.put(made.map((l) => mapKey(l.id)));
+    if (after) return true;
+    keepUndo(made.length === 1 ? made[0].name : 'Added samples');
+    fitAll.run();
+    toast(`${made.reduce((n, l) => n + l.rows.length, 0).toLocaleString('en-US')} surface samples added.${made[0].note ? ` ${made[0].note}.` : ''}`, 'ok', 6000);
+    return true;
   };
 
   const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add));
@@ -207,6 +239,8 @@ export function openImport(files?: File[], asTable = false, add = false) {
           const missing = missingFields(it.map);
           if (missing.length) { toast(`${it.raw.source}: choose the column for ${missing.map((m) => FIELD_NAME[m]).join(', ')}`, 'error', 5000); return false; }
         }
+        const surface = usable.filter((it) => it.map.kind === 'surface');
+        if (surface.length === usable.length) return addSamples(surface);
         const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject('');
         const built = new Map(usable.filter((it) => it.map.kind === 'collar').map((it) => [it, buildCollars(it.raw, it.map)])), coming = [...built.values()].flatMap((x) => x.collars);
         // Holes whose samples carry the coordinates, when no collar gives them.
@@ -250,7 +284,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
         if (move) for (const c of new Set(coming)) { const [x, y] = move(c.x, c.y), t = gridTurn(move, c.x, c.y); if (!Number.isFinite(x) || !Number.isFinite(y)) continue; c.x = Math.round(x * 1000) / 1000; c.y = Math.round(y * 1000) / 1000; turns.set(c.holeId, t); if (c.azimuth !== null) c.azimuth = around(c.azimuth + t); }
         if (to) notes.push(`Converted from ${crsName(crs.value)} to ${crsName(to)}.`);
         for (const more of own.values()) { more.forEach(place); proj.collars.push(...more); }
-        for (const it of [...usable].sort((a, b) => Number(b.map.kind === 'collar') - Number(a.map.kind === 'collar'))) { // collars first: surveys may need them
+        for (const it of usable.filter((q) => q.map.kind !== 'surface').sort((a, b) => Number(b.map.kind === 'collar') - Number(a.map.kind === 'collar'))) { // collars first: surveys may need them
           if (it.map.kind === 'collar') {
             const { collars, dipFlipped } = built.get(it)!;
             collars.forEach(place);
@@ -289,6 +323,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const now = made ?? joined;
         if (now) state.setHolesShown(true, now); // what was just brought in must be on screen
         if (made) into.put([setKey(made)]);
+        if (surface.length) await addSamples(surface, true);
         if (reuse) keepUndo('Added data');
         if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
         const issues = showChecks(), text = countText(issues), bad = issues.some((i) => i.severity !== 'info');
@@ -298,9 +333,15 @@ export function openImport(files?: File[], asTable = false, add = false) {
       },
     },
   ], true);
+  for (const t of given) items.push({ raw: t.raw, map: autoMap(t.raw) });
+  if (given.length) { guide.open = false; name.value ||= given[0].raw.source; setName.value ||= given[0].raw.source; }
   render();
   if (files?.length) void addFiles(files);
 }
+
+/** Set by the shell: bring everything into view. */
+export const fitAll: { run: () => void } = { run: () => {} };
+onTables.open = (t) => openImport(undefined, false, true, t);
 
 const around = (a: number) => Math.round((((a % 360) + 360) % 360) * 1000) / 1000;
 /** Surveys of files in another system: turned as their collar was, or as the ground is at the hole they join. */
@@ -313,7 +354,7 @@ function turnSurveys(l: Project['surveys'], back: ((x: number, y: number) => [nu
   }
 }
 
-const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
+const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage or KML.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
 /** Any files the app reads, sorted to the right window. `layer`: the user's layer they go into, or null. */
 export async function openFiles(files: File[], openProject: (f: File) => Promise<void>, layer: string | null = null): Promise<void> {
   state.into = layer;
@@ -325,7 +366,7 @@ export async function openFiles(files: File[], openProject: (f: File) => Promise
   if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
   openImport(known, false, !!layer);
 }
-const ANY_FILE = '.csv,.txt,.tsv,.xlsx,.dxf,.obj,.duf,.dmx,.dm,.tif,.tiff,.png,.jpg,.jpeg,.asc,.tfw,.jgw,.pgw,.wld,.prj';
+const ANY_FILE = `.csv,.txt,.tsv,.xlsx,${LAYER_ACCEPT}`;
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only

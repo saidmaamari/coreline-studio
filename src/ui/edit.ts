@@ -4,6 +4,7 @@ import { gridBox } from '../core/grid';
 import { layerBounds } from '../core/layers';
 import { shifted, shiftLines, type Shift } from '../core/makeSolid';
 import { plannedToe, type Pt } from '../core/mine';
+import { copy as clone } from '../core/history';
 import type { Area, MapLayer, PlannedHole } from '../core/types';
 import { state, type ModelEntry, type Target } from '../state';
 import { newId } from '../store/db';
@@ -29,6 +30,12 @@ function clipOf(t: Target): Clip | null {
 }
 /** Large arrays are shared: nothing changes them in place, moving makes new ones. Colours and names are the copy's own. */
 const copyLayer = (l: MapLayer): MapLayer => (l.kind === 'lines' ? { ...l, groupColors: [...l.groupColors], groupNames: [...l.groupNames], hiddenGroups: l.hiddenGroups && [...l.hiddenGroups] } : { ...l });
+
+/** Copied samples keep their colours. */
+function copyStyles(from: string, to: string) {
+  const st = state.project!.style;
+  for (const all of [st.numericRanges, st.categoryColors] as Record<string, unknown>[]) for (const k of Object.keys(all)) if (k.startsWith(`${from}::`)) all[k.replace(from, to)] = clone(all[k]);
+}
 
 /** Why the selection cannot be copied, or null. */
 export const cannotCopy = (): string | null => { const t = chosen(); return !t.length ? 'Click something first, on the map, in 3D or in the Layers list.' : t.some((q) => clipOf(q)) ? null : t.some(measured) ? HOLES : 'This cannot be copied.'; };
@@ -63,7 +70,7 @@ function put(items: Clip[], into: string | null | undefined, word: string) {
     const id = newId();
     if (c.kind === 'area') { (p.areas ??= []).push({ ...c.it, id, hidden: false, outline: c.it.outline.map(([x, y]) => [x, y]), name: freeName(c.it.name, state.areas.map((a) => a.name)) }); keys.push({ key: areaKey(id), layer: here(c.from) }); made.push({ kind: 'area', id }); }
     else if (c.kind === 'planned') { (p.planned ??= []).push({ ...c.it, id, name: freeName(c.it.name, [...state.planned.map((q) => q.name), ...p.collars.map((q) => q.holeId)]) }); made.push({ kind: 'planned', id }); }
-    else if (c.kind === 'layer') { (p.mapLayers ??= []).push({ ...copyLayer(c.it), id, visible: true, name: freeName(c.it.name, state.mapLayers.map((l) => l.name)) }); keys.push({ key: mapKey(id), layer: here(c.from) }); made.push({ kind: 'layer', id }); }
+    else if (c.kind === 'layer') { copyStyles(c.it.id, id); (p.mapLayers ??= []).push({ ...copyLayer(c.it), id, visible: true, name: freeName(c.it.name, state.mapLayers.map((l) => l.name)) }); keys.push({ key: mapKey(id), layer: here(c.from) }); made.push({ kind: 'layer', id }); }
     else { state.models.push({ ...c.it, attrs: [...c.it.attrs], id, visible: false, role: undefined, name: freeName(c.it.name, state.models.map((m) => m.name)) }); keys.push({ key: modelKey(id), layer: here(c.from) }); made.push({ kind: 'model', id }); }
   }
   for (const k of keys) if (k.layer) state.putIn([k.key], k.layer);
@@ -116,6 +123,7 @@ function apply(list: Target[], s: Shift) {
       const l = p.mapLayers?.find((q) => q.id === t.id);
       if (l?.kind === 'lines') set(l, shiftLines(l, s));
       if (l?.kind === 'image') set(l, { minX: l.minX + s.dx, maxX: l.maxX + s.dx, minY: l.minY + s.dy, maxY: l.maxY + s.dy });
+      if (l?.kind === 'points') set(l, { rows: l.rows.map((q) => { const [x, y] = shifted(s, q.x, q.y); return { ...q, x: r(x), y: r(y), z: q.z === null ? null : r(q.z + s.dz) }; }) });
       if (l?.kind === 'dem') set(l, { ox: l.ox + s.dx, oy: l.oy + s.dy, ...(s.dz ? { z: l.z.map((v) => v + s.dz), zmin: l.zmin + s.dz, zmax: l.zmax + s.dz } : {}) });
     }
   }
@@ -128,7 +136,7 @@ export async function openMove(): Promise<void> {
   const why = cannotMove();
   if (why) { toast(why, 'info', 5000); return; }
   const list = chosen().filter(canMove), b = groundOf(list), v = { dx: 0, dy: 0, dz: 0, turn: 0 };
-  const flat = list.some((t) => t.kind === 'layer' && state.mapLayers.find((l) => l.id === t.id)?.kind !== 'lines'); // grids and pictures stay square to north
+  const flat = list.some((t) => t.kind === 'layer' && ['dem', 'image'].includes(state.mapLayers.find((l) => l.id === t.id)?.kind ?? '')); // grids and pictures stay square to north
   const box = (k: keyof typeof v) => numInput(0, (n) => { v[k] = n; });
   const go = (s: Partial<typeof v>) => { if (b) apply(list, { ...v, ...s, at: [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2] }); };
   const close = modal(`Move ${describe(list)}`, h('div', { class: 'btn-col' },

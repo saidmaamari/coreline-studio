@@ -12,7 +12,8 @@ import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
-import type { Collar, DemLayer, LinesLayer } from '../core/types';
+import { PLAIN, sampleRows } from '../ui/samplesPanel';
+import type { Collar, DemLayer, LinesLayer, PointsLayer } from '../core/types';
 import { r2 } from '../measure';
 import { openSection } from '../ui/sections';
 import { leg, type P3 } from '../core/ruler';
@@ -76,9 +77,9 @@ export class PlanView {
     wrap.addEventListener('mousedown', () => this.map?.dragging.disable(), true);
     wrap.addEventListener('touchstart', () => { if (!this.isDrawing) this.map?.dragging.enable(); }, { capture: true, passive: true });
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
-    state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); });
+    state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); if (state.mapLayers.some((l) => l.kind === 'points')) this.drawUserLayers(); });
     state.on('selection', () => this.draw());
-    state.on('target', () => { this.drawSection(); this.drawAreas(); this.drawPlanned(); });
+    state.on('target', () => { if (state.mapLayers.some((l) => l.kind === 'points')) this.drawUserLayers(); this.drawSection(); this.drawAreas(); this.drawPlanned(); });
     state.on('focus', () => {
       const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
@@ -176,7 +177,19 @@ export class PlanView {
         const b = l.kind === 'dem' ? [l.ox - l.dx / 2, l.oy - l.dy / 2, l.ox + (l.nx - 0.5) * l.dx, l.oy + (l.ny - 0.5) * l.dy] : [l.minX, l.minY, l.maxX, l.maxY];
         const url = l.kind === 'dem' ? this.demUrl(l) : l.dataUrl;
         new GroundImage(url, this.corners(b), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
-      } else this.drawLines(l);
+      } else if (l.kind === 'lines') this.drawLines(l);
+      else this.drawSamples(l);
+    }
+  }
+
+  private drawSamples(l: PointsLayer) {
+    const colour = state.sampleColour(l), edge = cssVar('--c-collar-edge'), sel = state.isTarget('layer', l.id), radius = 4 * (l.size ?? 1), named = l.names && l.rows.length <= 2000;
+    for (const r of l.rows) {
+      const m = L.circleMarker(this.toLL(r.x, r.y), { renderer: this.renderer, radius, color: sel ? cssVar('--c-hl') : edge, weight: sel ? 1.8 : 0.7, opacity: l.opacity, fillColor: colour(r) ?? PLAIN, fillOpacity: l.opacity });
+      m.bindTooltip(() => `<b>${esc(r.name || l.name)}</b>${sampleRows(l, r).slice(0, 12).map(([k, v]) => `<br>${esc(k)}: ${esc(v)}`).join('')}`, { direction: 'top', offset: [0, -5] });
+      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'layer', id: l.id }, e.originalEvent.shiftKey); });
+      m.addTo(this.userLayers);
+      if (named && r.name) L.marker(this.toLL(r.x, r.y), { icon: L.divIcon({ className: 'hole-label', html: esc(r.name), iconSize: [0, 0], iconAnchor: [-6, 6] }), interactive: false, keyboard: false }).addTo(this.userLayers);
     }
   }
 

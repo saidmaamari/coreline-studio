@@ -15,7 +15,9 @@ import { groundOf } from './ui/edit';
 import { MOVE_KEY } from './ui/move';
 import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noModel, noSolids, saveSolids, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
-import { openFiles, openImport } from './ui/importer';
+import { fitAll, openFiles, openImport } from './ui/importer';
+import { openGisExport } from './ui/gisExport';
+import { GIS_ACCEPT } from './io/gis';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
 import { renderLegend } from './ui/legend';
 import { ModelPanel } from './ui/modelPanel';
@@ -25,7 +27,7 @@ import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
 import { ThreeView } from './views/three3d';
-import type { Project, ToolKey } from './core/types';
+import { fieldRef, type Project, type ToolKey } from './core/types';
 import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
 import { cursor, type ViewKey } from './ui/cursor';
@@ -181,9 +183,11 @@ const ribbon = new Ribbon([
       { id: 'table', label: 'Add data', what: 'Drill holes, block models or any other file. Shows what each kind needs, and what you will see before it is added.', icon: 'importData', run: () => addData() },
       { id: 'dxf-in', label: 'DUF, DXF, OBJ', what: 'Open lines, polylines, surfaces and solids from Deswik (.duf), .dxf or .obj files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf,.obj,.duf,.dmx,.dm') },
       { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'fileTif', run: () => void pickLayerFiles('.tif,.tiff') },
+      { id: 'gis-in', label: 'QGIS, Google Earth', also: 'shapefile shp geopackage gpkg kml kmz arcgis gis', what: 'Open points, lines and areas from shapefiles, GeoPackage (.gpkg) or KML. For a shapefile, choose its .shp, .dbf and .prj together, or a .zip.', icon: 'fileShp', run: () => void pickLayerFiles(GIS_ACCEPT) },
     ] },
     { label: 'File', tools: [
       { id: 'save', label: 'Save to file', what: 'Everything in one file you can open on any computer. Your work is also saved in this browser as you go.', icon: 'save', run: () => exportProject() },
+      { id: 'gis-out', label: 'Save for GIS', also: 'export shapefile shp geopackage gpkg kml google earth qgis arcgis', what: 'Holes, samples, lines and areas as a file for Google Earth, QGIS or ArcGIS.', icon: 'fileKml', run: () => openGisExport(), off: needData },
       { id: 'projects', label: 'Projects', what: 'Open another project, or start again.', icon: 'folder', run: () => void showProjects() },
     ] },
     { label: 'Set up', tools: [{ id: 'settings', label: 'Settings', what: 'Coordinate system, benches and flitches, hole names, theme.', icon: 'settings', run: () => settings() }] },
@@ -560,12 +564,18 @@ function renderTool() {
   toolBody.scrollTop = top;
 }
 
+let sampleLegends: { ref: string; title: string }[] = [];
 function renderLegendAll() {
+  sampleLegends = state.mapLayers.flatMap((l) => (l.kind === 'points' && l.visible && l.field ? [{ ref: fieldRef(l.id, l.field), title: `${l.name}, ${l.field}` }] : [])).slice(0, 3);
   const a = document.getElementById('plan-legend');
   const b = document.getElementById('three-legend');
   const b2 = document.getElementById('three-legend2');
   const meta = state.modelMeta, title = meta ? `${state.activeModel()!.name}, ${meta.label}` : undefined;
-  for (const el of [a, b]) if (el) renderLegend(el, meta ? meta.field : state.colorBy, title);
+  for (const el of [a, b]) if (el) {
+    const holes = meta || state.holesVisible() || !sampleLegends.length;
+    renderLegend(el, holes ? (meta ? meta.field : state.colorBy) : null, title);
+    for (const s of sampleLegends) { const q = h('div', { class: 'legend-more' }); renderLegend(q, s.ref, s.title); if (q.childElementCount) { el.classList.remove('hidden'); el.append(q); } }
+  }
   if (b2) {
     if (state.holesShowOther) renderLegend(b2, state.holeField, `Drill holes · ${state.field(state.holeField)?.label ?? ''}`);
     else { const sf = state.holesVisible() ? state.stripField : null; renderLegend(b2, sf, sf ? `Secondary · ${state.field(sf)?.label ?? ''}` : undefined); }
@@ -738,6 +748,8 @@ state.on('style', () => {
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
+state.on('layers', () => renderLegendAll());
+fitAll.run = () => fitTo(null);
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();

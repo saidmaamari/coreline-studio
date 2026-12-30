@@ -118,7 +118,7 @@ function dialog(csv: BlockFile, side: string, source: File, asTable: (() => void
     show(0);
     try { reading = readInBackground(source, csv, m, side, show, ask); return await reading.done; } finally { reading = null; for (const p of parts) p.inert = false; busy.classList.add('hidden'); box.classList.remove('busy'); }
   };
-  const use = select([{ value: 'blocks', label: 'Block model' }, { value: 'table', label: 'Drill hole table' }], 'blocks', () => { close(); asTable?.(); });
+  const use = select([{ value: 'blocks', label: 'Block model' }, { value: 'table', label: 'Drill holes or surface samples' }], 'blocks', () => { close(); asTable?.(); });
   const close = modal('Add a block model', h('div', { class: 'block-import' },
     busy,
     h('div', { class: 'hint' }, `${file}, ${csv.headers.length} columns${source.size > 100e6 ? `, ${Math.round(source.size / 1e6).toLocaleString('en-US')} MB` : ''}. Any block model works here, whatever it is for.`),
