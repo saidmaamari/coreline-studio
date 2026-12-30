@@ -18,6 +18,7 @@ import { field, h, modal, select } from './dom';
 import { icon, type IconName } from './icons';
 import { menu } from './menu';
 import { removeSections, renameSection, savedNow, savedSections } from './sections';
+import { openView, removeViews, renameView, savedViews, updateView } from './savedViews';
 import { styleEditor } from './styleEditor';
 import { tip } from './tip';
 
@@ -237,6 +238,10 @@ export class LayerTree {
     const lines = savedSections();
     if (lines.length) kids.push({ id: 'sections', name: 'Sections', icon: 'section', on: state.sectionLines, count: String(lines.length), what: 'Your saved sections. The tick shows their lines on the map.', set: (v) => { state.sectionLines = v; state.touch(); state.emit('section'); }, remove: () => removeSections(),
       kids: lines.map((q) => ({ id: `section:${q.id}`, name: q.name, on: true, fixed: true, dim: q.id !== state.section?.id, what: `Open ${q.name}`, set: () => {}, open: () => this.host.section(q.id), rename: (n: string) => renameSection(q.id, n), remove: () => removeSections([q.id]) })) });
+    const views = savedViews();
+    if (views.length) kids.push({ id: 'views', name: 'Saved views', icon: 'views', on: true, fixed: true, count: String(views.length), what: 'Click one to go back to it.', set: () => {}, remove: () => removeViews(),
+      kids: views.map((q) => ({ id: `view:${q.id}`, name: q.name, icon: q.view === '3d' ? 'cube' : q.view === 'section' ? 'crosscut' : 'map', on: true, fixed: true, what: `Go to ${q.name}`, set: () => {}, open: () => openView(q.id), rename: (n: string) => renameView(q.id, n), remove: () => removeViews([q.id]),
+        props: () => h('div', null, h('p', { class: 'hint' }, 'Where you look from, the level, the colours shown and what is switched on.'), h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => updateView(q.id) }, 'Change it to what is on screen'))) })) });
     if (state.section && !savedNow()) kids.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
     return kids.length ? [{ id: 'display', name: 'Display', on: true, fixed: true, set: () => {}, kids }] : [];
   }

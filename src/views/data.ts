@@ -34,7 +34,7 @@ interface Grid {
   remove: (indices: Set<number>) => void;
 }
 
-// Named and ordered as the tools that open them.
+/** The data pages. Each is opened by its tool, which has the same name. */
 const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'data', label: 'Tables', sub: 'Your data as imported: collars, surveys, assays and logging. Read-only unless you switch on editing.' },
   { key: 'intercepts', label: 'Intercepts', sub: 'Continuous runs down each hole above a cut-off grade, the "12 m @ 1.2 % Cu from 40 m" results companies report.' },
@@ -42,10 +42,12 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'structures', label: 'Structures', sub: 'Oriented core: alpha/beta to true dip and dip direction, a stereonet, and discs on your holes.' },
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
   { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
-  { key: 'check', label: 'Model check', sub: 'Does a model agree with the samples it was built from?' },
+  { key: 'check', label: 'Check model', sub: 'Does a model agree with the samples it was built from?' },
   { key: 'methods', label: 'Methods', sub: 'Every setting behind your models on one page, so that anyone can see how they were made.' },
   { key: 'months', label: 'Reconciliation', sub: 'Month by month: what the reserve model promised, what grade control sent, and what the plant received.' },
 ];
+
+export const pageName = (s: Section): string => SECTIONS.find((q) => q.key === s)!.label;
 
 const FRESH = (): StatsChoice & { grade: string; group: string } => ({ grade: '', group: '__auto', cut: NaN, log: true, focus: null, x: '', y: '', even: false, cell: 0 });
 
@@ -81,6 +83,7 @@ export class DataView {
 
   /** Set by the shell. */
   onPage: () => void = () => {};
+  openLog: () => void = () => {};
   models = { importModel: () => {}, buildModel: () => {} };
 
   activate() { this.render(); }
@@ -89,10 +92,11 @@ export class DataView {
   private inside<T extends { rows: { holeId: string; from: number; to: number }[] }>(t: T): T { const s = state.scope(); return s || state.inSet ? { ...t, rows: t.rows.filter((r) => state.inShownSet(r.holeId) && (s?.has(r.holeId, r.from, r.to) ?? true)) } : t; }
 
   /** Open one of the data pages. */
-  open(s: Section) { if (this.editing && s !== 'data' && !this.leaveEditing()) return; this.section = s; this.render(); this.onPage(); }
+  open(s: Section) { const go = () => { this.section = s; this.render(); this.onPage(); }; if (this.editing && s !== 'data') void this.leaveEditing().then((ok) => { if (ok) go(); }); else go(); }
   /** The rows of one hole in the collars, the surveys or a table by its name. */
   showRows(table: string, hole: string) {
-    if (this.editing && !this.leaveEditing()) return;
+    if (this.editing && this.changeCount()) { toast('Save or discard your edits first', 'info'); return; }
+    this.editing = false;
     this.active = table === 'Collars' ? 'collars' : table === 'Surveys' ? 'surveys' : state.project?.tables.find((t) => t.name === table)?.id ?? 'collars';
     this.filter = hole; this.page = 0; this.section = 'data';
   }
@@ -112,10 +116,7 @@ export class DataView {
     if (!p) return;
     const cur = SECTIONS.find((s) => s.key === this.section)!;
     this.top.append(
-      h('div', { class: 'section-line' }, h('div', { class: 'section-switch', role: 'group', 'aria-label': 'Data pages' }, ...SECTIONS.map((s) => h('button', { class: s.key === this.section ? 'active' : '', onclick: () => {
-        if (this.editing && s.key !== 'data' && !this.leaveEditing()) return;
-        this.section = s.key; this.render(); this.onPage();
-      } }, s.label))),
+      h('div', { class: 'section-line' }, h('h2', { class: 'page-name' }, cur.label),
         this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', this.editing) : null),
       h('div', { class: 'section-sub' }, cur.sub),
     );
@@ -188,8 +189,8 @@ export class DataView {
 
   private changeCount() { return this.pending.size + this.deletes.size; }
 
-  private leaveEditing(): boolean {
-    if (this.changeCount() && !confirm('You have unsaved edits. Discard them?')) return false;
+  private async leaveEditing(): Promise<boolean> {
+    if (this.changeCount() && !(await ask('Discard your edits?', 'The changes you made in the table are not saved yet.', 'Discard edits'))) return false;
     this.editing = false;
     this.pending.clear();
     this.deletes.clear();
@@ -242,7 +243,7 @@ export class DataView {
       ? h('div', { class: 'edit-bar on' },
         h('b', null, 'Editing on'), h('span', null, n ? `${n} unsaved change${n === 1 ? '' : 's'}` : 'Click a cell to change it. The bin marks a row for deletion.'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn small', onclick: () => { if (this.leaveEditing()) this.render(); } }, n ? 'Discard changes' : 'Stop editing'),
+        h('button', { class: 'btn small', onclick: async () => { if (await this.leaveEditing()) this.render(); } }, n ? 'Discard changes' : 'Stop editing'),
         h('button', { class: 'btn small primary', disabled: !n, onclick: () => this.saveEdits() }, 'Save changes'),
       )
       : h('div', { class: 'edit-bar' },
@@ -439,7 +440,7 @@ export class DataView {
       const ints = calcIntercepts(f.table, f.column, { cutoff: cut, minLength: 2, maxDilution: 2, includeCutoff: null }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
       if (ints.length) {
         const b = ints[0];
-        out.push(card('Best intercept', `${b.holeId}: ${fmtIntercept(b, f.unit)}.`, { label: 'Open its log', run: () => { state.select(b.holeId); document.querySelector<HTMLButtonElement>('.tab[data-key="log"]')?.click(); } }));
+        out.push(card('Best intercept', `${b.holeId}: ${fmtIntercept(b, f.unit)}.`, { label: 'Open its log', run: () => { state.select(b.holeId); this.openLog(); } }));
       }
       let bestR: { name: string; r: number } | null = null;
       for (const c of f.table.columns) {

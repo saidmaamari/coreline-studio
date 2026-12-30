@@ -1,4 +1,4 @@
-// Data > Methods: every setting behind the models, the data they came from and what was found, on pages that can be saved.
+// Modelling > Methods: every setting behind the models, the data they came from and what was found, on pages that can be saved.
 import { crsName } from '../core/crs';
 import { gridCorners } from '../core/grid';
 import { projectDem } from '../core/layers';

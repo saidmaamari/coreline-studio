@@ -93,7 +93,7 @@ export function queryPanel(again: () => void): HTMLElement {
   const base = modelNow(), column = base && ask.column && attrOf(base, ask.column) ? ask.column : base?.meta?.field ?? null, m = base && column ? through(base, column) : null;
   const list = subjects(base), s = list.find((q) => q.key === ask.of) ?? list[0] ?? null;
   const el = h('div', { class: 'tool-body' }, h('div', { class: 'tool-head' }, h('p', null, 'Volume, tonnes and grade of a solid or a block model. Choose it here, or click a solid in 3D.')));
-  if (!s) { el.append(h('div', { class: 'hint' }, 'Nothing to measure yet. Open or build a block model, or make a solid from an outline in the Solids tab.')); return el; }
+  if (!s) { el.append(h('div', { class: 'hint' }, 'Nothing to measure yet. Open or build a block model, or make a solid from an outline in the Modelling tab.')); return el; }
   const known = !!base?.density && hasDensity(base), own = !known || ask.own, typed = state.project!.settings?.density ?? null, density: Density = own ? (typed && typed > 0 ? typed : null) : 'model';
   // The answer comes first, and what it was worked out with below it.
   const answer = h('div', { class: 'btn-col' });
@@ -115,7 +115,7 @@ export function queryPanel(again: () => void): HTMLElement {
   if (area && !hasDepth(area)) answer.append(h('div', { class: 'hint' }, state.picked ? 'This area has no top and bottom of its own, so it follows the level in the bar below.' : 'This area has no top and bottom of its own, so it goes through the whole height. Pick a level in the bar below, or set its depth in the Layers list.'));
   else if (state.picked) answer.append(h('div', { class: 'hint' }, 'Only the level in the bar below is counted.'), h('button', { class: 'btn small', onclick: () => state.clearSlice() }, 'Count all levels'));
   answer.append(h('button', { class: 'btn', onclick: () => save(a) }, 'Save answer as CSV'));
-  if (s.key === 'model' && !solidLayers().length) answer.append(h('div', { class: 'hint' }, 'To measure only part of the ground, make a solid from an outline in the Solids tab.'));
+  if (s.key === 'model' && !solidLayers().length) answer.append(h('div', { class: 'hint' }, 'To measure only part of the ground, make a solid from an outline in the Modelling tab.'));
   if (s.key === 'areas') answer.append(h('div', { class: 'hint' }, 'Areas are added up one by one, so ground where two overlap is counted twice.'));
   return el;
 }

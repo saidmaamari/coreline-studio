@@ -28,7 +28,7 @@ export class Ribbon {
   constructor(private list: Tab[]) {
     this.cur = list[0].id; // opening files is the first thing a new user needs
     try { const v = localStorage.getItem('cs.ribbon'); if (list.some((t) => t.id === v)) this.cur = v!; } catch { /* storage may be blocked */ }
-    this.open(this.cur);
+    this.open(this.cur, false); // what the tools ask about is not there yet; the shell syncs when a project opens
   }
 
   get current(): string { return this.cur; }
@@ -42,7 +42,7 @@ export class Ribbon {
     if (b) { b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); tool.run(b); }
   }
 
-  open(id: string) {
+  open(id: string, sync = true) {
     this.cur = id;
     try { localStorage.setItem('cs.ribbon', id); } catch { /* storage may be blocked */ }
     this.tabs.replaceChildren(...this.list.map((t) => h('button', { class: `ribbon-tab ${t.id === id ? 'active' : ''}`, role: 'tab', 'aria-selected': String(t.id === id), 'data-key': t.id, onclick: () => { this.open(t.id); (this.tabs.querySelector('.active') as HTMLElement)?.focus({ preventScroll: true }); } }, t.label)));
@@ -54,7 +54,7 @@ export class Ribbon {
         return b;
       }))),
       h('div', { class: 'rib-name' }, g.label))));
-    this.sync();
+    if (sync) this.sync();
   }
 
   /** Refresh which tools are lit or unavailable. */

@@ -1,4 +1,4 @@
-// Data > Statistics: probability plot, scatter plot and the correction for clustered holes.
+// Drill holes > Statistics: probability plot, scatter plot and the correction for clustered holes.
 import { correlation, cumulative, declusterSizes, declusterWeights, normalScore, pairs, quantileOf, weightedMean, type JoinedSample } from '../core/analysis';
 import { state } from '../state';
 import type { FieldInfo } from '../state';

@@ -16,6 +16,13 @@ export function shifted(s: SectionDef, by: number): SectionDef {
   const a = (s.azimuth * Math.PI) / 180;
   return { ...s, cx: s.cx + Math.cos(a) * by, cy: s.cy - Math.sin(a) * by };
 }
+/** A section beside this one, through a point, and long enough to reach it. It is a new one, not the saved one it came from. */
+export function through(s: SectionDef, x: number, y: number): SectionDef {
+  const [u, , w] = onSection(s)(x, y, 0);
+  return { ...shifted(s, w), id: undefined, halfLength: Math.max(s.halfLength, Math.abs(u) + s.halfWidth) };
+}
+/** A section at right angles to this one, with the point in its middle. */
+export const crossing = (s: SectionDef, x: number, y: number): SectionDef => ({ ...s, id: undefined, cx: x, cy: y, azimuth: (s.azimuth + 90) % 360 });
 export const square = (azimuth: number): 'E' | 'N' | null => { const q = ((azimuth % 180) + 180) % 180; return Math.abs(q - 90) < 0.05 ? 'E' : q < 0.05 || q > 179.95 ? 'N' : null; };
 
 /** Name by where it is: a section that runs east to west has one northing, one that runs north to south one easting. Null for any other direction. */

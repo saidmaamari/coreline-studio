@@ -146,7 +146,7 @@ export function pitDesignPanel(host: DesignHost): HTMLElement {
         const rock = await rockIn(l, plan, f.box);
         if (!rock) { toast('There is no rock in this pit.', 'info'); return; }
         const s = solidLayer(newId(), freeName(`${l.name}, rock inside`), rock.tris, nextColour(), `Made from ${l.name}`);
-        keepShape(host, s, `${s.name} made, ${int(rock.volume)} m³. Use it in Join and cut or Volume (Solids tab).`);
+        keepShape(host, s, `${s.name} made, ${int(rock.volume)} m³. Use it in Join and cut (Modelling tab) or Query (General tab).`);
       } catch (e) { console.error(e); toast('No solid could be made from this design.', 'error'); }
     } }, 'Make a solid of the rock inside'));
   return el;

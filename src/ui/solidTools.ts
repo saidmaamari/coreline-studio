@@ -20,6 +20,8 @@ export const COLOURS = ['#e0a458', '#5fa8a0', '#c97b84', '#8fae5d', '#6d9bc9', '
 export const solidLayers = (): LinesLayer[] => state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && closedIn(l).length > 0);
 export const noSolids = () => (solidLayers().length ? null : 'Make or open a solid first.');
 export const solidVolume = (l: LinesLayer) => closedIn(l).reduce((s, q) => s + q.volume, 0);
+/** Solid 1, Solid 2 and so on. */
+const nextName = (base: string) => { let i = 1; while (state.mapLayers.some((l) => l.name === `${base} ${i}`)) i++; return `${base} ${i}`; };
 export const freeName = (base: string) => { let n = base, i = 2; while (state.mapLayers.some((l) => l.name === n)) n = `${base} ${i++}`; return n; };
 
 function add(host: SolidHost, made: { name: string; tris: Float64Array; layer: string | null }[], how: string, say = '') {
@@ -44,7 +46,7 @@ function add(host: SolidHost, made: { name: string; tris: Float64Array; layer: s
 export async function fromOutline(host: SolidHost) {
   const picked = state.areas.filter((a) => state.isTarget('area', a.id));
   if (!picked.length) {
-    const o = await host.drawOutline(), z = o && state.project ? await ask(freeName('Solid 1'), o) : null;
+    const o = await host.drawOutline(), z = o && state.project ? await ask(nextName('Solid'), o) : null;
     if (o && z) add(host, [{ name: z.name, tris: raise(o, z.lo, z.hi), layer: host.here() }], 'Made from an outline');
     return;
   }

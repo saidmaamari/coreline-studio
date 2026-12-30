@@ -23,7 +23,8 @@ import { handles } from '../ui/handles';
 import { snapTo } from '../core/digBlocks';
 import { digColour, digLine, digSetup } from '../dig';
 import { drawn } from '../models';
-import { levelImage } from './blockDraw';
+import { blockColour, gradeAt, levelImage } from './blockDraw';
+import type { Spot } from '../ui/viewMenu';
 import { freeLabels } from './labels';
 import { GroundImage } from './groundImage';
 import type { GridDef } from '../model/engine';
@@ -75,6 +76,7 @@ export class PlanView {
       move: (dx, dy) => this.map?.panBy([-dx, -dy], { animate: false }),
       box: (b) => this.boxSelect(b),
       busy: () => this.busy(),
+      menu: (e) => this.onMenu(this.spotAt(e)),
     });
     // Leaflet's own drag is only for fingers.
     const wrap = this.mapEl.parentElement!;
@@ -299,6 +301,17 @@ export class PlanView {
     return s.x && s.y ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] : null;
   }
 
+  private wanted: [number, number, number, number] | null = null;
+  /** Show this ground the next time the map is drawn, as `window` gave it. */
+  aim(w: [number, number, number, number]) { this.wanted = w; }
+  private useWanted() {
+    const w = this.wanted, now = this.window();
+    if (!w || !now || !this.map || this.poly) return;
+    this.wanted = null;
+    const step = -Math.log2(Math.max((w[2] - w[0]) / (now[2] - now[0]), (w[3] - w[1]) / (now[3] - now[1]))), zoom = Math.floor((this.map.getZoom() + step) * 4 + 0.05) / 4;
+    this.map.setView(this.toLL((w[0] + w[2]) / 2, (w[1] + w[3]) / 2), zoom, { animate: false });
+  }
+
   /** Pixels of a place on the map. */
   private spot = (x: number, y: number): [number, number] | null => { if (!this.map) return null; const q = this.map.latLngToContainerPoint(this.toLL(x, y)); return [q.x, q.y]; };
   /** Bring a hole into view, only when it is outside it. */
@@ -308,9 +321,10 @@ export class PlanView {
   }
 
   invalidate() {
-    if (!this.map) { this.build(); return; }
+    if (!this.map) { this.build(); this.useWanted(); return; }
     this.map.invalidateSize();
     if (!this.fitted) this.fit();
+    this.useWanted();
   }
 
   /** One value per hole for collar colouring: best 10 m composite, or dominant category. */
@@ -646,6 +660,41 @@ export class PlanView {
     state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out);
   }
 
+  /** Set by the shell: a right-click that did not move. */
+  onMenu: (s: Spot) => void = () => {};
+  /** What is under the pointer, and where that is in the ground. The nearest thing within reach counts, small things before large ones. */
+  private spotAt(e: MouseEvent): Spot {
+    const map = this.map!, r = this.mapEl.getBoundingClientRect(), px: Pt = [e.clientX - r.left, e.clientY - r.top], [x, y] = this.toXY(map.containerPointToLatLng(px)), z = state.mapRl ?? state.topoAt(x, y);
+    const at = (a: number, b: number): Pt => { const q = map.latLngToContainerPoint(this.toLL(a, b)); return [q.x, q.y]; }, out: Spot = { x: e.clientX, y: e.clientY, hit: null, p: [x, y, z] };
+    let near = 10;
+    const dot = (a: number, b: number, t: Target) => { const q = at(a, b), d = Math.hypot(q[0] - px[0], q[1] - px[1]); if (d < near) { near = d; out.hit = t; } };
+    const line = (pts: Pt[], t: Target, reach: number) => { if (offLine(px, pts.map(([a, b]) => at(a, b))) < Math.min(near, reach)) { near = offLine(px, pts.map(([a, b]) => at(a, b))); out.hit = t; } };
+    if (state.showPlanned) for (const q of state.planned) dot(q.x, q.y, { kind: 'planned', id: q.id });
+    for (const c of state.shownCollars()) if (state.paths.has(c.holeId)) dot(c.x, c.y, { kind: 'hole', id: c.holeId });
+    if (out.hit) return out;
+    for (const l of state.mapLayers) if (l.kind === 'points' && l.visible) for (const q of l.rows) dot(q.x, q.y, { kind: 'layer', id: l.id });
+    if (out.hit) return out;
+    near = 7;
+    for (const c of state.shownCollars()) { const t = state.paths.get(c.holeId), n = t ? t.md.length - 1 : 0; if (t) line([[t.x[0], t.y[0]], [t.x[n >> 1], t.y[n >> 1]], [t.x[n], t.y[n]]], { kind: 'hole', id: c.holeId }, 5); }
+    for (const a of state.shownAreas) line([...a.outline, a.outline[0]], { kind: 'area', id: a.id }, 7);
+    if (state.section) line(this.sectionEnds(state.section), { kind: 'section' }, 7);
+    if (out.hit) return out;
+    const w = this.window(), pad = w ? ((w[2] - w[0]) / Math.max(1, r.width)) * 8 : 0;
+    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible && x > l.bbox[0] - pad && x < l.bbox[3] + pad && y > l.bbox[1] - pad && y < l.bbox[4] + pad) for (let k = 0; k < l.starts.length - 1; k++) {
+      if (l.hiddenGroups?.includes(l.group[k])) continue;
+      for (let i = l.starts[k], n = l.starts[k + 1], last = l.kinds[k] ? n : n - 1; i < last; i++) {
+        const j = i + 1 < n ? i + 1 : l.starts[k], ax = l.xyz[3 * i], ay = l.xyz[3 * i + 1], bx = l.xyz[3 * j], by = l.xyz[3 * j + 1];
+        if (Math.max(ax, bx) < x - pad || Math.min(ax, bx) > x + pad || Math.max(ay, by) < y - pad || Math.min(ay, by) > y + pad) continue;
+        line([[ax, ay], [bx, by]], { kind: 'layer', id: l.id }, 5);
+      }
+    }
+    if (out.hit) return out;
+    for (const m of [...state.shownModels].reverse()) { const colour = blockColour(drawn(m)); if (gradeAt(drawn(m), x, y, state.mapRl, (v) => colour(v) !== null) !== null) { out.hit = { kind: 'model', id: m.id }; break; } }
+    return out;
+  }
+  /** Start measuring at this place. */
+  measureFrom(x: number, y: number) { this.finishOutline(true); void this.measure(); this.addCorner(this.toLL(x, y)); }
+
   /** A click means something else while drawing or placing. */
   busy(): boolean { return this.isDrawing || !!this.poly || (state.tool === 'plan' && !!this.onPlace); }
 
@@ -807,7 +856,7 @@ export class PlanView {
       state.section = { ...base, id: undefined, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
       state.emit('section');
       state.pick({ kind: 'section' });
-      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab to see it and to save it.', 'ok', 6000);
+      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section view to see it and to save it.', 'ok', 6000);
     });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (this.isDrawing) return;
@@ -831,6 +880,16 @@ export class PlanView {
 
 function esc(s: string | number): string {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+}
+
+/** Pixels from a point to a line. */
+export function offLine([x, y]: Pt, l: Pt[]): number {
+  let best = Infinity;
+  for (let i = 1; i < l.length; i++) {
+    const [ax, ay] = l[i - 1], dx = l[i][0] - ax, dy = l[i][1] - ay, n = dx * dx + dy * dy, t = n > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / n)) : 0;
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return best;
 }
 
 /** Length and direction of a line; with more than two points also its last leg. */

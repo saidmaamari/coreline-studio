@@ -343,7 +343,7 @@ export function openImport(files?: File[], asTable = false, add = false, given: 
         if (reuse) keepUndo('Added data');
         if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
         const issues = showChecks(), text = countText(issues), bad = issues.some((i) => i.severity !== 'info');
-        toast(`${proj.collars.length.toLocaleString('en-US')} ${proj.collars.length === 1 ? 'hole' : 'holes'} in the project. ${bad ? `${text} to look at in Check data.` : issues.length ? `${text} in Check data, on the Geology tab.` : 'No problems found.'}`, issues.some((i) => i.severity === 'error') ? 'error' : 'ok', 6000);
+        toast(`${proj.collars.length.toLocaleString('en-US')} ${proj.collars.length === 1 ? 'hole' : 'holes'} in the project. ${bad ? `${text} to look at in Check data.` : issues.length ? `${text} in Check data, on the Data tab.` : 'No problems found.'}`, issues.some((i) => i.severity === 'error') ? 'error' : 'ok', 6000);
         for (const n of notes) toast(n, 'info', 6000);
         return true;
       },

@@ -12,6 +12,8 @@ import { pen } from '../ui/pen';
 import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
 import type { P3 } from '../core/ruler';
+import type { Looks } from '../core/savedView';
+import type { Spot } from '../ui/viewMenu';
 import { bindPointer, boxTakes, moveKey, type Box } from '../ui/move';
 import { isDrawn } from '../core/drawn';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
@@ -170,6 +172,7 @@ export class ThreeView {
       end: () => { this.pivot = null; },
       box: (b) => this.boxSelect(b),
       busy: () => this.ruler.on || pen.on,
+      menu: (e) => this.onMenu({ x: e.clientX, y: e.clientY, hit: this.hitAt(e.clientX, e.clientY), p: this.measureAt(e.clientX, e.clientY) }),
     });
     this.host.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false });
     this.controls.enableDamping = true;
@@ -230,7 +233,22 @@ export class ThreeView {
   activate() {
     this.init();
     this.resize();
+    const w = this.wanted;
+    if (!w || !this.controls) return;
+    this.wanted = undefined;
+    const put = ([x, y, z]: P3) => { const q = this.local(x, y, z); q.z *= this.exag; return q; };
+    this.glide(put(w.eye), put(w.at));
   }
+
+  /** Where the viewer stands and what is in the middle. */
+  get where(): Looks['3d'] {
+    if (!this.controls) return undefined;
+    const real = (p: THREE.Vector3): P3 => [p.x + this.origin.x, p.y + this.origin.y, p.z / this.exag + this.origin.z];
+    return { eye: real(this.tween?.p1 ?? this.camera.position), at: real(this.tween?.t1 ?? this.controls.target) };
+  }
+  private wanted: Looks['3d'];
+  /** Go there the next time the view is drawn. */
+  aim(q: NonNullable<Looks['3d']>) { this.wanted = q; }
 
   private resize() {
     if (!this.renderer) return;
@@ -952,7 +970,12 @@ export class ThreeView {
     }
     dir.normalize();
     const dist = this.distanceFor(e, target, dir, span);
-    const from = { p: this.camera.position.clone(), t: this.controls.target.clone() }, to = target.clone().addScaledVector(dir, dist);
+    this.glide(target.clone().addScaledVector(dir, dist), target);
+  }
+
+  private glide(to: THREE.Vector3, target: THREE.Vector3) {
+    if (!this.controls) return;
+    const from = { p: this.camera.position.clone(), t: this.controls.target.clone() };
     if (this.framed && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.tween = { p0: from.p, p1: to, t0: from.t, t1: target, at: performance.now() };
     else { this.camera.position.copy(to); this.controls.target.copy(target); this.controls.update(); }
     this.framed = true;
@@ -1175,6 +1198,18 @@ export class ThreeView {
     const s = this.clipCorridor && pen.on && !hit ? state.section : null, a = ((s?.azimuth ?? 0) * Math.PI) / 180;
     const on = s && ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(Math.cos(a), -Math.sin(a), 0), new THREE.Vector3(s.cx - this.origin.x, s.cy - this.origin.y, 0)), new THREE.Vector3());
     return real(on || (hit ? hit.point : this.under(clientX, clientY)));
+  }
+
+  /** Set by the shell: a right-click that did not move. */
+  onMenu: (s: Spot) => void = () => {};
+  /** The nearest thing under the pointer. */
+  private hitAt(clientX: number, clientY: number): Target | null {
+    const ray = this.rayAt(clientX, clientY), first = (l: THREE.Object3D[]) => ray.intersectObjects(l, false).find((q) => (((q.object as THREE.Mesh).material as THREE.Material).clippingPlanes ?? []).every((p) => p.distanceToPoint(q.point) >= -0.05));
+    const blocks = this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth');
+    const tube = this.tubeMesh ? first([this.tubeMesh]) : undefined, own = first(this.userGroup.children.filter((c) => c.userData.solid || c.userData.samples)), block = first(blocks.filter((c) => !c.userData.faint)) ?? first(blocks.filter((c) => c.userData.faint));
+    if (tube && typeof tube.faceIndex === 'number' && tube.distance <= (own?.distance ?? Infinity)) return { kind: 'hole', id: this.segs[Math.floor(tube.faceIndex / (this.sides * 2))].holeId }; // a hole is seen through the blocks around it, as with a click
+    if (own && (!block || own.distance <= block.distance)) return { kind: 'layer', id: own.object.userData.solid ?? own.object.userData.samples };
+    return block?.object.userData.model ? { kind: 'model', id: block.object.userData.model } : null;
   }
 
   /** No hole under the pointer: try the model, and show the block that was clicked. */

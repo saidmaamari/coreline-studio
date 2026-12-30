@@ -1,4 +1,4 @@
-// Data > Model check: does a model agree with the samples behind it?
+// Modelling > Check model: does a model agree with the samples behind it?
 import { int, r2 } from '../measure';
 import { toGrid } from '../core/grid';
 import type { CellValue } from '../core/types';

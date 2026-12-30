@@ -7,25 +7,29 @@ let shut: (() => void) | null = null;
 /** Close the open list, with its listeners. */
 export function closeMenu() { shut?.(); }
 
-export function menu(anchor: HTMLElement, items: MenuItem[]): void {
+/** The same list at a place in the window, for a right-click. */
+export function menuAt(x: number, y: number, title: string | null, items: MenuItem[]) { menu({ x, y }, items, title); }
+
+export function menu(where: HTMLElement | { x: number; y: number }, items: MenuItem[], title: string | null = null): void {
   closeMenu();
-  const close = () => { shut = null; anchor.setAttribute('aria-expanded', 'false'); el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
-  const el = h('div', { class: 'menu', role: 'menu' }, ...items.map((m) =>
-    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, 26) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
-  const out = (e: Event) => { if (!el.contains(e.target as Node) && !anchor.contains(e.target as Node)) close(); };
+  const anchor = where instanceof HTMLElement ? where : null, before = anchor ?? (document.activeElement as HTMLElement | null);
+  const close = () => { shut = null; anchor?.setAttribute('aria-expanded', 'false'); el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
+  const el = h('div', { class: `menu ${anchor ? '' : 'at-point'}`, role: 'menu', ...(title ? { 'aria-label': title } : {}) }, title ? h('div', { class: 'menu-title' }, title) : null, ...items.map((m) =>
+    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, anchor ? 26 : 20) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
+  const out = (e: Event) => { if (!el.contains(e.target as Node) && !anchor?.contains(e.target as Node)) close(); };
   const key = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); anchor.focus(); }
-    if (e.key === 'Tab') { close(); anchor.focus(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); close(); before?.focus({ preventScroll: true }); }
+    if (e.key === 'Tab') { close(); before?.focus({ preventScroll: true }); return; }
     const b = [...el.querySelectorAll('button')], i = b.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); b[(i + 1) % b.length].focus(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); b[(i - 1 + b.length) % b.length].focus(); }
   };
   document.body.append(el);
   shut = close;
-  anchor.setAttribute('aria-haspopup', 'menu'); anchor.setAttribute('aria-expanded', 'true');
-  const r = anchor.getBoundingClientRect(), t = el.getBoundingClientRect();
+  anchor?.setAttribute('aria-haspopup', 'menu'); anchor?.setAttribute('aria-expanded', 'true');
+  const r = anchor?.getBoundingClientRect() ?? { left: (where as { x: number }).x + 2, top: (where as { y: number }).y, bottom: (where as { y: number }).y }, t = el.getBoundingClientRect(), gap = anchor ? 6 : 2;
   el.style.left = `${Math.max(8, Math.min(innerWidth - t.width - 8, r.left))}px`;
-  el.style.top = `${r.bottom + 6 + t.height > innerHeight ? Math.max(8, r.top - t.height - 6) : r.bottom + 6}px`;
+  el.style.top = `${r.bottom + gap + t.height > innerHeight ? Math.max(8, r.top - t.height - gap) : r.bottom + gap}px`;
   document.addEventListener('pointerdown', out, true);
   document.addEventListener('keydown', key, true);
   (el.querySelector('button.on') as HTMLElement ?? el.querySelector('button'))?.focus({ preventScroll: true });
