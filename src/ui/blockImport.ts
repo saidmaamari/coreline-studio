@@ -4,7 +4,7 @@ import { openBlockFile } from '../io/blockFile';
 import { readInBackground, type Reading } from '../io/blockClient';
 import { gridBox, turnText } from '../core/grid';
 import { modelOnlyRef, useAttr, type ModelAttr } from '../models';
-import { firstData } from './averages';
+import { keepUndo } from './undo';
 import { state, type FieldInfo, type ModelEntry } from '../state';
 import { newId } from '../store/db';
 import { modelKey } from '../core/arrange';
@@ -140,14 +140,13 @@ function dialog(csv: BlockFile, side: string, source: File, asTable: (() => void
         const attrs = on.map((c) => ({ col: c.col, kind: c.kind, factor: factorOf(c)?.by })), project = state.project, r = await read({ ...map, attrs });
         if (!r || state.project !== project) return false;
         const m = entryFromBlocks(r, name.value.trim() || file, on, file), e = state.extent(), g = r.grid, box = gridBox(g);
-        const first = !state.builtModels().length && !state.project?.tables.length;
         state.models.push(m);
         state.colourAttrs(m);
         into.put([modelKey(m.id)]);
         const far = e && (box[0] > e.maxX || box[2] < e.minX || box[1] > e.maxY || box[3] < e.minY);
         const mid = g.oz + (g.nz * g.dz) / 2;
         state.showModel(m.id);
-        if (first) firstData.show();
+        keepUndo(m.name);
         if (state.slice.hi < g.oz || state.slice.lo > g.oz + g.nz * g.dz) { const f = state.benching.height / state.benching.flitches, lo = state.benching.base + Math.floor((mid - state.benching.base) / f) * f; state.setSlice(lo, lo + f); }
         toast(`${r.rows.toLocaleString('en-US')} blocks read with ${on.length} ${on.length === 1 ? 'column' : 'columns'} of data${g.rot ? `, ${turnText(g)}` : ''}${r.joinedFrom ? `, combined into blocks of ${[g.dx, g.dy, g.dz].map((v) => Math.round(v * 1000) / 1000).join(' × ')} m` : r.subBlocked ? ', sub-blocks split to the smallest size' : ''}${r.negatives ? `, ${r.negatives.toLocaleString('en-US')} negative values treated as empty` : ''}`, 'ok', 7000);
         if (r.otherAzimuth !== null) toast(`The file says azimuth ${r.otherAzimuth}°, but its blocks are ${turnText(g)}. The block positions were used. Check the file.`, 'error', 9000);

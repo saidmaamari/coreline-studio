@@ -51,6 +51,9 @@ const P = {
   chart: `${box(8, 28, 5, 4, 8)}${box(17, 28, 5, 4, 15, 'f1 o', 'f4 o', 'f5 o')}${box(26, 28, 5, 4, 21, 'f1 o', 'f3 o', 'f4 o')}`,
   intercept: `${rod(11, 4, 25, 7, 0, '<path class="f6" d="M7.5 12h7v8h-7z"/><path class="hl" d="M9 12h1.6v8H9z"/>')}<path class="s x" d="M19 12h7M19 20h7M22.5 12v8"/><path class="xf" d="M22.5 11.8l2 3h-4zM22.5 20.2l2-3h-4z"/>`,
   stereonet: '<circle class="gr o" cx="16" cy="16" r="13"/><path class="s thin" d="M16 3v26M3 16h26M16 3c-8 8-8 18 0 26M16 3c8 8 8 18 0 26M4.6 10c7 4.5 16 4.5 22.8 0M4.6 22c7-4.5 16-4.5 22.8 0"/><g class="f6 h"><circle cx="21" cy="9.5" r="1.9"/><circle cx="23.5" cy="12.5" r="1.9"/><circle cx="19" cy="12.8" r="1.9"/><circle cx="10" cy="22" r="1.9"/></g>',
+  forecast: '<path class="f3 o" d="M3 9h26v6H3z"/><path class="ga o" d="M3 15h26v7H3z"/><path class="f4 o" d="M3 22h26v7H3z"/><path class="f1 o" d="M13 2.500h6v24l-3 3-3-3z"/><path class="f6" d="M13 15h6v7h-6z"/><path class="s thin" d="M13 15h6M13 22h6"/>',
+  between: '<path class="f3 o" d="M2.500 22c5 0 6-1 9 3s8 3 18 1v4h-27z"/><path class="ga o" d="M2.500 10c6-3 9 1 14-1s8-2 13 0v13c-6 3-14 4-18 1s-4-1-9-1z"/><path class="s x" d="M16 12.500v8"/><path class="xf" d="M16 23.500l3-4.500h-6z"/>',
+  checks: '<path class="f1 o" d="M5 4h20v25H5z"/><path class="f3 o" d="M11 2h8v4.5h-8z"/><path class="s ctl" d="M8.5 12l1.8 1.8 3-3.4M8.5 19l1.8 1.8 3-3.4"/><path class="s thin" d="M16 12.5h6M16 19.5h3"/><path class="f6 o" d="M23.5 16.5l6.5 12H17z"/><path class="s" d="M23.5 21v3.4M23.5 26.4v.2"/>',
   agree: '<path class="f1 o" d="M3 5h26v22H3z"/><path class="s thin" d="M7 20l5-6 5 3 8-8"/><path class="s" d="M7 23l5-7 5 3 8-7"/><path class="s ctl" d="M17 24l3 3 7-7"/>',
   qaqc: '<path class="ga o" d="M12.5 3h7v8.5l7 13.2c1 2-.2 4.3-2.4 4.3H7.9c-2.2 0-3.4-2.3-2.4-4.3l7-13.2z"/><path class="f4" d="M9.6 19h12.8l3.2 6c.7 1.5-.1 3.2-1.7 3.2H8.1c-1.6 0-2.4-1.7-1.7-3.2z"/><ellipse class="f2" cx="16" cy="19" rx="6.4" ry="1.3"/><path class="hl" d="M10 21.5l-2 4 1.5 1 2.3-5z"/><path class="f3 o" d="M11 2h10v2.6H11z"/>',
   formula: '<path class="gb o" d="M6 2.5h20v27H6z"/><path class="f1 o" d="M9 5.5h14v6H9z"/><path class="s thin" d="M18 8.5h3.5"/><g class="f1 o"><path d="M9 14.5h3.6v3.2H9zM14.2 14.5h3.6v3.2h-3.6zM19.4 14.5H23v3.2h-3.6zM9 19.3h3.6v3.2H9zM14.2 19.3h3.6v3.2h-3.6zM9 24.1h3.6v3.2H9zM14.2 24.1h3.6v3.2h-3.6z"/></g><path class="f6 o" d="M19.4 19.3H23v8h-3.6z"/>',
@@ -98,6 +101,7 @@ const P = {
   cut: '<path class="ga o" d="M8 2.5l10.5 18-2.6 1.5L7 5.5z"/><path class="f3 o" d="M24 2.5l-10.5 18 2.6 1.5L25 5.5z"/><path class="f5" fill-rule="evenodd" d="M10 19a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8zM22 19a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 2.6a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8z"/>',
   duplicate: `${box(11, 22, 9, 9, 9, 'f2 o', 'f3 o', 'f4 o')}${box(20, 30, 9, 9, 9, 'ga o', 'f4 o', 'f5 o')}`,
   erase: '<path class="ga o" d="M13 5l14 8-7 12.5-14-8z"/><path class="f5 o" d="M6 17.500l14 8-1.800 3H11L4.600 24.500c-1-.6-1.300-1.700-.8-2.700z"/><path class="s x" d="M4 29.500h24"/>',
+  redoBig: '<path class="s bold" d="M21 5l6.500 6.500L21 18"/><path class="s bold" d="M27 11.500H14a8 8 0 0 0 0 16h7"/>',
   undoBig: '<path class="s bold" d="M11 5L4.500 11.500 11 18"/><path class="s bold" d="M5 11.500h13a8 8 0 0 1 0 16h-7"/>',
   selectAll: `${box(16, 23, 8, 8, 7)}<path class="s x" stroke-dasharray="3 2.500" d="M3 3h26v26H3z"/>`,
   deselect: '<path class="s" stroke-dasharray="3 2.500" d="M3 3h26v26H3z"/><path class="s bold" d="M11 11l10 10M21 11L11 21"/>',
@@ -127,6 +131,7 @@ const P = {
   // Small controls stay plain strokes
   up: '<path class="s ctl" d="M8 20l8-8 8 8"/>', down: '<path class="s ctl" d="M8 12l8 8 8-8"/>', right: '<path class="s ctl" d="M12 8l8 8-8 8"/>',
   left: '<path class="s ctl" d="M20 8l-8 8 8 8"/>', download: '<path class="s ctl" d="M16 5v15M9.5 14l6.5 6.5 6.5-6.5M6 26.5h20"/>', upload: '<path class="s ctl" d="M16 21V6M9.5 12L16 5.5l6.5 6.5M6 26.5h20"/>', turn: '<path class="s ctl" d="M25.5 16a9.5 9.5 0 1 1-3-6.9M23.5 4v5.5H18"/>', undo: '<path class="s ctl" d="M6.5 16a9.5 9.5 0 1 0 3-6.9M8.5 4v5.5H14"/>', play: '<path class="s ctl" d="M10.5 7l14 9-14 9z"/>', check: '<path class="s ctl" d="M7 17l6 6L25.5 9.5"/>',
+  search: '<circle class="s ctl" cx="14" cy="14" r="8.5"/><path class="s ctl" d="M20.5 20.5L27 27"/>',
   plus: '<path class="s ctl" d="M16 7v18M7 16h18"/>', minus: '<path class="s ctl" d="M7 16h18"/>', close: '<path class="s ctl" d="M8 8l16 16M24 8L8 24"/>', pen: '<path class="s ctl" d="M7 25l1.3-5L21 7.3l3.7 3.7L12 23.7z"/>', trash: '<path class="s ctl" d="M7 9.5h18M12 9V6h8v3M9.5 9.5L11 26h10l1.5-16.5"/>', panel: '<path class="f1 o" d="M3 5h26v22H3z"/><path class="f4 o" d="M3 5h8v22H3z"/>',
 } as const;
 export type IconName = keyof typeof P;

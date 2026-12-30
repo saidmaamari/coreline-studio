@@ -95,6 +95,11 @@ export function sanitiseProject(raw: unknown): Project {
   const p = raw;
   p.name = text(p.name).trim() || 'Untitled project';
   p.crs = typeof p.crs === 'string' ? p.crs : null;
+  if (p.grid !== undefined) {
+    const g = p.grid as Obj;
+    if (!isObj(g) || !text(g.base) || !Array.isArray(g.points)) delete p.grid;
+    else p.grid = { base: text(g.base), points: objs(g.points).filter((q) => [q.x, q.y, q.e, q.n].every(isNum)).map((q) => ({ name: text(q.name), x: q.x, y: q.y, e: q.e, n: q.n })) };
+  }
   p.created = num(p.created, Date.now());
   p.updated = num(p.updated, Date.now());
 
@@ -158,12 +163,16 @@ export function sanitiseProject(raw: unknown): Project {
     p.areas = objs(p.areas).filter((a) => Array.isArray(a.outline) && a.outline.length > 2 && a.outline.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1])));
     for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; }
   }
+  if (p.sections !== undefined) {
+    p.sections = objs(p.sections).filter((s) => text(s.id) && [s.cx, s.cy, s.azimuth, s.halfLength, s.halfWidth].every(isNum) && (s.halfLength as number) > 0 && (s.halfWidth as number) > 0);
+    for (const s of p.sections as Obj[]) { s.id = text(s.id); s.name = text(s.name, 'Section'); if (s.series !== undefined) s.series = text(s.series) || undefined; }
+  }
   if (p.layouts !== undefined) {
     p.layouts = objs(p.layouts);
     for (const l of p.layouts as Obj[]) {
       l.name = text(l.name, 'Layout');
       l.items = objs(l.items).filter((i) => [i.x, i.y, i.w, i.h].every(isNum) && (i.type !== 'picture' || !i.src || isInlinePicture(i.src)));
-      for (const i of l.items as Obj[]) if (i.type === 'text') i.text = text(i.text); else if (i.type === 'legend') { i.title = text(i.title); i.names = isObj(i.names) ? Object.fromEntries(Object.entries(i.names).map(([k, v]) => [k, text(v)])) : {}; }
+      for (const i of l.items as Obj[]) if (i.type === 'text') i.text = text(i.text); else if (i.type === 'section') { i.section = text(i.section); i.model = text(i.model); i.show = isObj(i.show) ? i.show : {}; i.cx = num(i.cx, 0); i.cy = num(i.cy, 0); i.scale = Math.max(1, num(i.scale, 1000)); } else if (i.type === 'legend') { i.title = text(i.title); i.names = isObj(i.names) ? Object.fromEntries(Object.entries(i.names).map(([k, v]) => [k, text(v)])) : {}; }
     }
   }
   const b = p.benching;

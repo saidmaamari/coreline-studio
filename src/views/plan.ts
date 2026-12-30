@@ -14,6 +14,8 @@ import { hillshadeRGBA } from '../core/layers';
 import { isLight } from '../ui/theme';
 import type { Collar, DemLayer, LinesLayer } from '../core/types';
 import { r2 } from '../measure';
+import { openSection } from '../ui/sections';
+import { leg, type P3 } from '../core/ruler';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { levelImage } from './blockDraw';
@@ -464,7 +466,9 @@ export class PlanView {
   async measure() {
     if (this.measuring) { this.finishOutline(true); return; }
     const p = await this.drawPath({ most: Infinity, keep: true, say: (q) => (q.length ? lineText(q) : 'Click two or more points to measure between them. Press Enter to finish.') });
-    if (p) this.say(`${lineText(p)}   Ground ${state.topoAt(...p[p.length - 1]) >= state.topoAt(...p[0]) ? 'rises' : 'falls'} ${Math.abs(state.topoAt(...p[p.length - 1]) - state.topoAt(...p[0])).toFixed(1)} m`, ['Measure again', () => void this.measure()], ['Close', () => { this.dropKept(); this.say(null); }]);
+    if (!p) return;
+    const ground = p.map(([x, y]): P3 => [x, y, state.topoAt(x, y)]), l = leg(ground[0], ground[ground.length - 1]);
+    this.say(`${lineText(p)}   Ground ${l.rise >= 0 ? 'rises' : 'falls'} ${Math.abs(l.rise).toFixed(1)} m${l.percent === null ? '' : `, slope ${Math.abs(l.slope).toFixed(1)}° (${Math.abs(l.percent).toFixed(1)}%)`}`, ['Measure again', () => void this.measure()], ['Close', () => { this.dropKept(); this.say(null); }]);
   }
 
 
@@ -548,6 +552,12 @@ export class PlanView {
     if (!this.map) return;
     this.sectionLayer.clearLayers();
     const s = state.section;
+    if (state.sectionLines) for (const q of state.project?.sections ?? []) {
+      if (q.id === s?.id) continue;
+      const [a, b] = this.sectionEnds(q), ll = [this.toLL(a[0], a[1]), this.toLL(b[0], b[1])];
+      L.polyline(ll, { renderer: this.renderer, color: cssVar('--c-section'), weight: 1, opacity: 0.55, interactive: false }).addTo(this.sectionLayer);
+      L.polyline(ll, { renderer: this.renderer, weight: 12, opacity: 0.001 }).bindTooltip(esc(q.name), { sticky: true }).on('click', (e) => { if (this.busy()) return; L.DomEvent.stop(e); openSection(q.id); state.pick({ kind: 'section' }); }).addTo(this.sectionLayer).bringToBack();
+    }
     if (!s) return;
     const on = state.isTarget('section'), col = cssVar(on ? '--c-hl' : '--c-section');
     const pick = (e: L.LeafletMouseEvent) => { if (this.busy()) return; L.DomEvent.stop(e); state.pick({ kind: 'section' }, e.originalEvent.shiftKey); };
@@ -556,7 +566,8 @@ export class PlanView {
     const line = L.polyline([this.toLL(p1[0], p1[1]), this.toLL(p2[0], p2[1])], { renderer: this.renderer, color: col, weight: on ? 3.5 : 2, interactive: false }).addTo(this.sectionLayer);
     const grab = L.polyline(line.getLatLngs() as L.LatLng[], { renderer: this.renderer, weight: 14, opacity: 0.001 }).on('click', pick).addTo(this.sectionLayer).bringToBack();
     const lab = (x: number, y: number, t: string) => L.marker(this.toLL(x, y), { icon: L.divIcon({ className: 'section-label', html: t, iconSize: [0, 0], iconAnchor: [-8, 18] }), interactive: false, keyboard: false }).addTo(this.sectionLayer);
-    const labA = lab(p1[0], p1[1], 'A');
+    const name = state.project?.sections?.find((q) => q.id === s.id)?.name;
+    const labA = lab(p1[0], p1[1], name ? `A <small>${esc(name)}</small>` : 'A');
     const labB = lab(p2[0], p2[1], "A'");
     const handle = (kind: 'end' | 'side' | 'move', title: string) => L.marker([0, 0], { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle ${kind === 'end' ? '' : kind}`, iconSize: kind === 'side' ? [12, 12] : [14, 14] }) }).on('click', pick).addTo(this.sectionLayer);
     const hA = handle('end', 'Drag to move this end (changes length and direction)');
@@ -675,10 +686,10 @@ export class PlanView {
       if (len < 2) { toast('Press and drag to draw the section line', 'info'); return; }
       const base = state.section ?? state.defaultSection();
       if (!base) return;
-      state.section = { ...base, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
+      state.section = { ...base, id: undefined, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, azimuth: ((Math.atan2(x2 - x1, y2 - y1) * 180) / Math.PI + 360) % 360, halfLength: len / 2 };
       state.emit('section');
       state.pick({ kind: 'section' });
-      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab.', 'ok', 6000);
+      toast('Section drawn. Drag its handles to change it, press Delete to remove it, or open the Section tab to see it and to save it.', 'ok', 6000);
     });
     map.on('click', (e: L.LeafletMouseEvent) => {
       if (this.isDrawing) return;

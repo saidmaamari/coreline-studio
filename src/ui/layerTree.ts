@@ -15,6 +15,7 @@ import { classEditor } from './classEditor';
 import { field, h, modal, select } from './dom';
 import { icon, type IconName } from './icons';
 import { menu } from './menu';
+import { removeSections, renameSection, savedNow, savedSections } from './sections';
 import { styleEditor } from './styleEditor';
 import { tip } from './tip';
 
@@ -28,6 +29,8 @@ interface Node_ {
   /** A list to choose from, in place of a name. */
   pick?: { options: { value: string; label: string }[]; value: string; set: (v: string) => void };
   props?: () => HTMLElement;
+  /** Runs when the row is clicked. */
+  open?: () => void;
   /** What Delete removes while this row is selected. */
   target?: Target;
   /** A dataset, which can be moved between layers. */
@@ -40,6 +43,8 @@ export interface TreeHost {
   addFiles(layer: string | null): void; buildModel(id: string): void; /** Volumes and grades of this model. */ report(id: string): void;
   modelLook(p?: { opacity?: number; blocks?: boolean }): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
+  /** Show this saved section. */
+  section(id: string): void;
 }
 
 export class LayerTree {
@@ -150,7 +155,7 @@ export class LayerTree {
       h('div', { class: `tree-row ${this.isSel(n) ? 'sel' : ''}`, ...(n.key ? { 'data-key': n.key, draggable: 'true' } : {}) },
         kids.length ? h('button', { class: `caret ${open ? 'open' : ''}`, 'aria-label': open ? 'Close' : 'Open', tabindex: -1, onclick: () => { if (open) this.open.delete(n.id); else this.open.add(n.id); this.render(true); } }, icon('right', 14)) : h('span', { class: 'caret' }),
         n.pick ? null : n.fixed ? h('span', { class: 'no-tick' }) : cb, col, n.icon ? icon(n.icon, 20) : null,
-        n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: (e: Event) => { if ((e as MouseEvent).shiftKey && n.target) { state.pick(n.target, true); return; } this.sel = n.id; state.setTarget(n.target ?? null); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
+        n.pick ? h('label', { class: 'tree-pick' }, h('span', null, n.name), select(n.pick.options, n.pick.value, n.pick.set, { 'aria-label': n.what ?? n.name, title: n.what ?? n.name })) : h('button', { class: 'tree-name', title: n.what ?? n.name, onclick: (e: Event) => { if ((e as MouseEvent).shiftKey && n.target) { state.pick(n.target, true); return; } this.sel = n.id; state.setTarget(n.target ?? null); n.open?.(); if (!n.props && kids.length) { if (open) this.open.delete(n.id); else this.open.add(n.id); } this.render(); } }, n.name),
         n.layer ? h('button', { class: 'icon-btn row-act', title: 'Add files to this layer', 'aria-label': `Add files to ${n.name}`, tabindex: -1, onclick: (e: Event) => { e.stopPropagation(); this.open.add(n.layer!.id); this.host.addFiles(n.layer!.id); } }, icon('plus', 14)) : null,
         n.rename ? act('pen', 'Rename', () => rename(n.name, n.rename!)) : null,
         n.remove ? act('trash', 'Remove', n.remove) : null,
@@ -222,7 +227,10 @@ export class LayerTree {
       if (state.project!.collars.length >= 3 && !projectDem(state.mapLayers)) kids.push({ id: 'topo', name: 'Ground from collars', icon: 'dem', what: 'Estimated from collar elevations, shown in 3D. Add an elevation file for the real ground.', on: this.host.topo(),
         colour: { get: state.project!.style.ground ?? GROUND, set: (v) => this.soon(() => { const p = state.project; if (p) { p.style.ground = v; state.emit('layers'); } }) }, set: (v) => { this.host.topo(v); this.later(); } });
     }
-    if (state.section) kids.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
+    const lines = savedSections();
+    if (lines.length) kids.push({ id: 'sections', name: 'Sections', icon: 'section', on: state.sectionLines, count: String(lines.length), what: 'Your saved sections. The tick shows their lines on the map.', set: (v) => { state.sectionLines = v; state.touch(); state.emit('section'); }, remove: () => removeSections(),
+      kids: lines.map((q) => ({ id: `section:${q.id}`, name: q.name, on: true, fixed: true, dim: q.id !== state.section?.id, what: `Open ${q.name}`, set: () => {}, open: () => this.host.section(q.id), rename: (n: string) => renameSection(q.id, n), remove: () => removeSections([q.id]) })) });
+    if (state.section && !savedNow()) kids.push({ id: 'section', name: 'Section line', icon: 'section', on: true, fixed: true, set: () => {}, target: { kind: 'section' }, remove: () => removeTarget({ kind: 'section' }) });
     return kids.length ? [{ id: 'display', name: 'Display', on: true, fixed: true, set: () => {}, kids }] : [];
   }
 
@@ -320,6 +328,15 @@ export class LayerTree {
     fill();
     w.append(h('details', { class: 'side-sub', open: !!state.selectedHole }, h('summary', null, 'Find a hole'), h('div', { class: 'side-sub-body' }, find, list)), this.inLayer(setKey(q.id)));
     return w;
+  }
+
+  /** Open the way to a dataset or one of the user's layers and select it there. */
+  reveal(key: string) {
+    const l = state.layerOf(key as DataKey);
+    this.open.add(l ? l.id : key);
+    this.sel = key;
+    this.render();
+    requestAnimationFrame(() => this.tree.querySelector(`[data-key="${CSS.escape(key)}"], [data-layer="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' }));
   }
 
   /** Select a row under Display, so its settings open. */

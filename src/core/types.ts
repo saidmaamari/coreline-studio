@@ -116,7 +116,24 @@ export interface ProjectSettings {
   holeType?: string;
   /** Tonnes per cubic metre used where a block model has no density of its own. */
   density?: number;
+  /** Degrees added to every azimuth of the drill holes, such as the magnetic declination. */
+  magnetic?: number;
 }
+/** Points known both in the mine grid (x, y) and in a map system (e, n). `base` is that system. */
+export interface MineGrid { base: string; points: { name: string; x: number; y: number; e: number; n: number }[] }
+
+/** A vertical section: a line on the map from A to A', and how far on both sides holes are taken along. */
+export interface SectionDef {
+  cx: number;
+  cy: number;
+  /** Direction of the line from A to A', degrees. */
+  azimuth: number;
+  halfLength: number;
+  halfWidth: number;
+  /** The saved section this is, if it was saved. */
+  id?: string;
+}
+export interface SavedSection extends SectionDef { id: string; name: string; /** Sections made together at a fixed spacing have the same one. */ series?: string }
 
 /** One thing on a layout page. Position and size in millimetres from the top left of the paper. */
 interface OnPage { id: string; x: number; y: number; w: number; h: number }
@@ -134,6 +151,9 @@ export interface LayoutMap extends OnPage {
   scale: number;
   show: Record<MapPart, boolean>;
 }
+export type SectionPart = 'blocks' | 'grid' | 'coords' | 'ground' | 'design' | 'holes' | 'holeNames' | 'planned' | 'intercepts';
+/** A saved section drawn at a true scale. cx is metres along the line from its middle, cy the elevation in the middle of the frame. */
+export interface LayoutSection extends OnPage { type: 'section'; section: string; model: string; attr?: string; fit: boolean; cx: number; cy: number; scale: number; show: Record<SectionPart, boolean> }
 export interface LayoutText extends OnPage { type: 'text'; text: string; /** Letter height, mm. */ size: number; bold: boolean; align: 'left' | 'center' | 'right'; frame: boolean }
 export interface LayoutLegend extends OnPage { type: 'legend'; title: string; /** Map it explains; '' = the first map. */ map: string; /** The user's own wording, by class number or rock code. */ names: Record<string, string>; ranges: boolean; frame: boolean }
 export interface LayoutScale extends OnPage { type: 'scale'; map: string; style: 'bar' | 'text' | 'both'; /** Metres shown; 0 = chosen to fit. */ length: number }
@@ -141,7 +161,7 @@ export interface LayoutNorth extends OnPage { type: 'north'; style: 'arrow' | 'c
 export interface LayoutTable extends OnPage { type: 'table'; /** Only for earlier versions of the app. */ models: 'a'; /** The model it counts; missing = the first one. */ model?: string; /** Column counted; missing = the same as the first map. */ attr?: string; tonnes: boolean; frame: boolean }
 export interface LayoutPicture extends OnPage { type: 'picture'; src: string; frame: boolean }
 export interface LayoutFrame extends OnPage { type: 'frame'; line: number }
-export type LayoutItem = LayoutMap | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
+export type LayoutItem = LayoutMap | LayoutSection | LayoutText | LayoutLegend | LayoutScale | LayoutNorth | LayoutTable | LayoutPicture | LayoutFrame;
 export type PaperSize = 'A4' | 'A3' | 'A2' | 'A1';
 export interface Layout {
   id: string; name: string; paper: PaperSize; portrait: boolean;
@@ -154,7 +174,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
@@ -166,7 +186,7 @@ export interface AveragesView {
   volume?: boolean;
   /** Columns the user ticked or unticked, by field. */
   columns?: Record<string, boolean>;
-  /** Panel open when the project was saved; missing = never shown. */
+  /** Written for earlier versions, which open the panel by themselves without it. */
   open?: boolean;
 }
 
@@ -278,11 +298,15 @@ export interface Project {
   names?: { planned?: string; structures?: string };
   benching?: Benching;
   settings?: ProjectSettings;
+  /** Where `crs` comes from when it is a mine grid. */
+  grid?: MineGrid;
   areas?: Area[];
   planned?: PlannedHole[];
   layouts?: Layout[];
+  /** Sections the user saved, by name. */
+  sections?: SavedSection[];
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[] };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[]; /** Lines of the saved sections on the map. */ sectionLines?: boolean };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;
@@ -343,6 +367,13 @@ export interface ValidationIssue {
   table: string;
   holeId: string | null;
   message: string;
+  /** What sort of problem: the heading it is listed under. */
+  kind: string;
+  /** Depth in the hole. */
+  at?: number;
+  /** The drawing it is about, and what its coordinates must be multiplied by to fit the rest. */
+  layer?: string;
+  scale?: number;
 }
 
 export type QcType = 'crm' | 'blank' | 'field-dup' | 'coarse-dup' | 'pulp-dup' | 'other';

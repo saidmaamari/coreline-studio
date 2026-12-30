@@ -54,10 +54,10 @@ describe('bench averages of a project', () => {
     p.tables[0].rows.forEach((r) => { r.values.Cu_pct = 2; }); state.dataChanged();
     expect(reportFor(pick('All drill holes'), false, false).all[0].mean).toBeCloseTo(2);
   });
-  it('remembers the choices, and repairs damaged ones', () => {
+  it('remembers the choices but never opens by itself, and repairs damaged ones', () => {
     state.averages = { bench: true, columns: { 'assays::Cu_pct': false } }; state.tool = 'averages'; state.snapshotInto(p);
-    expect(p.ui!.tool).toBeNull(); state.setProject(p);
-    expect(state.tool).toBe('averages'); expect(state.averages).toMatchObject({ bench: true, open: true, columns: { 'assays::Cu_pct': false } });
+    expect(p.ui!.tool).toBeNull(); state.setProject({ ...p });
+    expect(state.tool).toBeNull(); expect(state.averages).toMatchObject({ bench: true, open: false, columns: { 'assays::Cu_pct': false } });
     const bad = { ...p, models: [], ui: { averages: { from: 4, bench: 'x', columns: { a: 1, b: true } } } };
     expect(sanitiseProject(bad).ui!.averages).toEqual({ columns: { b: true } });
   });

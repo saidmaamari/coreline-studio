@@ -2,13 +2,16 @@
 import { chosenGround, classesOf, countAreas, int, levelText, mainClass, meanGrade, r2, shortName, spanText, windowOf, type Pick } from '../measure';
 import { densityPerClass, areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
 import { through } from '../models';
-import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
+import type { Layout, LayoutItem, LayoutLegend, LayoutMap, LayoutSection, LayoutNorth, LayoutScale, LayoutTable, LayoutText, LinesLayer, PaperSize } from '../core/types';
 import { state, type ModelEntry } from '../state';
 import { fmt } from '../ui/dom';
 import { gridCorners } from '../core/grid';
 import { drawBlocks } from '../views/blockDraw';
+import { crsName } from '../core/crs';
+import { drawSectionItem, sectionOf, sectionWindow } from './section';
 
-const INK = '#17202a', SOFT = '#4a5765', FONT = '"Helvetica Neue", Arial, sans-serif';
+export const INK = '#17202a', SOFT = '#4a5765';
+const FONT = '"Helvetica Neue", Arial, sans-serif';
 export const SCALES = [100, 200, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000, 20000, 25000, 50000, 100000];
 const PAPER: Record<PaperSize, [number, number]> = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594] };
 export const paperOf = (l: Layout): [number, number] => (l.portrait ? [PAPER[l.paper][1], PAPER[l.paper][0]] : PAPER[l.paper]);
@@ -16,8 +19,13 @@ export const paperOf = (l: Layout): [number, number] => (l.portrait ? [PAPER[l.p
 export const levelOf = (l: Layout) => l.level ?? state.picked;
 /** A model seen through the column a map shows; without one, the column on screen. */
 export const modelOf = (id: string, attr?: string): ModelEntry | null => { const m = state.models.find((q) => q.id === id && q.result && q.meta) ?? null; return m && attr ? through(m, attr) ?? m : m; };
-const shownBy = (m: LayoutMap) => modelOf(m.model, m.attr);
+const shownBy = (m: LayoutMap | LayoutSection) => modelOf(m.model, m.attr);
 const maps = (l: Layout) => l.items.filter((i): i is LayoutMap => i.type === 'map');
+/** Maps and sections: everything on the page that is drawn at a scale. */
+export type Frame = LayoutMap | LayoutSection;
+export const frames = (l: Layout) => l.items.filter((i): i is Frame => i.type === 'map' || i.type === 'section');
+export const frameFor = (l: Layout, id: string): Frame | null => { const all = frames(l); return all.find((m) => m.id === id) ?? all.find((m) => m.type === 'map') ?? all[0] ?? null; };
+export const frameName = (i: Frame) => (i.type === 'section' ? `Section ${sectionOf(i)?.name ?? ''}`.trim() : modelOf(i.model)?.name ?? 'no blocks');
 export const mapFor = (l: Layout, id: string): LayoutMap | null => maps(l).find((m) => m.id === id) ?? maps(l)[0] ?? null;
 
 /** Ground a page covers: its area, or the models on it, or the holes. */
@@ -43,9 +51,9 @@ export function pagePick(l: Layout, model: ModelEntry): Pick | null {
 }
 
 /** Centre and scale a map is drawn with. */
-export function viewOf(l: Layout, m: LayoutMap): { cx: number; cy: number; scale: number } {
+export function viewOf(l: Layout, m: Frame): { cx: number; cy: number; scale: number } {
   if (!m.fit) return { cx: m.cx, cy: m.cy, scale: m.scale };
-  const w = pageWindow(l), need = Math.max(((w[2] - w[0]) * 1000) / m.w, ((w[3] - w[1]) * 1000) / m.h);
+  const w = m.type === 'section' ? sectionWindow(m) : pageWindow(l), need = Math.max(((w[2] - w[0]) * 1000) / m.w, ((w[3] - w[1]) * 1000) / m.h);
   return { cx: (w[0] + w[2]) / 2, cy: (w[1] + w[3]) / 2, scale: SCALES.find((s) => s >= need) ?? Math.ceil(need / 50000) * 50000 };
 }
 
@@ -58,13 +66,14 @@ export const FIELDS: { key: string; label: string; get: (l: Layout) => string }[
   { key: 'map2', label: 'Second map: model and data', get: (l) => mapName(l, 1) },
   { key: 'bench', label: 'Bench or flitch name', get: (l) => { const v = levelOf(l); return v ? state.levelName(v.lo, v.hi) : 'all'; } },
   { key: 'area', label: 'Area name', get: (l) => state.areas.find((a) => a.id === l.area)?.name ?? (l.area === 'all' ? 'All areas' : '') },
-  { key: 'scale', label: 'Scale of the first map', get: (l) => { const m = mapFor(l, ''); return m ? `1:${int(viewOf(l, m).scale)}` : ''; } },
+  { key: 'section', label: 'Name of the first section', get: (l) => { const s = l.items.find((i): i is LayoutSection => i.type === 'section'); return (s && sectionOf(s)?.name) || ''; } },
+  { key: 'scale', label: 'Scale of the first map or section', get: (l) => { const m = frameFor(l, ''); return m ? `1:${int(viewOf(l, m).scale)}` : ''; } },
   { key: 'models', label: 'Models on the page', get: (l) => [...new Set(maps(l).map((m) => shownBy(m)?.name).filter(Boolean))].join(', ') },
   { key: 'blocks', label: 'Block sizes', get: (l) => [...new Set(maps(l).map(shownBy).filter((m): m is ModelEntry => !!m).map((m) => { const g = m.result!.grid; return `${shortName(m.name, 14)} ${[g.dx, g.dy, g.dz].map((v) => r2(v)).join(' × ')} m`; }))].join(', ') },
   { key: 'project', label: 'Project name', get: () => state.project?.name ?? '' },
   { key: 'company', label: 'Company', get: () => state.project?.settings?.company ?? '' },
   { key: 'by', label: 'Prepared by', get: () => state.project?.settings?.preparedBy ?? '' },
-  { key: 'grid', label: 'Coordinate system', get: () => state.project?.crs ?? 'local mine grid' },
+  { key: 'grid', label: 'Coordinate system', get: () => (state.project?.crs ? crsName(state.project.crs) : 'local mine grid') },
   { key: 'paper', label: 'Paper size', get: (l) => l.paper },
   { key: 'date', label: 'Date today', get: () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) },
 ];
@@ -87,7 +96,7 @@ export function pictureOf(src: string, ready: () => void): HTMLImageElement | nu
 }
 
 /** Pen working in millimetres at `k` pixels per mm. */
-class Pen {
+export class Pen {
   constructor(readonly c: CanvasRenderingContext2D, readonly k: number) { c.lineJoin = 'round'; c.textBaseline = 'alphabetic'; }
   font(size: number, bold = false) { this.c.font = `${bold ? 700 : 400} ${size * this.k}px ${FONT}`; }
   width(s: string, size: number, bold = false) { this.font(size, bold); return this.c.measureText(s).width / this.k; }
@@ -107,6 +116,7 @@ class Pen {
 export function drawItem(ctx: CanvasRenderingContext2D, l: Layout, it: LayoutItem, k: number, ready: () => void) {
   const p = new Pen(ctx, k);
   if (it.type === 'map') drawMap(p, l, it);
+  else if (it.type === 'section') drawSectionItem(p, it, viewOf(l, it));
   else if (it.type === 'text') drawText(p, l, it);
   else if (it.type === 'legend') drawLegend(p, l, it);
   else if (it.type === 'scale') drawScale(p, l, it);
@@ -121,7 +131,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, l: Layout, it: LayoutIte
 }
 
 // ---------- Map ----------
-const grey = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ' ');
+export const grey = (v: number) => String(Math.round(v)).replace(/\B(?=(\d{3})+$)/g, ' ');
 /** Space around a map frame that its coordinates need, mm. */
 export const COORD_LEFT = 13, COORD_BELOW = 5;
 
@@ -208,7 +218,7 @@ function drawText(p: Pen, l: Layout, it: LayoutText) {
 // ---------- Legend ----------
 export interface LegendRow { key: string; color: string; name: string; range: string }
 export function legendRows(l: Layout, it: LayoutLegend): LegendRow[] {
-  const map = mapFor(l, it.map), src = map ? shownBy(map) : state.builtModels()[0];
+  const map = frameFor(l, it.map), src = map ? shownBy(map) : state.builtModels()[0];
   if (!src?.meta) return [];
   const ref = src.meta.field, named = (k: string, d: string) => it.names[k] ?? d;
   if (src.kind === 'geology') return src.result!.categories.map((c) => ({ key: c, color: state.project!.style.categoryColors[ref]?.[c] ?? '#999999', name: named(c, c), range: '' }));
@@ -231,7 +241,7 @@ function drawLegend(p: Pen, l: Layout, it: LayoutLegend) {
 
 // ---------- Scale and north ----------
 function drawScale(p: Pen, l: Layout, it: LayoutScale) {
-  const m = mapFor(l, it.map);
+  const m = frameFor(l, it.map);
   if (!m) { p.text('No map on the page', 0, 3, 3, { color: SOFT }); return; }
   const scale = viewOf(l, m).scale, per = scale / 1000, words = `1:${int(scale)}`;
   if (it.style === 'text') { const s = Math.min(it.h * 0.75, it.w / Math.max(1, p.width(words, 1, true))); p.text(words, 0, s, s, { bold: true }); return; }

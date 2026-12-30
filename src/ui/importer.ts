@@ -1,9 +1,12 @@
 import { importLayerFiles, isLayerFile } from './layersPanel';
-import { crsOptions } from '../core/crs';
-import { validateProject } from '../core/validate';
+import { crsName, gridTurn, transformer } from '../core/crs';
+import { crsPicker } from './crsPicker';
+import { countText, showChecks } from './checks';
 import { addIntervals } from '../core/merge';
 import { recomputeFormulas } from '../core/formula';
 import { setIdOf, setKey } from '../core/arrange';
+import { detach } from '../core/history';
+import { keepUndo } from './undo';
 import { layerPick } from './layerPick';
 import type { Collar, ColumnKind, Project } from '../core/types';
 import { autoMap, buildCollars, buildIntervalTable, buildSurveys, collarsFromIntervals, guessField, wholeHoles, type FieldKey, type TableKind, type TableMapping } from '../io/mapping';
@@ -11,7 +14,6 @@ import { EXTRA, FIELD_NAME, isSamples, missingFields, NEEDED, outlook } from '..
 import { importGuide, outlookList } from './importGuide';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
-import { firstData } from './averages';
 import { state } from '../state';
 import { buildDemoProject } from '../demo/synth';
 import { looksLikeBlockModel, openBlockCsv } from '../io/blockModel';
@@ -43,8 +45,11 @@ export function openImport(files?: File[], asTable = false, add = false) {
   const empty = state.holeSets.find((q) => !state.setCount(q.id));
   const set = select([{ value: '', label: 'A new dataset' }, ...state.holeSets.map((q) => ({ value: q.id, label: q.name }))], empty?.id ?? '', () => sync());
   const into = layerPick();
-  const crs = select(crsOptions(), p?.crs ?? '', () => {});
-  const rows = { target: field('Import into', target), name: field('Project name', name), set: field('Add the holes to', set), setName: field('Call these holes', setName), crs: field('Coordinate system (for online basemaps only)', crs) };
+  const crs = crsPicker(p?.crs ?? '', () => sync());
+  /** Files in another system than the project they are added to are converted to it. */
+  const converts = () => { const to = p && !fresh && target.value === 'add' ? p.crs : null; return to && crs.value && crs.value !== to ? to : null; };
+  const crsLabel = h('span', { class: 'field-label' }), crsHint = h('span', { class: 'hint' });
+  const rows = { target: field('Import into', target), name: field('Project name', name), set: field('Add the holes to', set), setName: field('Call these holes', setName), crs: h('div', { class: 'field' }, crsLabel, crs.el, crsHint) };
   const opts = h('div', { class: 'import-opts' }, rows.target, rows.name, rows.set, rows.setName, into.el, rows.crs);
   // Files added to an open project belong to it, unless it is only the demo.
   if (p && !fresh && (add || !p.name.startsWith('Demo:'))) target.value = 'add';
@@ -58,6 +63,9 @@ export function openImport(files?: File[], asTable = false, add = false) {
     const naming = holes && !(here && set.value);
     rows.setName.classList.toggle('hidden', !naming);
     into.el.classList.toggle('hidden', !naming || (!here && !fresh));
+    const to = converts();
+    crsLabel.textContent = here && p?.crs ? 'Coordinate system of these files' : 'Coordinate system';
+    crsHint.textContent = to ? `Coordinates will be converted to ${crsName(to)}, the system of this project, and azimuths turned to its north. Heights stay as they are.` : here && p?.crs ? '' : 'For map backgrounds, and to line up other files. Leave it on Local grid if you are not sure.';
   };
   target.addEventListener('change', sync);
   const body = h('div', { class: 'import' }, drop, ahead, list, opts, guide);
@@ -199,7 +207,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
           const missing = missingFields(it.map);
           if (missing.length) { toast(`${it.raw.source}: choose the column for ${missing.map((m) => FIELD_NAME[m]).join(', ')}`, 'error', 5000); return false; }
         }
-        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject(''), hadSamples = proj.tables.length > 0 && proj.collars.length > 0;
+        const reuse = joins(), proj: Project = reuse ? state.project! : emptyProject('');
         const built = new Map(usable.filter((it) => it.map.kind === 'collar').map((it) => [it, buildCollars(it.raw, it.map)])), coming = [...built.values()].flatMap((x) => x.collars);
         // Holes whose samples carry the coordinates, when no collar gives them.
         const own = new Map<Item, Collar[]>();
@@ -224,9 +232,11 @@ export function openImport(files?: File[], asTable = false, add = false) {
           for (const c of coming) taken.add(c.holeId);
           if (!update) for (const id of clash) { let n = 2; while (taken.has(`${id}-${n}`)) n++; asNew.set(id, `${id}-${n}`); taken.add(`${id}-${n}`); }
         }
+        if (reuse) detach(proj); // so that Undo has the data as it was
         const renamed = <T extends { holeId: string }>(list: T[]): T[] => { if (asNew.size) for (const x of list) x.holeId = asNew.get(x.holeId) ?? x.holeId; return list; };
         if (!reuse || state.untouched) proj.name = name.value.trim() || 'Untitled project';
-        proj.crs = crs.value || null;
+        const to = reuse ? converts() : null;
+        if (!to) { if ((crs.value || null) !== proj.crs) delete proj.grid; proj.crs = crs.value || null; }
         // Holes need a dataset; samples for holes that are here already do not.
         let made: string | null = null;
         const home = () => { if (joined) return joined; if (!made) { made = newId(); (proj.holeSets ??= []).push({ id: made, name: setName.value.trim() || 'Drill holes' }); } return made; };
@@ -234,6 +244,11 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const place = (c: Collar) => { const old = update ? theirs.get(c.holeId) : undefined; c.set = old ? setIdOf(old) : home(); if (c.set === 'gc') c.team = 'gc'; }; // versions before datasets had names read team
         const asRead = coming.map((c) => ({ ...c })); // surveys look holes up by the names in the files
         const notes: string[] = [];
+        const move = to ? transformer(crs.value, to) : null;
+        /** Where each hole was turned, for its surveys. */
+        const turns = new Map<string, number>();
+        if (move) for (const c of new Set(coming)) { const [x, y] = move(c.x, c.y), t = gridTurn(move, c.x, c.y); if (!Number.isFinite(x) || !Number.isFinite(y)) continue; c.x = Math.round(x * 1000) / 1000; c.y = Math.round(y * 1000) / 1000; turns.set(c.holeId, t); if (c.azimuth !== null) c.azimuth = around(c.azimuth + t); }
+        if (to) notes.push(`Converted from ${crsName(crs.value)} to ${crsName(to)}.`);
         for (const more of own.values()) { more.forEach(place); proj.collars.push(...more); }
         for (const it of [...usable].sort((a, b) => Number(b.map.kind === 'collar') - Number(a.map.kind === 'collar'))) { // collars first: surveys may need them
           if (it.map.kind === 'collar') {
@@ -245,6 +260,7 @@ export function openImport(files?: File[], asTable = false, add = false) {
             if (dipFlipped) notes.push('Collar dips were positive-down; converted to negative-down.');
           } else if (it.map.kind === 'survey') {
             const { surveys, dipFlipped } = buildSurveys(it.raw, it.map, [...proj.collars.filter((c) => !asRead.some((q) => q.holeId === c.holeId)), ...asRead]);
+            if (to) turnSurveys(surveys, transformer(to, crs.value), turns, proj.collars);
             renamed(surveys);
             const ids = new Set(surveys.map((s) => s.holeId));
             proj.surveys = [...proj.surveys.filter((s) => !ids.has(s.holeId)), ...surveys];
@@ -273,12 +289,10 @@ export function openImport(files?: File[], asTable = false, add = false) {
         const now = made ?? joined;
         if (now) state.setHolesShown(true, now); // what was just brought in must be on screen
         if (made) into.put([setKey(made)]);
-        if (!hadSamples && proj.tables.length && proj.collars.length) firstData.show();
+        if (reuse) keepUndo('Added data');
         if (!proj.collars.length) { toast('Added. The holes will show once you add a collar file with Hole ID, Easting and Northing.', 'info', 9000); return true; }
-        const issues = validateProject(proj);
-        const errs = issues.filter((i) => i.severity === 'error').length;
-        const warns = issues.filter((i) => i.severity === 'warning').length;
-        toast(`${proj.collars.length.toLocaleString('en-US')} ${proj.collars.length === 1 ? 'hole' : 'holes'} in the project. ${errs || warns ? `${[errs ? `${errs} ${errs === 1 ? 'error' : 'errors'}` : '', warns ? `${warns} ${warns === 1 ? 'warning' : 'warnings'}` : ''].filter(Boolean).join(' and ')} to check in Data, under Validation.` : 'No problems found.'}`, errs ? 'error' : 'ok', 6000);
+        const issues = showChecks(), text = countText(issues), bad = issues.some((i) => i.severity !== 'info');
+        toast(`${proj.collars.length.toLocaleString('en-US')} ${proj.collars.length === 1 ? 'hole' : 'holes'} in the project. ${bad ? `${text} to look at in Check data.` : issues.length ? `${text} in Check data, on the Geology tab.` : 'No problems found.'}`, issues.some((i) => i.severity === 'error') ? 'error' : 'ok', 6000);
         for (const n of notes) toast(n, 'info', 6000);
         return true;
       },
@@ -286,6 +300,17 @@ export function openImport(files?: File[], asTable = false, add = false) {
   ], true);
   render();
   if (files?.length) void addFiles(files);
+}
+
+const around = (a: number) => Math.round((((a % 360) + 360) % 360) * 1000) / 1000;
+/** Surveys of files in another system: turned as their collar was, or as the ground is at the hole they join. */
+function turnSurveys(l: Project['surveys'], back: ((x: number, y: number) => [number, number]) | null, turns: Map<string, number>, here: Collar[]) {
+  const at = new Map(here.map((c) => [c.holeId, c]));
+  for (const s of l) {
+    let t = turns.get(s.holeId);
+    if (t === undefined) { const c = at.get(s.holeId); t = c && back ? -gridTurn(back, c.x, c.y) : 0; turns.set(s.holeId, t); }
+    s.azimuth = around(s.azimuth + t);
+  }
 }
 
 const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ or GeoTIFF.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;

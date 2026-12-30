@@ -36,7 +36,7 @@ export function metalIn(tonnes: number, grade: number, unit: string): string | n
 }
 
 /** Tonnes per cubic metre: one value for everything, the block model's own, or not known. */
-type Density = number | 'model' | null;
+export type Density = number | 'model' | null;
 /** Rows of an answer from counted blocks. Grades are weighted by tonnes when each block has its density, otherwise by volume. */
 export function answerFrom(r: VolumeReport, k: { names: string[]; colors: string[]; order: number[]; from: number; total: string }, density: Density, graded: boolean, unit: string): Pick<Answer, 'lines' | 'held'> {
   const per = density === 'model' ? densityPerClass(r) : r.classes.map(() => density);
@@ -119,9 +119,9 @@ export function queryPanel(again: () => void): HTMLElement {
   if (s.key === 'areas') answer.append(h('div', { class: 'hint' }, 'Areas are added up one by one, so ground where two overlap is counted twice.'));
   return el;
 }
-const hasDensity = (m: ModelEntry) => { for (const d of m.density!) if (d > 0) return true; return false; };
+export const hasDensity = (m: ModelEntry) => { for (const d of m.density!) if (d > 0) return true; return false; };
 
-function result(a: Answer): HTMLElement {
+export function result(a: Answer): HTMLElement {
   const graded = a.lines.some((l) => l.grade !== null), tonnes = a.lines.some((l) => l.tonnes !== null), off = a.missing / a.total > 0.0005;
   const cell = (t: string) => h('td', { class: 'num' }, t);
   return h('div', { class: 'form-card query-card' }, h('div', { class: 'card-title' }, a.title), h('div', { class: 'hint' }, `RL ${a.span}${a.column ? `, ${a.column}` : ''}`),

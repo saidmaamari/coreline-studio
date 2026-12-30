@@ -3,24 +3,27 @@ import { cutMesh } from './shells';
 import { demSample, demTint, projectDem, traceLines } from '../core/layers';
 import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
-import { gridBox, toGrid } from '../core/grid';
+import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
 import { runsWithin } from '../core/inside';
-import { hexToRgb, rgbToHex } from '../core/color';
-import { blockColour } from './blockDraw';
+import { rgbToHex } from '../core/color';
+import { sectionSlice, sliceImage } from './sectionSlice';
+import { askName, askSeries, openSection, savedNow, savedSections, step, stepTo } from '../ui/sections';
 import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
 import { bindPointer, boxTakes } from '../ui/move';
+import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
 import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state } from '../state';
-import { download, h, numInput } from '../ui/dom';
+import { download, h, numInput, select } from '../ui/dom';
 import { renderLegend } from '../ui/legend';
 import { niceStep } from './three3d';
 import { stepDecimals } from '../core/steps';
+import { placeTags } from './labels';
 import { covered, MIN_LENGTH, placeValues, textWidth, valuesNote, writeValues, type Taken, type ValueSpot } from './values';
 
 type Mode = 'section' | 'level';
@@ -41,9 +44,12 @@ export class SectionView {
   private drawn: DrawnInterval[] = [];
   /** Names and intercepts written so far, which values must not cover. */
   private taken: Taken[] = [];
+  /** Intercepts and planned holes whose label has no room yet. */
+  private waiting = 0;
   private valueNote = h('div', { class: 'values-note hidden' });
   private tip: HTMLElement;
   private controls: HTMLElement;
+  readonly ruler: Ruler;
   private dpr = 1;
   private fittedKey = '';
   private sized = false;
@@ -54,19 +60,21 @@ export class SectionView {
     this.ctx = this.canvas.getContext('2d')!;
     this.tip = h('div', { class: 'pick-info hidden' });
     this.controls = h('div', { class: 'view-toolbar wrap' });
+    this.ruler = new Ruler(this.canvas, () => (this.mode === 'section' ? 'Click two or more points. Lengths, slopes and angles are measured on the section itself. Press Enter to finish.' : 'Click two or more points on this level. Press Enter to finish.'), () => this.draw());
     this.empty = h('div', { class: 'empty-state hidden' }, h('div', { class: 'box' },
       h('h3', null, 'No section drawn yet'),
       h('div', null, 'Draw a line across your holes on the map. You can also open a hole log and use “Section through this hole”.'),
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn primary', onclick: () => this.onDraw() }, 'Draw a section on the map'),
+        h('button', { class: 'btn', onclick: () => askSeries() }, 'Make a series across the data'),
         h('button', { class: 'btn', onclick: () => { this.mode = 'level'; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); } }, 'Show a level plan instead'),
       ),
     ));
-    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.valueNote, this.tip, h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
+    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.valueNote, this.tip, this.ruler.banner, h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     this.bindPanZoom();
     state.on('project', () => { this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.draw(); });
-    state.on('section', () => { this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
+    state.on('section', () => { this.ruler.stop(); this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     state.on('model', () => { this.renderControls(); this.rebuildSlice(); this.draw(); });
     state.on('style', () => { this.rebuildSlice(); this.draw(); });
     state.on('level', () => { if (this.mode === 'level') this.rebuildSlice(); this.draw(); });
@@ -87,24 +95,23 @@ export class SectionView {
     const c = this.controls;
     c.replaceChildren();
     const modeSel = h('select', { 'aria-label': 'Kind of section' }, h('option', { value: 'section', selected: this.mode === 'section' }, 'Cross-section'), h('option', { value: 'level', selected: this.mode === 'level' }, 'Level plan'));
-    modeSel.addEventListener('change', () => { this.mode = modeSel.value as Mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
+    modeSel.addEventListener('change', () => { this.ruler.stop(); this.mode = modeSel.value as Mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     c.append(modeSel);
     if (this.mode === 'section' && s) {
       const upd = (patch: Partial<typeof s>) => { state.section = { ...s, ...patch }; state.emit('section'); };
-      const spacing = Math.max(5, Math.round(Math.max(0, ...state.holeSets.filter((q) => state.setCount(q.id) > 1).map((q) => state.holeSpacing(q.id))) || 50));
-      const a = (s.azimuth * Math.PI) / 180;
-      const step = (dir: number) => upd({ cx: s.cx + Math.cos(a) * spacing * dir, cy: s.cy - Math.sin(a) * spacing * dir });
+      const saved = savedNow(), arrow = (dir: 1 | -1, name: 'left' | 'right') => { const t = stepTo(dir), say = t ? `Go to ${t.name}` : 'This is the last one of the series'; return h('button', { class: 'btn small square', title: say, 'aria-label': say, disabled: !t, onclick: () => step(dir) }, icon(name, 13)); };
+      c.append(arrow(-1, 'left'), this.picker(saved?.id ?? ''), arrow(1, 'right'));
+      if (!saved) c.append(tip(h('button', { class: 'btn small', onclick: () => askName() }, icon('save', 14), 'Save'), 'Save this section', 'Give it a name, to come back to it and to put it on a layout.'));
+      c.append(tip(h('button', { class: 'btn small', onclick: () => askSeries() }, icon('benches', 14), 'Series'), 'Sections at a fixed spacing', 'Makes a set of sections beside this one and names them.'));
       c.append(
         h('label', { class: 'inline' }, 'Azimuth', numInput(Math.round(s.azimuth), (v) => upd({ azimuth: ((v % 360) + 360) % 360 }), { style: 'width:64px' })),
         h('button', { class: 'btn small', title: 'Rotate 90°', onclick: () => upd({ azimuth: (s.azimuth + 90) % 360 }) }, icon('turn', 13), '90°'),
         h('label', { class: 'inline', title: 'Total width of the corridor; holes inside it are shown' }, 'Width', numInput(Math.round(s.halfWidth * 2), (v) => upd({ halfWidth: Math.max(1, v / 2) }), { style: 'width:60px' }), 'm'),
-        h('button', { class: 'btn small square', title: `Step section ${spacing} m back`, 'aria-label': 'Step back', onclick: () => step(-1) }, icon('left', 13)),
-        h('button', { class: 'btn small square', title: `Step section ${spacing} m forward`, 'aria-label': 'Step forward', onclick: () => step(1) }, icon('right', 13)),
       );
-      c.append(h('button', { class: 'btn small', title: 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, icon('trash', 13), 'Remove'));
+      c.append(h('button', { class: 'btn small', title: savedNow() ? 'Delete this section' : 'Remove this section', onclick: () => removeTarget({ kind: 'section' }) }, icon('trash', 13), 'Remove'));
     } else if (this.mode === 'level' && state.project) {
       c.append(h('span', { class: 'hint' }, 'Pick the level in the bar below.'));
-    } else return;
+    } else { if (this.mode === 'section' && savedSections().length) c.append(this.picker('')); return; }
     const mdl = h('input', { type: 'checkbox', checked: this.showModel });
     mdl.addEventListener('change', () => { this.showModel = mdl.checked; this.draw(); });
     const ints = h('input', { type: 'checkbox', checked: this.showIntercepts });
@@ -117,13 +124,20 @@ export class SectionView {
     );
   }
 
+  /** The saved sections by name. */
+  private picker(now: string): HTMLSelectElement {
+    return select([...(now ? [] : [{ value: '', label: state.section ? 'Not saved' : 'Open a saved section' }]), ...savedSections().map((q) => ({ value: q.id, label: q.name }))], now, (v) => { if (v) openSection(v); }, { 'aria-label': 'Saved sections', class: 'section-pick' });
+  }
+
   fit() { this.fittedKey = ''; this.fitIfNeeded(true); this.draw(); }
 
   /** Switch between the cross-section and the level plan. */
-  show(mode: Mode) { if (this.mode === mode) return; this.mode = mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); }
+  show(mode: Mode) { if (this.mode === mode) return; this.ruler.stop(); this.mode = mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); }
   /** True once the view has been drawn. */
   get ready(): boolean { return this.sized; }
   get shown(): Mode { return this.mode; }
+  /** True when there is something on screen to measure. */
+  get measurable(): boolean { return this.mode === 'level' || !!state.section; }
 
   private resize() {
     const host = this.canvas.parentElement!;
@@ -197,51 +211,14 @@ export class SectionView {
     this.thinCuts.clear();
     this.sliceImg = null;
     this.sliceRect = null;
-    const r = state.model, meta = state.modelMeta, s = state.section;
-    if (!r || !meta || (this.mode === 'section' && !s)) return;
-    const g = r.grid;
-    const blockAt = (x: number, y: number, z: number): number => {
-      const [gx, gy] = toGrid(g, x, y), ix = Math.round((gx - g.ox) / g.dx), iy = Math.round((gy - g.oy) / g.dy), iz = Math.round((z - g.oz) / g.dz);
-      if (ix < 0 || iy < 0 || iz < 0 || ix >= g.nx || iy >= g.ny || iz >= g.nz) return -1;
-      return (iz * g.ny + iy) * g.nx + ix;
-    };
-    let nu: number, nv: number, u0: number, u1: number, v0: number, v1: number;
-    let world: (i: number, j: number) => [number, number, number];
-    if (this.mode === 'section' && s) {
-      const a = (s.azimuth * Math.PI) / 180;
-      const st = Math.min(g.dx, g.dy) / 2;
-      u0 = -s.halfLength; u1 = s.halfLength; v0 = g.oz - g.dz / 2; v1 = g.oz + (g.nz - 0.5) * g.dz;
-      nu = Math.min(1500, Math.ceil((u1 - u0) / st)); nv = Math.min(1000, Math.ceil((v1 - v0) / (g.dz / 2)));
-      world = (i, j) => { const u = u0 + ((i + 0.5) / nu) * (u1 - u0); return [s.cx + u * Math.sin(a), s.cy + u * Math.cos(a), v1 - ((j + 0.5) / nv) * (v1 - v0)]; };
-    } else {
-      [u0, v0, u1, v1] = gridBox(g);
-      nu = g.nx; nv = g.ny;
-      if (g.rot) { const st = Math.max(Math.min(g.dx, g.dy) / 4, Math.max(u1 - u0, v1 - v0) / 2000); nu = Math.ceil((u1 - u0) / st); nv = Math.ceil((v1 - v0) / st); }
-      world = (i, j) => [u0 + ((i + 0.5) / nu) * (u1 - u0), v1 - ((j + 0.5) / nv) * (v1 - v0), state.level.rl];
-    }
-    const cv = document.createElement('canvas');
-    cv.width = nu; cv.height = nv;
-    const ctx = cv.getContext('2d')!;
-    const img = ctx.createImageData(nu, nv);
-    const colour = blockColour(state.activeModel()!), seen = new Map<string, [number, number, number]>();
-    let any = false;
-    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-      const [x, y, z] = world(i, j);
-      const b = blockAt(x, y, z);
-      if (b < 0) continue;
-      const v = r.values[b];
-      const hex = colour(v);
-      if (!hex) continue;
-      let rgb = seen.get(hex);
-      if (!rgb) seen.set(hex, (rgb = hexToRgb(hex)));
-      const o = (j * nu + i) * 4;
-      img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 150;
-      any = true;
-    }
-    if (!any) return;
-    ctx.putImageData(img, 0, 0);
-    this.sliceImg = cv;
-    this.sliceRect = { u0, u1, v0, v1 };
+    const m = state.activeModel(), s = state.section;
+    if (!state.model || !state.modelMeta || !m || (this.mode === 'section' && !s)) return;
+    if (this.mode === 'section' && s) { const q = sectionSlice(m, s, 150); if (q) { this.sliceImg = q.img; this.sliceRect = q; } return; }
+    const g = state.model.grid, [u0, v0, u1, v1] = gridBox(g);
+    let nu = g.nx, nv = g.ny;
+    if (g.rot) { const st = Math.max(Math.min(g.dx, g.dy) / 4, Math.max(u1 - u0, v1 - v0) / 2000); nu = Math.ceil((u1 - u0) / st); nv = Math.ceil((v1 - v0) / st); }
+    this.sliceImg = sliceImage(m, nu, nv, (i, j) => [u0 + ((i + 0.5) / nu) * (u1 - u0), v1 - ((j + 0.5) / nv) * (v1 - v0), state.level.rl], 150);
+    if (this.sliceImg) this.sliceRect = { u0, u1, v0, v1 };
   }
 
   /** Walls of the thin units, which the blocks show only as scattered squares: exact, and never thinner than a visible line. */
@@ -297,15 +274,18 @@ export class SectionView {
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
     this.drawAreas();
+    this.waiting = 0;
+    this.taken.push(...covered(this.canvas.parentElement!, '.map-legend'));
     this.drawHoles();
-    if (this.mode === 'section') this.drawValues();
     this.drawPlanned();
+    if (this.mode === 'section') this.drawValues();
+    if (this.waiting && this.valueNote.classList.contains('hidden')) { this.valueNote.classList.remove('hidden'); this.valueNote.dataset.key = ''; this.valueNote.replaceChildren(h('span', null, `Zoom in to see ${this.waiting} more ${this.waiting === 1 ? 'label' : 'labels'}`)); }
     this.drawStructures();
     // Title
     ctx.fillStyle = cssVar('--c-text');
     ctx.font = '600 12px system-ui';
     const title = this.mode === 'section'
-      ? `Section A to A'  ·  az ${s!.azimuth.toFixed(0)}°  ·  centre ${s!.cx.toFixed(0)}E ${s!.cy.toFixed(0)}N  ·  ${(s!.halfWidth * 2).toFixed(0)} m wide`
+      ? `${savedNow()?.name ?? 'Section'}, A to A'  ·  az ${s!.azimuth.toFixed(0)}°  ·  centre ${s!.cx.toFixed(0)}E ${s!.cy.toFixed(0)}N  ·  ${(s!.halfWidth * 2).toFixed(0)} m wide`
       : `Level plan ${+(this.slab().mid - this.slab().half).toFixed(2)} to ${+(this.slab().mid + this.slab().half).toFixed(2)} m`;
     ctx.fillText(title, 12, 18);
     if (this.mode === 'section' && s) {
@@ -314,6 +294,7 @@ export class SectionView {
       ctx.fillText('A', this.sx(-s.halfLength) - 4, 36);
       ctx.fillText("A'", this.sx(s.halfLength) - 6, 36);
     }
+    this.ruler.draw(ctx, ([x, y, z]) => { const [u, v] = this.project(x, y, z); return [this.sx(u), this.sy(v)]; });
   }
 
   private drawGrid() {
@@ -390,6 +371,7 @@ export class SectionView {
         ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
         const x = Math.min(...p.map((q) => this.sx(q[0]))), y = Math.min(...p.map((q) => this.sy(q[1])));
         ctx.lineWidth = 3; ctx.strokeStyle = cssVar('--bg-3d'); ctx.strokeText(a.name, x + 4, y - 5); ctx.fillText(a.name, x + 4, y - 5);
+        this.taken.push({ x: x + 4, y: y - 9, w: ctx.measureText(a.name).width });
       }
     }
     ctx.restore();
@@ -401,6 +383,7 @@ export class SectionView {
     const ctx = this.ctx;
     ctx.save();
     ctx.font = '600 10px system-ui';
+    const names: { txt: string; x: number; y: number; w: number; rank: number }[] = [];
     for (const p of state.planned) {
       const t = plannedToe(p), whole: HolePath = { holeId: p.name, md: Float64Array.of(0, p.depth), x: Float64Array.of(p.x, t[0]), y: Float64Array.of(p.y, t[1]), z: Float64Array.of(p.z, t[2]), depth: p.depth };
       const run = this.runs(whole)[0];
@@ -410,8 +393,27 @@ export class SectionView {
       ctx.beginPath(); ctx.moveTo(this.sx(a[0]), this.sy(a[1])); ctx.lineTo(this.sx(b[0]), this.sy(b[1])); ctx.stroke();
       ctx.setLineDash([]);
       if (this.mode === 'level' || run[0] === 0) { ctx.beginPath(); ctx.arc(this.sx(a[0]), this.sy(a[1]), 3.5, 0, 7); ctx.fillStyle = p.color; ctx.fill(); } // the collar
-      if (state.planned.length <= 80) { ctx.fillStyle = cssVar('--c-text'); ctx.fillText(p.name, this.sx(a[0]) + 5, this.sy(a[1]) - 5); }
+      names.push({ txt: p.name, x: this.sx(a[0]) - 6, y: this.sy(a[1]) - 9, w: ctx.measureText(p.name).width, rank: state.isTarget('planned', p.id) ? -1 : 0 });
     }
+    this.write(names, '--c-text', null);
+    ctx.restore();
+  }
+
+  /** Labels on their own patch, each where it covers nothing. One that had to move gets a line to its point; the rest wait for a closer look. */
+  private write(tags: { txt: string; x: number; y: number; w: number; rank: number }[], colour: string, patch: string | null) {
+    const ctx = this.ctx, seen = tags.filter((t) => t.x > -20 && t.x < this.W + 20 && t.y > -5 && t.y < this.H + 5), at = placeTags(seen, this.taken, this.W);
+    ctx.save();
+    ctx.lineWidth = 1; ctx.strokeStyle = cssVar(colour); ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    if (patch) at.forEach((q, i) => { if (q?.moved) { ctx.moveTo(seen[i].x, seen[i].y); ctx.lineTo(q.x > seen[i].x ? q.x - 3 : q.x + seen[i].w + 3, q.y); } });
+    ctx.stroke();
+    ctx.globalAlpha = 1; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    at.forEach((q, i) => {
+      if (!q) { this.waiting++; return; }
+      this.taken.push({ x: q.x - 3, y: q.y, w: seen[i].w + 6 });
+      if (patch) { ctx.fillStyle = cssVar(patch); ctx.fillRect(q.x - 3, q.y - 7, seen[i].w + 6, 14); } else { ctx.lineWidth = 3; ctx.strokeStyle = cssVar('--bg-3d'); ctx.strokeText(seen[i].txt, q.x, q.y); }
+      ctx.fillStyle = cssVar(colour); ctx.fillText(seen[i].txt, q.x, q.y);
+    });
     ctx.restore();
   }
 
@@ -515,7 +517,7 @@ export class SectionView {
         a.push(it);
       }
     }
-    const labels: { x: number; y: number; txt: string }[] = [];
+    const labels: { x: number; y: number; w: number; rank: number; txt: string }[] = [];
     const names: { x: number; y: number; txt: string; sel: boolean; alpha: number }[] = [];
     // Distance of each hole from the section plane: far holes are drawn first and faded,
     // so holes on the line stand out and neighbours projected from the corridor read as "behind".
@@ -593,10 +595,10 @@ export class SectionView {
       drawCol(ref, f, 1);
       drawCol(ref2, f2, -1);
       if (this.mode === 'section' && ints.has(c.holeId) && fi) {
-        for (const { it, run } of ints.get(c.holeId)!.flatMap((q) => { const r = this.runs(path, q.from, q.to)[0]; return r ? [{ it: q, run: r }] : []; }).slice(0, 4)) {
+        for (const { it, run } of ints.get(c.holeId)!.flatMap((q) => { const r = this.runs(path, q.from, q.to)[0]; return r ? [{ it: q, run: r }] : []; })) {
           const m = positionAt(path, (run[0] + run[1]) / 2);
           const [u, v] = this.project(m.x, m.y, m.z);
-          labels.push({ x: this.sx(u) + 12, y: this.sy(v), txt: `${it.length.toFixed(0)}m @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
+          labels.push({ x: this.sx(u), y: this.sy(v), w: 0, rank: -it.length * it.grade * (sel ? 1e6 : 1), txt: `${it.length.toFixed(0)}m @ ${it.grade.toFixed(2)}${fi.unit ? ' ' + fi.unit : ''}` });
         }
       }
       // Label
@@ -614,13 +616,11 @@ export class SectionView {
       }
     }
     // Names after every hole, so no dot covers them; one that would cover another waits. The selected hole goes first.
-    const put: { x: number; y: number; w: number }[] = [];
     ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = cssVar('--bg-3d');
     for (const q of names.sort((m, k) => Number(k.sel) - Number(m.sel) || k.alpha - m.alpha)) {
       ctx.font = q.sel ? '700 12px system-ui' : '11px system-ui';
       const w = ctx.measureText(q.txt).width;
-      if (put.some((r) => Math.abs(r.y - q.y) < 12 && q.x < r.x + r.w + 3 && r.x < q.x + w + 3)) continue;
-      put.push({ x: q.x, y: q.y, w });
+      if (this.taken.some((r) => Math.abs(r.y - q.y + 4) < 12 && q.x < r.x + r.w + 3 && r.x < q.x + w + 3)) continue;
       this.taken.push({ x: q.x, y: q.y - 4, w });
       ctx.globalAlpha = q.alpha;
       ctx.strokeText(q.txt, q.x, q.y);
@@ -630,14 +630,8 @@ export class SectionView {
     ctx.globalAlpha = 1;
     // Intercept annotations last so they sit on top
     ctx.font = '600 10px system-ui';
-    for (const l of labels) {
-      const w = ctx.measureText(l.txt).width;
-      this.taken.push({ x: l.x - 3, y: l.y - 2, w: w + 6 });
-      ctx.fillStyle = cssVar('--c-label-bg');
-      ctx.fillRect(l.x - 3, l.y - 9, w + 6, 14);
-      ctx.fillStyle = cssVar('--c-intercept');
-      ctx.fillText(l.txt, l.x, l.y + 1);
-    }
+    for (const l of labels) l.w = ctx.measureText(l.txt).width;
+    this.write(labels, '--c-intercept', '--c-label-bg');
   }
 
   /** The data of each interval beside it, holes nearest the section first. */
@@ -664,13 +658,14 @@ export class SectionView {
         spots.push({ x: flat ? q[0] - w / 2 : q[0] + 13, y: flat ? q[1] - 15 : q[1], w, parts: v.parts, sel, rank: q[2] - (sel ? 1e9 : 0), alpha: sel ? 1 : Math.max(0.45, 1 - 0.55 * Math.min(1, q[2] / half)) });
       }
     }
-    const { shown, waiting } = placeValues(spots, [...this.taken, ...covered(this.canvas.parentElement!, '.map-legend')]);
+    const { shown, waiting } = placeValues(spots, this.taken);
     writeValues(ctx, shown, fields);
-    valuesNote(this.valueNote, small + waiting);
+    valuesNote(this.valueNote, small + waiting + this.waiting);
   }
 
   private bindPanZoom() {
     bindPointer(this.canvas, {
+      busy: () => this.ruler.on,
       move: (dx, dy) => { this.u0 -= dx / this.scale; this.v0 += dy / this.scale; this.draw(); },
       box: (b) => {
         const by = new Map<string, [number, number][][]>();
@@ -694,18 +689,25 @@ export class SectionView {
     this.canvas.addEventListener('pointerup', () => { finger = null; });
     this.canvas.addEventListener('pointermove', (e) => {
       if (finger) { this.u0 -= (e.clientX - finger.x) / this.scale; this.v0 += (e.clientY - finger.y) / this.scale; finger = { x: e.clientX, y: e.clientY }; this.draw(); return; }
-      this.hover(e);
+      if (this.ruler.on) { const r = this.canvas.getBoundingClientRect(); this.tip.classList.add('hidden'); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); } else this.hover(e);
       this.track(e);
     });
-    this.canvas.addEventListener('click', (e) => { const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
+    this.canvas.addEventListener('click', (e) => { if (this.ruler.on) { const p = this.groundAt(e); if (p) this.ruler.add(p); return; } const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
     this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); });
   }
 
   /** Tell the bottom bar where the pointer is, in mine coordinates. */
   private track(e: PointerEvent) {
+    const p = this.groundAt(e);
+    if (p) cursor.set(this.mode === 'level' ? { x: p[0], y: p[1], z: state.picked?.lo ?? state.level.rl, at: state.level.rl } : { x: p[0], y: p[1], z: p[2] });
+  }
+  /** The place in the ground under the pointer: on the section itself, or on the level. */
+  private groundAt(e: MouseEvent): [number, number, number] | null {
     const r = this.canvas.getBoundingClientRect(), u = this.iu(e.clientX - r.left), v = this.iv(e.clientY - r.top), s = state.section;
-    if (this.mode === 'level') cursor.set({ x: u, y: v, z: state.picked?.lo ?? state.level.rl, at: state.level.rl });
-    else if (s) { const a = (s.azimuth * Math.PI) / 180; cursor.set({ x: s.cx + u * Math.sin(a), y: s.cy + u * Math.cos(a), z: v }); }
+    if (this.mode === 'level') return [u, v, state.level.rl];
+    if (!s) return null;
+    const a = (s.azimuth * Math.PI) / 180;
+    return [s.cx + u * Math.sin(a), s.cy + u * Math.cos(a), v];
   }
 
   private hitTest(e: MouseEvent): DrawnInterval | null {

@@ -1,10 +1,12 @@
 // "Calculated field" dialog: copper equivalent, ratios or any formula over a table's columns.
 import { applyFormula, compileFormula, cuEqGoldFactor } from '../core/formula';
+import { detach } from '../core/history';
 import { toNumber } from '../core/intervals';
 import { fieldRef, type IntervalTable } from '../core/types';
 import { state } from '../state';
 import { ask, field, h, keepFocus, modal, numInput, select, toast } from './dom';
 import { icon } from './icons';
+import { keepUndo } from './undo';
 
 type Preset = 'cueq' | 'ratio' | 'custom';
 
@@ -99,9 +101,11 @@ export function openCalcField(initialTable?: string): void {
         ...existing.map(({ tt, c }) => h('div', { class: 'calc-row' }, h('b', null, c.name), h('code', null, c.formula ?? ''), h('span', { class: 'hint' }, tt.name),
           h('button', { class: 'icon-btn', title: 'Remove this calculated field', onclick: async () => {
             if (!(await ask('Remove this calculated field?', `"${c.name}" and its values go from ${tt.name}.`, 'Remove field'))) return;
+            detach(p);
             tt.columns = tt.columns.filter((x) => x !== c);
             for (const r of tt.rows) delete r.values[c.name];
             state.dataChanged();
+            keepUndo(`Column ${c.name}`);
             render();
           } }, icon('trash', 14))))) : null,
     ];
@@ -115,6 +119,7 @@ export function openCalcField(initialTable?: string): void {
       if (!name) { toast('Give the new field a name', 'error'); return false; }
       if (t.columns.some((c) => c.name.toLowerCase() === name.toLowerCase())) { toast(`"${name}" already exists in ${t.name}`, 'error'); return false; }
       try {
+        detach(p);
         t.columns.push({ name, kind: 'numeric', unit: unit || undefined, formula });
         const n = applyFormula(t, name, formula);
         state.dataChanged();
@@ -122,6 +127,7 @@ export function openCalcField(initialTable?: string): void {
         state.colorBy = fieldRef(t.id, name);
         state.emit('view');
         state.emit('style');
+        keepUndo(`Column ${name}`);
         return true;
       } catch (e) {
         t.columns = t.columns.filter((c) => c.name !== name);

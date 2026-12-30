@@ -252,7 +252,7 @@ export class LogView {
       const n = path.md.length - 1;
       const dx = path.x[n] - path.x[0], dy = path.y[n] - path.y[0];
       const az = Math.hypot(dx, dy) > 5 ? (Math.atan2(dx, dy) * 180) / Math.PI : (c.azimuth ?? base.azimuth);
-      state.section = { ...base, cx: (path.x[0] + path.x[n]) / 2, cy: (path.y[0] + path.y[n]) / 2, azimuth: ((az % 360) + 360) % 360 };
+      state.section = { ...base, id: undefined, cx: (path.x[0] + path.x[n]) / 2, cy: (path.y[0] + path.y[n]) / 2, azimuth: ((az % 360) + 360) % 360 };
       state.emit('section');
       document.querySelector<HTMLButtonElement>('.tab[data-key="section"]')?.click();
     } }, 'Section through this hole'));

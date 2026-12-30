@@ -7,7 +7,9 @@ import { deleteProject, deserialiseProject, listProjects, loadProject, serialise
 import { lost } from './store/parts';
 import { state, type ModelEntry } from './state';
 import { ask, clear, download, dropQuestions, h, keepFocus, modal, pickFiles, toast } from './ui/dom';
-import { bindDeleteKeys, canUndo, removeTargets, undoLast } from './ui/remove';
+import { mapKey, modelKey, setKey } from './core/arrange';
+import { bindDeleteKeys, removeTargets } from './ui/remove';
+import { canRedo, canUndo, redoLast, undoLast } from './ui/undo';
 import * as edit from './ui/edit';
 import { groundOf } from './ui/edit';
 import { MOVE_KEY } from './ui/move';
@@ -27,13 +29,18 @@ import type { Project, ToolKey } from './core/types';
 import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
 import { cursor } from './ui/cursor';
+import { openFinder } from './ui/finder';
 import { icon, type IconName } from './ui/icons';
-import { averagesPanel, firstData, noAverages } from './ui/averages';
+import { averagesPanel, noAverages } from './ui/averages';
 import { LayerTree } from './ui/layerTree';
 import { LevelBar } from './ui/levelBar';
 import { menu } from './ui/menu';
 import { showModes, type Mode } from './ui/modes';
 import { Ribbon } from './ui/ribbon';
+import { askSeries, openSection, savedSections, sectionForPage } from './ui/sections';
+import { checkHooks, checksPanel, type CheckHost } from './ui/checks';
+import { forecastPanel } from './ui/forecastPanel';
+import { surfaces, surveysPanel } from './ui/surveysPanel';
 import { looks, openSettings } from './ui/settings';
 import { tip } from './ui/tip';
 import { exportPlanned, fillArea, placeHole, planDefaults, planPanel, type ToolHost } from './ui/toolPanels';
@@ -55,7 +62,7 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -143,6 +150,14 @@ const lookFrom = (id: Parameters<typeof three.viewPreset>[0]) => { setView('3d')
 const look = (id: Parameters<typeof three.viewPreset>[0], label: string, what: string, ico: IconName) => ({ id: `cam-${id}`, label, what, icon: ico, run: () => lookFrom(id) });
 const KEY = MOVE_KEY === 'Cmd' ? '⌘' : 'Ctrl+';
 
+/** Distance works in the view that is open; from any other one it goes to the map. */
+const measure = () => {
+  if (plan.measuring) { void plan.measure(); return; }
+  const r = layout.shown ? null : view() === '3d' ? three.ruler : view() === 'section' && section.measurable ? section.ruler : null;
+  if (r) { if (r.on) r.stop(); else r.start(); return; }
+  setView('map'); setTimeout(() => void plan.measure(), 60);
+};
+three.ruler.onChange = section.ruler.onChange = () => ribbon.sync();
 const queryTool = { id: 'query', label: 'Query', what: 'Volume, tonnes and grade of a solid or a whole model, from its blocks and your density.', icon: 'query' as const, run: () => { followTarget(); toggleTool('query')(); }, on: toolLit('query'), off: cannotAsk };
 /** The model window is where these work, not a layout page. */
 const inModel = (why: () => string | null) => () => (layout.shown ? 'Go back to Model first: the tabs are at the bottom.' : why());
@@ -180,14 +195,15 @@ const ribbon = new Ribbon([
     { label: 'Edit', tools: [
       { id: 'erase', label: 'Erase', what: 'Delete what is selected. Drill holes ask first. Shortcut: Delete.', icon: 'erase', run: () => removeTargets(state.targets), off: inModel(edit.nothingChosen) },
       { id: 'move', label: 'Move', what: 'Move what is selected by metres or between two points on the map, or turn it.', icon: 'move', run: () => void edit.openMove(), off: inModel(edit.cannotMove) },
-      { id: 'undo', label: 'Undo', what: `Take back the last thing you erased, pasted, moved or made. Shortcut: ${KEY}Z.`, icon: 'undoBig', run: () => undoLast(), off: inModel(() => (canUndo() ? null : 'Nothing to undo.')) },
+      { id: 'undo', small, label: 'Undo', what: `Take back the last change, whatever it was: placed holes, table edits, colours, models. Shortcut: ${KEY}Z.`, icon: 'undoBig', run: () => undoLast(), off: inModel(() => (canUndo() ? null : 'Nothing to undo.')) },
+      { id: 'redo', small, label: 'Redo', what: `Do again what you just took back. Shortcut: ${KEY === '⌘' ? '⇧⌘Z' : 'Ctrl+Y'}.`, icon: 'redoBig', run: () => redoLast(), off: inModel(() => (canRedo() ? null : 'Nothing to redo.')) },
     ] },
     { label: 'Select', tools: [
       { id: 'all', small, label: 'Select all', what: `Everything that is shown. To select a few, drag a box, or hold Shift and click. Shortcut: ${KEY}A.`, icon: 'selectAll', run: () => edit.selectAll(), off: inModel(needData) },
       { id: 'none', small, label: 'Deselect', what: 'Let go of everything. Shortcut: Esc.', icon: 'deselect', run: () => state.setTargets([]), off: inModel(() => (state.targets.length ? null : 'Nothing is selected.')) },
     ] },
     { label: 'Measure', tools: [
-      { id: 'measure', label: 'Distance', what: 'Click points on the map for the length, the direction and how much the ground rises.', icon: 'measure', run: () => { setView('map'); setTimeout(() => void plan.measure(), 60); }, on: () => plan.measuring },
+      { id: 'measure', label: 'Distance', also: 'measure ruler length slope angle', what: 'Click points in the view you are in: map, 3D or section. Gives the length, height difference, slope and angles.', icon: 'measure', run: () => measure(), on: () => plan.measuring || three.ruler.on || section.ruler.on },
       queryTool,
     ] },
   ] },
@@ -205,6 +221,7 @@ const ribbon = new Ribbon([
     ] },
     { label: 'Cut through', tools: [
       { id: 'draw', label: 'Draw section', what: 'Drag a line across the map to cut a cross-section.', icon: 'section', run: () => { setView('map'); setTimeout(() => { plan.startDraw(); ribbon.sync(); }, 60); }, on: () => plan.drawing, off: needData },
+      { id: 'series', small, label: 'Section series', also: 'fence parallel spacing', what: 'Sections side by side at a fixed spacing, each with its own name.', icon: 'benches', run: () => askSeries(() => { setView('section'); section.show('section'); }), off: needData },
       { id: 'corridor', small, label: 'Section only', what: 'In 3D, hide everything outside the section corridor.', icon: 'corridor', run: () => { setView('3d'); three.setCorridor(!three.corridor); ribbon.sync(); syncModes(); }, on: () => three.corridor, off: () => (state.section ? null : 'Draw a section first.') },
       { id: 'level', small, label: 'Level plan', what: 'A flat slice through the holes and blocks at the level picked below.', icon: 'level', run: () => { setView('section'); section.show('level'); ribbon.sync(); }, on: () => view() === 'section' && section.shown === 'level', off: needData },
       { id: 'cut3d', small, label: '3D level cut', what: 'In 3D, show only the bench or flitch picked below.', icon: 'slice', run: () => { if (layout.shown) layout.show(null); levelBar.setCut(!(state.cut.on && state.picked)); }, on: () => state.cut.on && !!state.picked, off: needData },
@@ -245,7 +262,8 @@ const ribbon = new Ribbon([
   { id: 'geology', label: 'Geology', groups: [
     { label: 'Drill holes', tools: [
       { id: 'log', label: 'Hole log', what: 'Every column of one hole, drawn down its length.', icon: 'log', run: () => setView('log'), on: () => view() === 'log', off: needHoles },
-      dataTool('data', 'Tables', 'See, check and edit the imported data.', 'table'),
+      dataTool('data', 'Tables', 'See and edit the imported data.', 'table'),
+      { id: 'checks', label: 'Check data', also: 'validation errors problems gaps bends overlaps feet units', what: 'One list of what looks wrong: gaps and overlaps, sudden bends, collars off the ground, drawings in feet. Click a line to go to it.', icon: 'checks', run: toggleTool('checks'), on: toolLit('checks'), off: needData },
       dataTool('intercepts', 'Intercepts', 'Runs above a cut-off, such as 12 m at 1.2 %.', 'intercept'),
       { ...dataTool('analysis', 'Statistics', 'Which rocks carry the grade, and how values are spread.', 'chart'), small },
       { ...dataTool('structures', 'Structures', 'Oriented core to true dip, with a stereonet.', 'stereonet'), small },
@@ -266,7 +284,11 @@ const ribbon = new Ribbon([
     { label: 'Plan drilling', tools: [
       { id: 'plan', label: 'Place holes', what: 'Click the map to plan new holes, and drag them to move.', icon: 'drill', run: toggleTool('plan'), on: toolLit('plan') },
       { id: 'fill', label: 'Fill area', what: 'Draw an outline and fill it with an evenly spaced pattern.', icon: 'pattern', run: () => { setTool('plan'); host.setPlacing(false); void fillArea(host); } },
+      { id: 'forecast', label: 'Forecast', also: 'expected planned holes target depth grade rock', what: 'The rock, grade and depth of the target that each planned hole should meet, read from a block model.', icon: 'forecast', run: toggleTool('forecast'), on: toolLit('forecast'), off: () => (!state.planned.length ? 'Place some holes first.' : state.builtModels().length ? null : 'Open or build a block model first.') },
       { id: 'csv', label: 'Holes CSV', what: 'Collar and survey files of the planned holes, for the rig or your database.', icon: 'csv', run: exportPlanned, off: () => (state.planned.length ? null : 'Place some holes first.') },
+    ] },
+    { label: 'Measure', tools: [
+      { id: 'surveys', label: 'Mined volume', also: 'cut fill difference two surveys surfaces dem topography excavated', what: 'What was mined and filled between two surveys of the ground: volume, tonnes and grade on each bench.', icon: 'between', run: toggleTool('surveys'), on: toolLit('surveys'), off: () => (surfaces().length > 1 ? null : 'Add two surveys of the ground first: elevation grids (.tif), or surfaces with faces (.dxf, .obj, .duf).') },
     ] },
     { label: 'Drill', tools: [
       { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => addData() },
@@ -279,6 +301,8 @@ const ribbon = new Ribbon([
     ] },
     { label: 'Add to the page', tools: [
       onPage('map', 'Map', 'A map frame. Choose its model, scale and what it shows.', 'map'),
+      { ...onPage('section', 'Section', 'A section at a true scale, with its coordinates. Choose which one, its model and what it shows.', 'crosscut'), off: () => needPage() ?? (state.section || savedSections().length ? null : 'Draw a section first, or make a series: View tab.'),
+        run: () => { sectionForPage(); layout.insert('section'); } },
       onPage('text', 'Text', 'A title or note. It can fill in the level, scale or date by itself.', 'text'),
       onPage('legend', 'Legend', 'Colours and names of the materials. You can write your own names.', 'legend'),
       onPage('scale', 'Scale', 'A scale bar, the scale in numbers, or both.', 'ruler'),
@@ -295,12 +319,35 @@ const ribbon = new Ribbon([
 ]);
 ribbon.tabs.classList.add('project-only');
 ribbon.strip.classList.add('project-only');
+/** Everything the search box knows. The lists are made when it opens. */
+const search = () => {
+  if (!state.project) return;
+  const there = () => { if (layout.shown || wide(view())) setView('map'); };
+  const zoom = () => { there(); requestAnimationFrame(() => fitTo(groundOf(state.targets))); };
+  const reveal = (key: string) => { if (layout.shown) layout.show(null); if (!narrow()) showLayers(true); tree.reveal(key); };
+  openFinder([
+    { label: 'Tools', first: true, list: () => ribbon.all.map(({ tab, tool }) => ({ name: tool.label, where: `${tab.label} tab`, also: `${tool.what} ${tool.also ?? ''}`, icon: tool.icon, off: tool.off, run: () => ribbon.use(tab, tool) })) },
+    { label: 'Views', list: () => VIEWS.map((v) => ({ name: v.label, where: 'View', icon: v.icon, run: () => setView(v.key) })) },
+    { label: 'Drill holes', list: () => { const sets = new Map(state.holeSets.map((q) => [q.id, q.name])), seen = new Set<string>(); return (state.project?.collars ?? []).filter((c) => !seen.has(c.holeId) && !!seen.add(c.holeId)).map((c) => { const set = state.setOf(c.holeId) ?? ''; return { name: c.holeId, where: sets.get(set), icon: 'holes' as const, run: () => { if (state.hiddenSets.has(set)) state.setHolesShown(true, set); if (view() === 'log' && !layout.shown) { state.select(c.holeId, true); return; } setView(view() === '3d' ? '3d' : 'map'); setTimeout(() => state.select(c.holeId, true), 60); } }; }); } },
+    { label: 'Planned holes', list: () => state.planned.map((q) => ({ name: q.name, where: 'Planned hole', icon: 'drill' as const, run: () => { state.setTarget({ kind: 'planned', id: q.id }); zoom(); } })) },
+    { label: 'Layers', list: () => [
+      ...state.layers.map((l) => ({ name: l.name, where: 'Layer', icon: 'folder' as const, run: () => reveal(l.id) })),
+      ...state.holeSets.filter((q) => state.setCount(q.id)).map((q) => ({ name: q.name, where: 'Drill holes', icon: 'holes' as const, run: () => { reveal(setKey(q.id)); state.setHolesShown(true, q.id); } })),
+      ...state.builtModels().map((m) => ({ name: m.name, where: 'Block model', also: m.attrs.map((a) => a.meta.label).join(' '), icon: 'blocks' as const, run: () => { reveal(modelKey(m.id)); state.showModel(m.id); } })),
+      ...state.mapLayers.map((l) => ({ name: l.name, where: 'File', icon: 'lines' as const, run: () => { if (!l.visible) state.updateMapLayer(l.id, { visible: true }); reveal(mapKey(l.id)); state.setTarget({ kind: 'layer', id: l.id }); zoom(); } })),
+    ] },
+    { label: 'Sections', list: () => savedSections().map((q) => ({ name: q.name, where: 'Saved section', also: 'section', icon: 'section' as const, run: () => { openSection(q.id); setView('section'); section.show('section'); } })) },
+    { label: 'Layouts', list: () => (state.project?.layouts ?? []).map((l) => ({ name: l.name, where: 'Page', icon: 'sheet' as const, run: () => layout.show(l.id) })) },
+  ]);
+};
+document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && state.project) { e.preventDefault(); search(); } });
 const header = h('header', { class: 'topbar' },
   h('div', { class: 'brand' }, h('span', { class: 'logo', 'aria-hidden': 'true' }, logoSvg()), h('span', { class: 'brand-name' }, 'Coreline Studio')),
   projectBtn,
   saveBadge(),
   ribbon.tabs,
   h('span', { class: 'spacer' }),
+  h('button', { class: 'search-btn project-only', title: 'Search tools, holes and layers', 'aria-label': 'Search', onclick: () => search() }, icon('search', 16), h('span', { class: 'words' }, 'Search'), h('kbd', null, `${KEY === '⌘' ? '⌘ ' : 'Ctrl '}K`)),
   h('span', { class: 'privacy', title: 'All files are read and processed in this browser. Nothing is uploaded. If you switch on a map background, its provider can see the area you look at. Projects are saved in this browser\'s local storage on this computer.' }, 'Stays on this computer'),
   supportButton(),
   themeButton(),
@@ -311,6 +358,7 @@ const tree = new LayerTree({
   addFiles: (layer) => addData(layer),
   buildModel: (id) => { modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
   modelLook: (p) => three.modelLook(p),
+  section: (id) => { openSection(id); setView(view() === 'map' && !layout.shown ? 'map' : 'section'); if (view() === 'section') section.show('section'); },
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
 });
 const toolBody = h('div', { class: 'tool-scroll' });
@@ -350,8 +398,6 @@ for (const v of VIEWS) {
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Switched on now' });
 tabBar.append(modes);
 let modesDue = 0;
-/** The averages show by themselves the first time there is something to average. Closed once, they stay closed. */
-firstData.show = () => { if (state.averages.open === undefined && !state.tool && !narrow() && !noAverages()) setTool('averages', false); };
 /** Everything that changes the picture, each with a way out. */
 function syncModes() {
   cancelAnimationFrame(modesDue);
@@ -382,6 +428,8 @@ function setView(key: string) {
   if (layout.shown) layout.show(null);
   state.activeView = v.key;
   cursor.set(null);
+  if (v.key !== '3d') three.ruler.stop();
+  if (v.key !== 'section') section.ruler.stop();
   for (const x of VIEWS) x.el.classList.toggle('active', x === v);
   tabBar.querySelectorAll<HTMLElement>('.tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.key === v.key);
@@ -443,6 +491,11 @@ layout.onSpace = (on) => {
   requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
 };
 
+const checkHost: CheckHost = {
+  show: (g, where) => { if (layout.shown || view() !== where) setView(where); setTimeout(() => { if (where === '3d') three.fit(g); else plan.fit(g ?? undefined); }, 60); },
+  rows: (t, id) => { data.showRows(t, id); showData('data'); },
+};
+checkHooks.open = () => { setTool('checks', false); };
 function renderTool() {
   const t = state.tool;
   if (!state.project || !t) { toolBody.replaceChildren(); return; }
@@ -450,7 +503,7 @@ function renderTool() {
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
   if (t === 'averages') { keepFocus(toolBody, () => { const top = toolBody.scrollTop; toolBody.replaceChildren(averagesPanel(renderTool, () => settings('levels'))); toolBody.scrollTop = top; }); return; }
   const top = toolBody.scrollTop;
-  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : h('span'));
+  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : h('span'));
   toolBody.scrollTop = top;
 }
 
@@ -516,7 +569,6 @@ async function loadDemo() {
   const p = await buildDemo();
   await state.save(p);
   state.setProject(p);
-  firstData.show();
   toast('Demo loaded: drill holes and two block models. Tick a model in the Layers list to see it', 'ok');
 }
 
@@ -524,7 +576,7 @@ async function loadDemo() {
 async function renewDemo(old: Project): Promise<Project> {
   const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.qc = old.qc;
+  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.qc = old.qc;
   // Holes the user added stay, with their data.
   p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
   for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
@@ -622,14 +674,14 @@ state.on('project', () => {
   plan.onPlace = null;
   planDefaults();
   renderLegendAll();
-  setTool(state.tool === 'plan' ? null : state.tool, state.tool !== 'averages');
+  setTool(state.tool === 'plan' ? null : state.tool, state.tool !== 'averages' && state.tool !== 'checks');
   ribbon.sync();
 });
 /** Re-render a panel unless the user is typing or picking a colour in it. */
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if ((state.tool === 'query' || state.tool === 'averages') && idle(toolPanel)) renderTool();
+  if (state.tool && ['query', 'averages', 'forecast', 'surveys'].includes(state.tool) && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
@@ -638,8 +690,9 @@ state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
 data.models = { importModel: () => void openBlockImport(), buildModel: () => { setView('map'); setTool('model'); } };
 state.on('section', () => ribbon.sync());
+state.on('undo', () => ribbon.sync());
 state.on('target', () => { if (state.tool === 'query' && followTarget()) renderTool(); ribbon.sync(); });
-state.on('layers', () => { if (state.tool === 'query' && idle(toolPanel)) renderTool(); ribbon.sync(); });
+state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {

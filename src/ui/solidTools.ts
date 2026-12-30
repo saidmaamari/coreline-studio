@@ -10,7 +10,7 @@ import { newId } from '../store/db';
 import { askArea } from './areaDepth';
 import { download, h, modal, toast } from './dom';
 import { menu } from './menu';
-import { keepUndo } from './remove';
+import { keepUndo } from './undo';
 import { openSolids } from './solidImport';
 
 export interface SolidHost { /** `under`: outlines to show while drawing. */ drawOutline(under?: Pt[][]): Promise<Pt[] | null>; /** The user's layer that is selected. */ here(): string | null; /** Bring the 3D view up, on the thing just made. */ show(): void }
@@ -30,9 +30,9 @@ function add(host: SolidHost, made: { name: string; tris: Float64Array; layer: s
     if (m.layer) state.putIn([mapKey(l.id)], m.layer);
     return l;
   });
-  const ids = new Set(list.map((l) => l.id)), what = list.length === 1 ? list[0].name : `${list.length} solids`;
+  const what = list.length === 1 ? list[0].name : `${list.length} solids`;
   state.emit('layers');
-  keepUndo(what, () => { p.mapLayers = state.mapLayers.filter((l) => !ids.has(l.id)); state.setTargets([]); state.emit('layers'); });
+  keepUndo(what);
   state.setTargets(list.map((l) => ({ kind: 'layer', id: l.id })));
   host.show();
   const open = list.some((l) => !closedIn(l).length);

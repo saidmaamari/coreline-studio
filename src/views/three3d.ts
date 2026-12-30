@@ -8,7 +8,9 @@ import { toNumber } from '../core/intervals';
 import { state, type Extent, type Target } from '../state';
 import { cursor } from '../ui/cursor';
 import { icon, type IconName } from '../ui/icons';
+import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
+import type { P3 } from '../core/ruler';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
@@ -78,6 +80,7 @@ export class ThreeView {
   /** Place in the model that the details box belongs to. */
   private infoAt: THREE.Vector3 | null = null;
   private infoEl: HTMLElement;
+  readonly ruler: Ruler;
   private opacity = 0.75;
   private showTopo = true;
   private showBlocks = false;
@@ -86,6 +89,7 @@ export class ThreeView {
   constructor() {
     this.host = h('div', { class: 'three-host' });
     this.infoEl = h('div', { class: 'pick-info hidden' });
+    this.ruler = new Ruler(this.host, () => 'Click two or more points on holes, blocks, solids or the ground. A click near the end of a hole or a corner of a line takes that exact point. Press Enter to finish.', () => { this.needsRender = true; });
     this.cube = viewCube((v) => this.viewPreset(v), (dx, dy) => this.spin(dx, dy));
     state.on('section', () => { if (!state.section) this.clipCorridor = false; });
     const nav = (name: IconName, label: string, what: string, fn: () => void) => tip(h('button', { class: 'nav-btn', onclick: fn }, icon(name, 18)), label, what, 'left');
@@ -99,6 +103,7 @@ export class ThreeView {
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(0.75)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(1.333)))),
       this.valueNote,
+      this.ruler.banner,
       this.infoEl,
       h('div', { class: 'map-legend', id: 'three-legend' }),
       h('div', { class: 'map-legend second', id: 'three-legend2' }),
@@ -154,6 +159,7 @@ export class ThreeView {
       move: (dx, dy, kind, e) => { if (kind === 'turn') { this.pivot ??= this.under(e.clientX - dx, e.clientY - dy); this.spin(dx, dy, 0.006, this.pivot); } else this.slide(dx, dy); },
       end: () => { this.pivot = null; },
       box: (b) => this.boxSelect(b),
+      busy: () => this.ruler.on,
     });
     this.host.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false });
     this.controls.enableDamping = true;
@@ -163,7 +169,7 @@ export class ThreeView {
     new ResizeObserver(() => this.resize()).observe(this.host);
     this.renderer.domElement.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.renderer.domElement.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    this.renderer.domElement.addEventListener('pointermove', (e) => { if (!e.buttons) this.track(e); });
+    this.renderer.domElement.addEventListener('pointermove', (e) => { if (e.buttons) return; this.track(e); const r = this.host.getBoundingClientRect(); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); });
     this.renderer.domElement.addEventListener('pointerleave', () => cursor.set(null));
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
@@ -180,6 +186,7 @@ export class ThreeView {
         this.labels!.render(this.scene, this.camera);
         this.thinNames();
         this.drawValues();
+        this.drawRuler();
       }
     };
     loop();
@@ -1065,7 +1072,38 @@ export class ThreeView {
   private onPointerDown(e: PointerEvent) { this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; }
   private onPointerUp(e: PointerEvent) {
     if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 4) return;
-    this.pick(e);
+    if (this.ruler.on) this.ruler.add(this.measureAt(e.clientX, e.clientY)); else this.pick(e);
+  }
+
+  // ---------- Measuring ----------
+  private drawRuler() {
+    const W = this.host.clientWidth, H = this.host.clientHeight, v = new THREE.Vector3();
+    this.ruler.draw(this.valueCanvas.getContext('2d')!, ([x, y, z]) => { v.set(x - this.origin.x, y - this.origin.y, (z - this.origin.z) * this.exag).project(this.camera); return v.z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H]; });
+  }
+
+  /** What was clicked, in project coordinates: a nearby hole end, sample boundary or line corner if there is one, else the surface, else a point as deep as the middle of the view. */
+  private measureAt(clientX: number, clientY: number): P3 {
+    const ray = this.rayAt(clientX, clientY), kept = (p: THREE.Vector3) => this.clipPlanes.every((q) => q.distanceToPoint(p) >= -0.05);
+    const real = (p: THREE.Vector3): P3 => [p.x + this.origin.x, p.y + this.origin.y, p.z / this.exag + this.origin.z];
+    const solid = [this.tubeMesh, ...this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint), ...this.userGroup.children, this.topo].filter((x): x is THREE.Mesh => !!x && x.visible && (x as THREE.Mesh).isMesh);
+    const hit = ray.intersectObjects(solid, false).find((q) => kept(q.point));
+    const r = this.renderer!.domElement.getBoundingClientRect(), px = clientX - r.left, py = clientY - r.top, v = new THREE.Vector3(), w = new THREE.Vector3(), eye = this.camera.position;
+    let best = 10, spot: P3 | null = null;
+    const consider = (x: number, y: number, z: number) => {
+      v.set(x - this.origin.x, y - this.origin.y, (z - this.origin.z) * this.exag);
+      if (hit && v.distanceTo(eye) > hit.distance * 1.01 + this.radius * 3) return; // behind what was clicked
+      if (!kept(v)) return;
+      w.copy(v).project(this.camera);
+      if (w.z > 1) return;
+      const d = Math.hypot(((w.x + 1) / 2) * r.width - px, ((1 - w.y) / 2) * r.height - py);
+      if (d < best) { best = d; spot = [x, y, z]; }
+    };
+    if (state.holesVisible()) for (const c of state.shownCollars()) { const t = state.paths.get(c.holeId); if (t) for (const i of [0, t.md.length - 1]) consider(t.x[i], t.y[i], t.z[i]); }
+    if (state.showPlanned) for (const p of state.planned) { consider(p.x, p.y, p.z); consider(...plannedToe(p)); }
+    const seg = hit?.object === this.tubeMesh && typeof hit?.faceIndex === 'number' ? this.segs[Math.floor(hit.faceIndex / (this.sides * 2))] : null, path = seg && state.paths.get(seg.holeId);
+    if (seg?.row && path) for (const d of [seg.row.from, seg.row.to]) { const q = positionAt(path, d); consider(q.x, q.y, q.z); }
+    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible) for (let i = 0; i < l.xyz.length; i += 3) { const x = l.xyz[i], y = l.xyz[i + 1], z = l.xyz[i + 2]; consider(x, y, l.draped || !Number.isFinite(z) ? state.topoAt(x, y) : z); }
+    return spot ?? real(hit ? hit.point : this.under(clientX, clientY));
   }
 
   /** No hole under the pointer: try the model, and show the block that was clicked. */
@@ -1157,7 +1195,7 @@ export class ThreeView {
     ctx.fillStyle = paper ? '#ffffff' : cssVar('--bg-3d', '#11161d');
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
-    if (this.values.length) ctx.drawImage(this.valueCanvas, 0, 0, out.width, out.height);
+    if (this.values.length || this.ruler.points.length) ctx.drawImage(this.valueCanvas, 0, 0, out.width, out.height);
     return out;
   }
 }

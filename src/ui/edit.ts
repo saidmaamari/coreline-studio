@@ -8,7 +8,8 @@ import type { Area, MapLayer, PlannedHole } from '../core/types';
 import { state, type ModelEntry, type Target } from '../state';
 import { newId } from '../store/db';
 import { field, h, modal, numInput, toast } from './dom';
-import { describe, isTyping, keepUndo, removeTargets, undoLast } from './remove';
+import { describe, isTyping, removeTargets } from './remove';
+import { keepUndo, undoLast } from './undo';
 
 type Clip = { kind: 'area'; it: Area; from: string | null } | { kind: 'planned'; it: PlannedHole; from: null } | { kind: 'layer'; it: MapLayer; from: string | null } | { kind: 'model'; it: ModelEntry; from: string | null };
 let board: { project: string; items: Clip[] } | null = null;
@@ -68,12 +69,7 @@ function put(items: Clip[], into: string | null | undefined, word: string) {
   for (const k of keys) if (k.layer) state.putIn([k.key], k.layer);
   if (made.some((t) => t.kind === 'planned')) state.showPlanned = true;
   refresh();
-  const ids = new Set(made.map((t) => ('id' in t ? t.id : '')));
-  keepUndo(`${describe(made)} ${word}`, () => {
-    p.areas = state.areas.filter((a) => !ids.has(a.id)); p.planned = state.planned.filter((q) => !ids.has(q.id)); p.mapLayers = state.mapLayers.filter((l) => !ids.has(l.id)); state.models = state.models.filter((m) => !ids.has(m.id));
-    if (state.activeModelId && ids.has(state.activeModelId)) state.activeModelId = state.models[0]?.id ?? null;
-    state.setTargets([]); refresh();
-  });
+  keepUndo(`${describe(made)} ${word}`);
   state.setTargets(made);
   const can = made.some((t) => t.kind !== 'model');
   toast(`${describe(made)} ${word}${can ? ', in the same place' : ''}`, 'ok', 7000, can ? { label: 'Move it', run: () => void openMove() } : undefined);
@@ -111,8 +107,8 @@ export const cannotMove = (): string | null => nothingChosen() ?? (chosen().some
 export const onMap: { pickMove: () => Promise<Pt[] | null> } = { pickMove: () => Promise.resolve(null) };
 
 function apply(list: Target[], s: Shift) {
-  const p = state.project!, back: (() => void)[] = [], r = (v: number) => Math.round(v * 1000) / 1000;
-  const set = <T extends object>(o: T, v: Partial<T>) => { const was = Object.fromEntries(Object.keys(v).map((k) => [k, o[k as keyof T]])); Object.assign(o, v); back.push(() => Object.assign(o, was)); };
+  const p = state.project!, r = (v: number) => Math.round(v * 1000) / 1000;
+  const set = <T extends object>(o: T, v: Partial<T>) => { Object.assign(o, v); };
   for (const t of list) {
     if (t.kind === 'area') { const a = p.areas?.find((q) => q.id === t.id); if (a) set(a, { outline: a.outline.map(([x, y]) => { const q = shifted(s, x, y); return [r(q[0]), r(q[1])]; }), lo: a.lo === undefined ? undefined : r(a.lo + s.dz), hi: a.hi === undefined ? undefined : r(a.hi + s.dz) }); }
     if (t.kind === 'planned') { const q = p.planned?.find((x) => x.id === t.id); if (q) { const [x, y] = shifted(s, q.x, q.y); set(q, { x: r(x), y: r(y), z: r(q.z + s.dz), azimuth: r((((q.azimuth + s.turn) % 360) + 360) % 360) }); } }
@@ -123,9 +119,8 @@ function apply(list: Target[], s: Shift) {
       if (l?.kind === 'dem') set(l, { ox: l.ox + s.dx, oy: l.oy + s.dy, ...(s.dz ? { z: l.z.map((v) => v + s.dz), zmin: l.zmin + s.dz, zmax: l.zmax + s.dz } : {}) });
     }
   }
-  const redraw = () => { state.emit('mine'); state.emit('layers'); state.emit('target'); };
-  redraw();
-  keepUndo(`Move ${describe(list)}`, () => { [...back].reverse().forEach((f) => f()); redraw(); });
+  for (const e of ['mine', 'layers', 'target'] as const) state.emit(e);
+  keepUndo(`Move ${describe(list)}`);
   toast(`Moved ${describe(list)}`, 'ok', 5000, { label: 'Undo', run: undoLast });
 }
 

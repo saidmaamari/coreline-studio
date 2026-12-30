@@ -14,6 +14,8 @@ export interface Tool {
   more?: boolean;
   /** Drawn as one line with its name beside it; up to three of these share a column. */
   small?: boolean;
+  /** Other words people may type to find it. */
+  also?: string;
 }
 export interface Tab { id: string; label: string; groups: { label: string; tools: Tool[] }[] }
 
@@ -30,6 +32,15 @@ export class Ribbon {
   }
 
   get current(): string { return this.cur; }
+
+  /** Every tool once, with the tab it is in. */
+  get all(): { tab: Tab; tool: Tool }[] { return this.list.flatMap((tab) => tab.groups.flatMap((g) => g.tools.map((tool) => ({ tab, tool })))); }
+  /** Open the tab a tool is in and press its button, so the user also sees where it lives. */
+  use(tab: Tab, tool: Tool) {
+    this.open(tab.id);
+    const b = this.live.find((q) => q.t.id === tool.id)?.b;
+    if (b) { b.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); tool.run(b); }
+  }
 
   open(id: string) {
     this.cur = id;

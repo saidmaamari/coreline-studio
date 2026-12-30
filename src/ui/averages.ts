@@ -8,9 +8,6 @@ import { state, type ModelEntry } from '../state';
 import { download, field, h, select } from './dom';
 import { icon } from './icons';
 
-/** Called when a project gets its first samples or blocks. Set by the shell. */
-export const firstData = { show: () => {} };
-
 /** Columns shown before the user chooses. */
 const START = { numeric: 6, text: 3 };
 /** Text with more different values than this is a comment or a sample number, not a material. */
