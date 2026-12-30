@@ -1,4 +1,4 @@
-// Data > Block model: what one model holds at the level in the bar below.
+// Modelling > Volumes: what one model holds at the level in the bar below.
 import { classesOf, int, meanGrade, r2, type Classes } from '../measure';
 import { tallyInside, tallyLevels, type Counted } from '../core/blockReport';
 import { areaRange, benchesFor, mergeTotals, type ClassTotal, type Pt, type Range } from '../core/mine';

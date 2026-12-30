@@ -95,7 +95,7 @@ export function surfacePanel(host: ShapeHost): HTMLElement {
   const rows = list.map((l) => tick(l.id, l.name, `${int(l.kinds.reduce((n, k) => n + (k === 2 ? 0 : 1), 0))} lines`));
   if (state.project?.collars.length) rows.push(tick('collars', 'Collars of the drill holes', `${int(state.shownCollars().length)} points`));
   for (const f of make.files) rows.push(tick(f.id, f.name, `${int(pointsIn(f).length / 3)} points`, h('button', { class: 'icon-btn', title: 'Remove', 'aria-label': `Remove ${f.name}`, onclick: () => { make.files = make.files.filter((q) => q !== f); make.on.delete(f.id); host.again(); } }, icon('trash', 14))));
-  el.append(h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, 'Made from'), rows.length ? h('div', { class: 'pick-list' }, ...rows) : h('div', { class: 'hint' }, 'No lines yet. Add a point file here, open a .dxf or .duf, or draw lines (Geology tab).'),
+  el.append(h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, 'Made from'), rows.length ? h('div', { class: 'pick-list' }, ...rows) : h('div', { class: 'hint' }, 'No lines yet. Add a point file here, open a .dxf or .duf, or draw lines (Modelling tab).'),
     h('button', { class: 'btn', onclick: async () => {
       const files = await pickFiles('.csv,.txt,.xyz,.asc,.pts,.xlsx', true), p = state.project;
       for (const f of files) {
@@ -233,6 +233,6 @@ export function joinPanel(host: ShapeHost): HTMLElement {
       const l = solidLayer(newId(), freeName(both.name.trim() || free), now.tris, nextColour(), `Made from ${a.name} and ${b.name}`);
       both.name = ''; both.first = a.id; both.second = b.id;
       keepShape(host, l, `${l.name} made, ${int(now.volume)} m³. The solids it was made from are still there.`);
-    } }, 'Make the solid'), h('div', { class: 'hint' }, 'For tonnes and grade of the new solid, use Volume (Solids tab).'));
+    } }, 'Make the solid'), h('div', { class: 'hint' }, 'For tonnes and grade of the new solid, use Query (General tab).'));
   return el;
 }

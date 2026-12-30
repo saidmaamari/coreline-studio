@@ -24,7 +24,10 @@ import { tip } from '../ui/tip';
 import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { HolePath, Intercept, IntervalRow } from '../core/types';
-import { state, type ModelEntry } from '../state';
+import { state, type ModelEntry, type Target } from '../state';
+import type { Looks } from '../core/savedView';
+import type { Spot } from '../ui/viewMenu';
+import { blockColour, gradeAt } from './blockDraw';
 import { download, h, numInput, select } from '../ui/dom';
 import { modelLegend, renderLegend } from '../ui/legend';
 import { niceStep } from './three3d';
@@ -94,7 +97,13 @@ export class SectionView {
     this.renderControls();
   }
 
-  activate() { this.resize(); }
+  activate() {
+    this.resize();
+    const w = this.wanted;
+    if (!w || !this.W || (this.mode === 'level') !== w.level) return;
+    this.wanted = undefined;
+    this.scale = Math.min(this.W / w.w, this.H / w.h); this.u0 = w.u; this.v0 = w.v; this.draw();
+  }
 
   /** Show a hole that was picked in another view: a section that misses it moves sideways until it passes through. */
   reveal(holeId: string) {
@@ -156,6 +165,12 @@ export class SectionView {
   }
 
   fit() { this.fittedKey = ''; this.fitIfNeeded(true); this.draw(); }
+
+  /** What is on screen: the middle, and how many metres fit across and up. */
+  get look(): NonNullable<Looks['section']> | undefined { return this.W ? { level: this.mode === 'level', u: this.u0, v: this.v0, w: this.W / this.scale, h: this.H / this.scale } : undefined; }
+  private wanted: Looks['section'];
+  /** Show this the next time the view is drawn. */
+  aim(q: NonNullable<Looks['section']>) { this.wanted = q; }
 
   /** Switch between the cross-section and the level plan. */
   show(mode: Mode) { if (this.mode === mode) return; this.ruler.stop(); this.mode = mode; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); }
@@ -724,6 +739,7 @@ export class SectionView {
   private bindPanZoom() {
     bindPointer(this.canvas, {
       busy: () => this.ruler.on || pen.on,
+      menu: (e) => { const p = this.measurable ? this.groundAt(e) : null; if (p) this.onMenu({ x: e.clientX, y: e.clientY, hit: this.under(e, p), p }); },
       move: (dx, dy) => { this.u0 -= dx / this.scale; this.v0 += dy / this.scale; this.draw(); },
       box: (b) => {
         const by = new Map<string, [number, number][][]>();
@@ -801,6 +817,15 @@ export class SectionView {
       for (let i = 0; i < l.xyz.length / 3; i++) if (i !== own && Number.isFinite(l.xyz[i * 3 + 2])) consider([l.xyz[i * 3], l.xyz[i * 3 + 1], l.xyz[i * 3 + 2]]);
     }
     return out;
+  }
+
+  /** Set by the shell: a right-click that did not move. */
+  onMenu: (s: Spot) => void = () => {};
+  private under(e: MouseEvent, [x, y, z]: P3): Target | null {
+    const hole = this.hitTest(e);
+    if (hole) return { kind: 'hole', id: hole.holeId };
+    if (this.showModel) for (const m of [...state.shownModels].reverse()) { const colour = blockColour(drawn(m)); if (gradeAt(drawn(m), x, y, z, (v) => colour(v) !== null) !== null) return { kind: 'model', id: m.id }; }
+    return null;
   }
 
   private hitTest(e: MouseEvent): DrawnInterval | null {

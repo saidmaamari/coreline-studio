@@ -391,6 +391,8 @@ export interface Project {
   months?: import('./months').Months;
   /** Sections the user saved, by name. */
   sections?: SavedSection[];
+  /** Views the user saved, by name. */
+  views?: import('./savedView').SavedView[];
   pit?: PitPlan;
   schedule?: SchedulePlan;
   /** Last view settings, restored when the project opens. */

@@ -1,6 +1,8 @@
 // A project file can come from anyone, so nothing in it is trusted: what does not fit is repaired or left out.
 // Everything the app draws as HTML or CSS from a project relies on the colours and pictures being checked here.
 import { RAMP_NAMES } from '../core/color';
+import type { BlockFilter } from '../core/blockFilter';
+import { readView } from '../core/savedView';
 import { toNumber } from '../core/intervals';
 import type { CellValue, Project } from '../core/types';
 
@@ -110,11 +112,13 @@ function modelColumn(a: Obj): boolean {
   return true;
 }
 
+const blockFilters = (v: unknown): BlockFilter[] => objs(v).filter((f) => text(f.field)).map((f) => ({ field: text(f.field), ...(isNum(f.min) ? { min: f.min } : {}), ...(isNum(f.max) ? { max: f.max } : {}), ...(Array.isArray(f.codes) ? { codes: texts(f.codes) } : {}) }));
+
 function model(m: Obj): boolean {
   m.name = text(m.name, 'Model');
   m.summary = text(m.summary);
   if (m.note !== undefined) m.note = text(m.note);
-  if (m.filters !== undefined) m.filters = objs(m.filters).filter((f) => text(f.field)).map((f) => ({ field: text(f.field), ...(isNum(f.min) ? { min: f.min } : {}), ...(isNum(f.max) ? { max: f.max } : {}), ...(Array.isArray(f.codes) ? { codes: texts(f.codes) } : {}) }));
+  if (m.filters !== undefined) m.filters = blockFilters(m.filters);
   if (Array.isArray(m.attrs) && m.attrs.length) {
     if ((m.result || m.meta) && !modelColumn(m)) { m.result = null; m.meta = null; }
     m.attrs = objs(m.attrs).filter(modelColumn);
@@ -203,6 +207,7 @@ export function sanitiseProject(raw: unknown): Project {
     p.sections = objs(p.sections).filter((s) => text(s.id) && [s.cx, s.cy, s.azimuth, s.halfLength, s.halfWidth].every(isNum) && (s.halfLength as number) > 0 && (s.halfWidth as number) > 0);
     for (const s of p.sections as Obj[]) { s.id = text(s.id); s.name = text(s.name, 'Section'); if (s.series !== undefined) s.series = text(s.series) || undefined; }
   }
+  if (p.views !== undefined) p.views = objs(p.views).flatMap((v) => readView(v, (f) => (f === undefined ? undefined : blockFilters(f))) ?? []);
   if (p.layouts !== undefined) {
     p.layouts = objs(p.layouts);
     for (const l of p.layouts as Obj[]) {

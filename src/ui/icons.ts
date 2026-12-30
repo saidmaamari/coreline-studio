@@ -79,6 +79,7 @@ const P = {
   image: `<path class="f1 o" d="M2.5 5h27v22h-27z"/><g clip-path="url(#ic-im)"><path class="ga" d="M5 7.5h22v17H5z"/>${land(24)}</g><path class="o" d="M5 7.5h22v17H5z"/>`,
   camera: '<path class="gb o" d="M2.5 10h6l2.5-4h10l2.5 4h6v16.5h-27z"/><path class="f2" d="M3 10.5h26v3H3z"/><circle class="f1 o" cx="16" cy="18" r="7"/><circle class="gd o" cx="16" cy="18" r="5"/><path class="hl" d="M12.5 17a4 4 0 0 1 4-3.3v1.3a2.7 2.7 0 0 0-2.7 2z"/><path class="f1" d="M25 11.3h2.5v1.5H25z"/>',
   // View
+  views: '<path class="f1 o" d="M2.5 6.5h27v20h-27z"/><path class="f3" d="M4.5 8.5h23v9h-23z"/><path class="f5" d="M4.5 24.5v-7l7-5 6 5 4-2.5 6 4v5.5z"/><path class="gd o" d="M19.5 3.5h7v13l-3.5-3-3.5 3z"/>',
   fit: `${box(16, 24, 9, 9, 8)}<path class="s bold" d="M3 9V3h6M29 9V3h-6M3 23v6h6M29 23v6h-6"/>`,
   iso: box(16, 30, 15, 15, 14.5),
   top: box(16, 30, 15, 15, 14.5, 'f6 o', 'f1 o', 'f2 o'),

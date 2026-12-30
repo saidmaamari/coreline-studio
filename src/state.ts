@@ -286,7 +286,7 @@ class AppState {
   get untouched(): boolean {
     const p = this.project;
     if (!this.blank || !p) return false;
-    return this.blank = p.name === BLANK_NAME && !p.crs && !p.settings && !p.benching && !p.structures && !p.qc && !this.models.length && [p.collars, p.surveys, p.tables, p.layers, p.holeSets, p.mapLayers, p.areas, p.planned, p.layouts, p.sections].every((l) => !l?.length);
+    return this.blank = p.name === BLANK_NAME && !p.crs && !p.settings && !p.benching && !p.structures && !p.qc && !p.pit && !p.schedule && !this.models.length && [p.collars, p.surveys, p.tables, p.layers, p.holeSets, p.mapLayers, p.areas, p.planned, p.layouts, p.sections, p.views, p.blasts, p.photos, p.months?.list].every((l) => !l?.length);
   }
 
   /** Choose what drill holes show while a model is on screen. 'other' needs a field that differs from the model's. */
@@ -372,6 +372,8 @@ class AppState {
   setInArea(id: string | null) { this.inArea = id; this.touch(); this.emit('scope'); }
 
   get planned(): PlannedHole[] { return this.project?.planned ?? []; }
+  /** Planned holes that are not part of a blast pattern. Patterns have their own tool and files. */
+  get drillPlan(): PlannedHole[] { return this.planned.filter((q) => !q.blast); }
 
   setBenching(b: Benching) {
     if (!this.project) return;

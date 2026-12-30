@@ -15,7 +15,7 @@ export interface Step {
 export interface Lesson { id: string; title: string; about: string; minutes: number; steps: Step[] }
 
 const view = (k: string) => () => !!document.querySelector(`.tab.active[data-key="${k}"]`);
-const page = (name: string) => () => view('data')() && [...document.querySelectorAll('.data-sections .active')].some((b) => b.textContent === name);
+const page = (name: string) => () => view('data')() && document.querySelector('.data-sections .page-name')?.textContent === name;
 const tool = (id: string) => `[data-tool="${id}"]`;
 const VIEW = (k: string) => `.tab[data-key="${k}"]`;
 
@@ -29,21 +29,21 @@ export const LESSONS: Lesson[] = [
     { text: 'The section shows the holes near your line, with the model behind them. Colours mean the same in every view: the legend is in the corner. That is the whole idea: one set of data, seen from every side.', at: '.section-view' },
   ] },
   { id: 'results', title: 'Read drill results', about: 'The log of a hole, intercepts, true width and statistics.', minutes: 4, steps: [
-    { text: 'Open the hole log. It draws everything known about one hole, down its length.', at: VIEW('log'), done: view('log') },
+    { text: 'Open the hole log. It draws everything known about one hole, down its length.', tab: 'holes', at: tool('log'), done: view('log') },
     { text: 'Choose a hole here, for example MZD035.', at: '.log-view select', done: () => !!state.selectedHole },
     { text: 'Save or print makes a page like this for one hole, or for all of them. Close the window to go on.', at: '.log-view .view-toolbar' },
-    { text: 'Open Intercepts. An intercept is a run of samples above a cut-off, such as 48 m at 2.6 % copper.', tab: 'geology', at: tool('data-intercepts'), done: page('Intercepts') },
+    { text: 'Open Intercepts. An intercept is a run of samples above a cut-off, such as 48 m at 2.6 % copper.', tab: 'holes', at: tool('data-intercepts'), done: page('Intercepts') },
     { text: 'A hole that cuts a body at an angle makes it look thicker than it is. Choose "The best intercept of each hole" under Take it from. The app finds how the body lies, and shows the true width.', at: '[aria-label="Take the direction from"]', done: () => !!state.orePlane },
-    { text: 'Open Statistics. It shows which rock carries the grade, and how the values are spread.', tab: 'geology', at: tool('data-analysis'), done: page('Statistics') },
+    { text: 'Open Statistics. It shows which rock carries the grade, and how the values are spread.', tab: 'holes', at: tool('data-analysis'), done: page('Statistics') },
     { text: 'Scroll down to the probability plot and click a point. It takes you to that sample in 3D.', at: '.chart-grid', done: view('3d') },
   ] },
   { id: 'model', title: 'Build a block model', about: 'From drill holes to blocks, and how to check them.', minutes: 5, steps: [
-    { text: 'Open Build model. It estimates grade and rock between the holes.', tab: 'geology', at: tool('build'), done: () => state.tool === 'model' },
+    { text: 'Open Build model. It estimates grade and rock between the holes.', tab: 'modelling', at: tool('build'), done: () => state.tool === 'model' },
     { text: 'Tick Cu_pct under Data to model, and choose Exploration holes under Holes used. Leave the rest as it is.', at: '.model-panel' },
     { text: 'Press Build model. It runs on your computer and takes a few seconds.', at: '.model-panel .btn.primary', done: () => state.models.some((m) => !!m.result && !m.imported && !m.id.startsWith('demo-')) },
-    { text: 'Before you trust a model, compare it with its samples. Open Check model.', tab: 'geology', at: tool('data-check'), done: page('Model check') },
+    { text: 'Before you trust a model, compare it with its samples. Open Check model.', tab: 'modelling', at: tool('data-check'), done: page('Check model') },
     { text: 'The two lines should run close together. Where they part, the model says something its samples do not.', at: '.data-body' },
-    { text: 'Open Methods. It writes down every setting behind the model on one page, so that anyone can see how it was made and do it again.', tab: 'geology', at: tool('data-methods'), done: page('Methods') },
+    { text: 'Open Methods. It writes down every setting behind the model on one page, so that anyone can see how it was made and do it again.', tab: 'modelling', at: tool('data-methods'), done: page('Methods') },
   ] },
   { id: 'sheet', title: 'Make a map to print', about: 'A page with a map, a legend and a scale.', minutes: 2, steps: [
     { text: 'Choose New layout, then the first choice in the menu.', tab: 'layout', at: tool('lay-new'), done: () => !!document.querySelector('.layout-view:not(.hidden)') && !!state.project?.layouts?.length },
@@ -51,7 +51,7 @@ export const LESSONS: Lesson[] = [
     { text: 'Save the page as a PDF. It comes out at true size, so a ruler can be used on it.', tab: 'layout', at: tool('pdf') },
   ] },
   { id: 'data', title: 'Bring in your own data', about: 'What each file needs, and what you will see.', minutes: 2, steps: [
-    { text: 'Open Add data.', tab: 'project', at: tool('table'), done: () => !!document.querySelector('.import-guide') },
+    { text: 'Open Add data.', tab: 'data', at: tool('table'), done: () => !!document.querySelector('.import-guide') },
     { text: 'The table says what each kind of file needs. For drill holes, one file with a hole name, Easting and Northing is enough to start. Your columns can have other names.', at: '.import-guide' },
     { text: 'Choose a file, or download the example files at the bottom of that table and try with those. Before anything is added, the window says what you will see and what is missing. Files are read on this computer and are not sent anywhere.', at: '.dropzone' },
   ] },

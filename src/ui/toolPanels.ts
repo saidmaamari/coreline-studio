@@ -2,7 +2,7 @@
 import { holeName, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
 import { plannedCsv } from '../io/mineExport';
-import { removeTarget } from './remove';
+import { removeTarget, removeTargets } from './remove';
 import { keepUndo } from './undo';
 import { state } from '../state';
 import { newId } from '../store/db';
@@ -52,14 +52,14 @@ export async function fillArea(host: ToolHost) {
 }
 
 export function exportPlanned() {
-  if (!state.planned.length) { toast('No planned holes yet', 'info'); return; }
-  const f = plannedCsv(state.planned, plan.dipDown);
+  if (!state.drillPlan.length) { toast('No planned holes yet', 'info'); return; }
+  const f = plannedCsv(state.drillPlan, plan.dipDown);
   download('planned_collar.csv', f.collar);
   setTimeout(() => download('planned_survey.csv', f.survey), 300);
 }
 
 export function planPanel(host: ToolHost): HTMLElement {
-  const list = state.planned, sel = list.find((p) => p.id === state.selectedPlanned) ?? null;
+  const list = state.drillPlan, sel = state.planned.find((p) => p.id === state.selectedPlanned) ?? null;
   // The form edits the selected hole; with none selected it sets what the next hole will be.
   const v = <K extends 'depth' | 'dip' | 'azimuth' | 'type' | 'color'>(k: K): PlannedHole[K] => (sel ? sel[k] : plan[k]) as PlannedHole[K];
   const set = <K extends 'depth' | 'dip' | 'azimuth' | 'type' | 'color'>(k: K, x: PlannedHole[K]) => { if (sel) { sel[k] = x; state.emit('mine'); } else (plan as unknown as PlannedHole)[k] = x; };
@@ -93,7 +93,7 @@ export function planPanel(host: ToolHost): HTMLElement {
     h('div', { class: 'facts' }, h('span', null, 'Holes planned'), h('b', null, String(list.length)), h('span', null, 'Total metres'), h('b', null, `${fmt(total, 1)} m`)),
     field('Dip in the exported files', select([{ value: 'negative', label: 'Down is negative (-90)' }, { value: 'positive', label: 'Down is positive (90)' }], plan.dipDown, (x) => { plan.dipDown = x as 'negative' | 'positive'; })),
     h('button', { class: 'btn primary', disabled: !list.length, onclick: exportPlanned }, 'Export collar and survey CSV'),
-    list.length ? h('button', { class: 'btn link', onclick: () => removeTarget({ kind: 'allPlanned' }) }, 'Remove all planned holes') : null,
+    list.length ? h('button', { class: 'btn link', onclick: () => removeTargets(list.map((q) => ({ kind: 'planned', id: q.id }))) }, 'Remove all planned holes') : null,
   );
   return el;
 }

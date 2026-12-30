@@ -9,7 +9,7 @@ import { clearOffers } from './remove';
 let history: History | null = null, of: object | null = null, due = 0, first = 0, held = false, busy = false;
 const now = () => snap(state.project!, state.models, state.section);
 
-const NAMES: Partial<Record<Part, string>> = { photos: 'Core photos', name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Outlines', planned: 'Planned holes', blasts: 'Blast patterns', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', months: 'Reconciliation', grid: 'Mine grid', pit: 'Best pit limit', schedule: 'Schedule', models: 'Block models', section: 'Section' };
+const NAMES: Partial<Record<Part, string>> = { photos: 'Core photos', name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Outlines', planned: 'Planned holes', blasts: 'Blast patterns', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', views: 'Saved views', months: 'Reconciliation', grid: 'Mine grid', pit: 'Best pit limit', schedule: 'Schedule', models: 'Block models', section: 'Section' };
 /** What changed, in a word. Colours come along with almost everything, so they are named only when they changed alone. */
 const nameOf = (p: Part[]) => { const l = p.filter((k) => k !== 'style'), n = [...new Set((l.length ? l : p).map((k) => NAMES[k] ?? k))]; return `Change to ${n.slice(0, 2).join(' and ').toLowerCase()}`; };
 
@@ -46,7 +46,7 @@ function go(s: Step, to: Step['before'], word: string, other: { label: string; r
   const gone = (t: (typeof state.targets)[number]) => (t.kind === 'hole' ? !state.project!.collars.some((c) => c.holeId === t.id) : t.kind === 'planned' ? !state.planned.some((q) => q.id === t.id) : t.kind === 'layer' ? !state.mapLayers.some((q) => q.id === t.id) : t.kind === 'model' ? !state.models.some((q) => q.id === t.id) : t.kind === 'section' ? !state.section : false);
   if (state.targets.some(gone)) state.setTargets(state.targets.filter((t) => !gone(t)));
   if (is(...DATA)) state.dataChanged();
-  for (const [e, k] of [['style', ['style', 'models']], ['layers', ['mapLayers', 'style']], ['model', ['models', 'style']], ['arrange', ['layers', 'holeSets', 'names', 'mapLayers', 'models']], ['structures', ['structures', 'style']], ['section', ['section', 'sections']], ['level', ['benching']], ['photos', ['photos']], ['mine', ['planned', 'blasts', 'areas', 'settings', 'benching', 'months', 'pit', 'schedule']]] as [Parameters<typeof state.emit>[0], Part[]][]) if (is(...k)) state.emit(e);
+  for (const [e, k] of [['style', ['style', 'models']], ['layers', ['mapLayers', 'style']], ['model', ['models', 'style']], ['arrange', ['layers', 'holeSets', 'names', 'mapLayers', 'models', 'views']], ['structures', ['structures', 'style']], ['section', ['section', 'sections']], ['level', ['benching']], ['photos', ['photos']], ['mine', ['planned', 'blasts', 'areas', 'settings', 'benching', 'months', 'pit', 'schedule']]] as [Parameters<typeof state.emit>[0], Part[]][]) if (is(...k)) state.emit(e);
   state.touch();
   clearTimeout(due); due = 0;
   history!.last = now(); // what restoring set up along the way is no step

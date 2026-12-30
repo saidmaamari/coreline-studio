@@ -1,4 +1,4 @@
-// Data > Reconciliation: the reserve model against grade control against the plant, month by month.
+// Grade control > Reconciliation: the reserve model against grade control against the plant, month by month.
 import { digStats, sumDig, type DigStats } from '../core/digBlocks';
 import { between, type Surface } from '../core/betweenSurfaces';
 import { benchesFor } from '../core/mine';
@@ -82,7 +82,7 @@ const volume = (m: ModelEntry) => { const g = m.attrs[0].result.grid; return g.d
 function fill(m: Month, put: (p: Partial<Month>) => void) {
   const models = digModels(), blocks = digAreas(), grounds = surfaces(), now = all();
   if (!models.length) { toast('Open or build a block model with grades first', 'info'); return; }
-  if (!blocks.length && grounds.length < 2) { toast('Outline the ground first with Dig blocks (Mine tab), or add two surveys of it', 'info', 6000); return; }
+  if (!blocks.length && grounds.length < 2) { toast('Outline the ground first with Dig blocks (Grade control tab), or add two surveys of it', 'info', 6000); return; }
   // At first the model with the largest blocks stands for the reserve, the one with the smallest for grade control.
   const bySize = [...models].sort((a, b) => volume(b) - volume(a)), has = (id?: string) => id === '' || models.some((q) => q.id === id);
   if (!has(last.reserve)) { last.reserve = bySize[0].id; last.reserveField = undefined; } if (!has(last.control)) { last.control = bySize.length > 1 ? bySize[bySize.length - 1].id : ''; last.controlField = undefined; }
