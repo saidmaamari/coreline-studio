@@ -18,6 +18,11 @@ export function digSetup(): DigSetup {
   if (!base || !a) return { base: null, m: null, unit: '', label: '', from: 0, density: typed };
   return { base, m: through(base, a.meta.field), unit: a.meta.unit, label: a.meta.label, from: s?.digFrom !== undefined && s.digField === a.meta.field ? s.digFrom : state.materials(a.meta.field).breaks[0], density: own(base) ? 'model' : typed };
 }
+/** One column of a model as the thing to count on. Ore starts where the poorest material of that column ends, or at `from`. */
+export function setupOf(base: ModelEntry, ref?: string, from?: number): DigSetup {
+  const typed = state.project?.settings?.density, cols = base.attrs.filter((a) => a.kind === 'grade'), a = cols.find((q) => q.meta.field === ref) ?? cols.find((q) => q.meta.field === base.meta?.field) ?? cols[0];
+  return { base, m: through(base, a.meta.field), unit: a.meta.unit, label: a.meta.label, from: from ?? state.materials(a.meta.field).breaks[0], density: own(base) ? 'model' : typed && typed > 0 ? typed : null };
+}
 const dense = new WeakMap<Float32Array, boolean>();
 const own = (m: ModelEntry): boolean => { if (!m.density) return false; let v = dense.get(m.density); if (v === undefined) dense.set(m.density, (v = m.density.some((d) => d > 0))); return v; };
 

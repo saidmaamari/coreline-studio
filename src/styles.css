@@ -1114,3 +1114,15 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
   .views.split .map-banner.pen { display: none; }
   body:has(.views.split) .draw-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-s); font-weight: 600; }
 }
+
+/* ---------- Reconciliation, month by month ---------- */
+.months h3 { margin: 4px 0 0; font-size: 14px; }
+.months table.grid thead th.span { text-align: center; border-left: 1px solid var(--line); }
+.months-in input[type=number] { width: 100%; min-width: 84px; text-align: right; }
+.months-in input[type=month] { min-width: 150px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-s); }
+.months-in .row-actions { display: flex; align-items: center; gap: 4px; }
+.months-in tbody th .hint { font-weight: 400; max-width: 220px; white-space: normal; }
+.months-out td.good { color: var(--ok); } .months-out td.fair { color: var(--warn-text); } .months-out td.bad { color: var(--danger-text); }
+.month-blocks { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px; margin-top: 4px; }
+.month-level { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 0 0 24px; }
+.month-blocks .inline { gap: 6px; }
