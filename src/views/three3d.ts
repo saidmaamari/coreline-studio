@@ -8,10 +8,15 @@ import { toNumber } from '../core/intervals';
 import { state, type Extent, type Target } from '../state';
 import { cursor } from '../ui/cursor';
 import { icon, type IconName } from '../ui/icons';
+import { pen } from '../ui/pen';
 import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
 import type { P3 } from '../core/ruler';
-import { bindPointer, boxTakes, type Box } from '../ui/move';
+import { bindPointer, boxTakes, moveKey, type Box } from '../ui/move';
+import { isDrawn } from '../core/drawn';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
 import type { ValuePart } from '../core/values';
@@ -104,6 +109,8 @@ export class ThreeView {
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(1.333)))),
       this.valueNote,
       this.ruler.banner,
+      cursor.twin('3d', (p) => (this.controls && p.z !== null ? this.pixels([p.x, p.y, p.z]) : null)),
+      pen.attach(this.host, () => { this.needsRender = true; }),
       this.infoEl,
       h('div', { class: 'map-legend', id: 'three-legend' }),
       h('div', { class: 'map-legend second', id: 'three-legend2' }),
@@ -159,7 +166,7 @@ export class ThreeView {
       move: (dx, dy, kind, e) => { if (kind === 'turn') { this.pivot ??= this.under(e.clientX - dx, e.clientY - dy); this.spin(dx, dy, 0.006, this.pivot); } else this.slide(dx, dy); },
       end: () => { this.pivot = null; },
       box: (b) => this.boxSelect(b),
-      busy: () => this.ruler.on,
+      busy: () => this.ruler.on || pen.on,
     });
     this.host.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false });
     this.controls.enableDamping = true;
@@ -169,8 +176,16 @@ export class ThreeView {
     new ResizeObserver(() => this.resize()).observe(this.host);
     this.renderer.domElement.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.renderer.domElement.addEventListener('pointerup', (e) => this.onPointerUp(e));
-    this.renderer.domElement.addEventListener('pointermove', (e) => { if (e.buttons) return; this.track(e); const r = this.host.getBoundingClientRect(); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); });
-    this.renderer.domElement.addEventListener('pointerleave', () => cursor.set(null));
+    this.renderer.domElement.addEventListener('pointermove', (e) => {
+      if (pen.dragging) { pen.drag(this.measureAt(e.clientX, e.clientY, pen.snap)); return; }
+      if (e.buttons) return;
+      this.track(e);
+      const r = this.host.getBoundingClientRect(), px: [number, number] = [e.clientX - r.left, e.clientY - r.top];
+      this.ruler.follow(...px);
+      if (pen.on) { const q = pen.drawing && pen.snap ? this.near(e.clientX, e.clientY) : null; pen.follow(this.host, (q && this.pixels(q)) ?? px, !!q); }
+    });
+    this.renderer.domElement.addEventListener('pointerleave', () => { cursor.set(null); pen.leave(); });
+    for (const k of ['pointerup', 'pointercancel'] as const) this.renderer.domElement.addEventListener(k, () => { if (pen.dragging) pen.drop(); });
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
       if (!this.el.isConnected || this.el.offsetParent === null) return;
@@ -412,6 +427,9 @@ export class ThreeView {
   }
 
   /** Move the 3D camera so the selected hole is in the centre (keeps zoom and angle). */
+  /** Bring the selected hole to the middle, only when it is out of view. */
+  reveal(holeId: string) { const t = state.paths.get(holeId), k = t ? t.md.length >> 1 : 0, q = t && this.controls ? this.pixels([t.x[k], t.y[k], t.z[k]]) : null; if (t && (!q || q[0] < 0 || q[1] < 0 || q[0] > this.host.clientWidth || q[1] > this.host.clientHeight)) this.focusSelected(); }
+
   private focusSelected() {
     if (!this.controls) return;
     const path = state.selectedHole ? state.paths.get(state.selectedHole) : undefined;
@@ -767,7 +785,14 @@ export class ThreeView {
         lineCol.push(c.r, c.g, c.b, c.r, c.g, c.b);
       }
     }
-    if (linePos.length) {
+    if (linePos.length && isDrawn(l)) { // the user's own lines are thick enough to see from afar
+      const g = new LineSegmentsGeometry().setPositions(linePos).setColors(lineCol);
+      const m = new LineMaterial({ vertexColors: true, linewidth: 3, transparent: true, opacity: l.opacity });
+      m.clippingPlanes = this.clipPlanes; m.clipping = true;
+      const ls = new LineSegments2(g, m);
+      ls.renderOrder = 6; ls.raycast = () => {};
+      out.push(ls);
+    } else if (linePos.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(lineCol, 3));
@@ -1065,24 +1090,39 @@ export class ThreeView {
     const ext = state.extent(), q = at(k);
     const pad = ext ? Math.max(ext.maxX - ext.minX, ext.maxY - ext.minY) : 0;
     if (!(k > 0) || !ext || q.x < ext.minX - pad || q.x > ext.maxX + pad || q.y < ext.minY - pad || q.y > ext.maxY + pad) { cursor.set(null); return; }
-    cursor.set(state.picked ? { ...q, z: state.picked.lo } : q);
+    cursor.set(state.picked ? { ...q, z: state.picked.lo } : q, '3d');
   }
 
   private downAt: { x: number; y: number } | null = null;
-  private onPointerDown(e: PointerEvent) { this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; }
+  private onPointerDown(e: PointerEvent) {
+    if (pen.mode === 'corners' && e.button === 0 && !moveKey(e)) {
+      const r = this.host.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      if (pen.grab(x, y, (p) => this.pixels(p), this.measureAt(e.clientX, e.clientY, false))) { this.downAt = null; this.renderer!.domElement.setPointerCapture(e.pointerId); return; }
+    }
+    this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  }
   private onPointerUp(e: PointerEvent) {
     if (!this.downAt || Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y) > 4) return;
-    if (this.ruler.on) this.ruler.add(this.measureAt(e.clientX, e.clientY)); else this.pick(e);
+    if (pen.on) { if (pen.drawing) pen.add(this.measureAt(e.clientX, e.clientY, pen.snap)); } else if (this.ruler.on) this.ruler.add(this.measureAt(e.clientX, e.clientY)); else this.pick(e);
   }
 
   // ---------- Measuring ----------
   private drawRuler() {
-    const W = this.host.clientWidth, H = this.host.clientHeight, v = new THREE.Vector3();
-    this.ruler.draw(this.valueCanvas.getContext('2d')!, ([x, y, z]) => { v.set(x - this.origin.x, y - this.origin.y, (z - this.origin.z) * this.exag).project(this.camera); return v.z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H]; });
+    const ctx = this.valueCanvas.getContext('2d')!, place = (p: P3) => this.pixels(p);
+    this.ruler.draw(ctx, place); pen.draw(ctx, this.host, place);
+  }
+  private spare = new THREE.Vector3();
+  /** Where a point is on screen, or null when it is behind the viewer. */
+  private pixels([x, y, z]: P3): [number, number] | null {
+    const v = this.spare.set(x - this.origin.x, y - this.origin.y, (z - this.origin.z) * this.exag).project(this.camera);
+    return v.z > 1 ? null : [((v.x + 1) / 2) * this.host.clientWidth, ((1 - v.y) / 2) * this.host.clientHeight];
   }
 
   /** What was clicked, in project coordinates: a nearby hole end, sample boundary or line corner if there is one, else the surface, else a point as deep as the middle of the view. */
-  private measureAt(clientX: number, clientY: number): P3 {
+  private measureAt(clientX: number, clientY: number, snap = true): P3 { return this.look(clientX, clientY, snap, true)!; }
+  /** Only the exact point next to the pointer, if there is one. */
+  private near(clientX: number, clientY: number): P3 | null { return this.look(clientX, clientY, true, false); }
+  private look(clientX: number, clientY: number, snap: boolean, else_: boolean): P3 | null {
     const ray = this.rayAt(clientX, clientY), kept = (p: THREE.Vector3) => this.clipPlanes.every((q) => q.distanceToPoint(p) >= -0.05);
     const real = (p: THREE.Vector3): P3 => [p.x + this.origin.x, p.y + this.origin.y, p.z / this.exag + this.origin.z];
     const solid = [this.tubeMesh, ...this.modelGroup.children.filter((c) => c.visible && c.name !== '__depth' && !c.userData.faint), ...this.userGroup.children, this.topo].filter((x): x is THREE.Mesh => !!x && x.visible && (x as THREE.Mesh).isMesh);
@@ -1098,12 +1138,21 @@ export class ThreeView {
       const d = Math.hypot(((w.x + 1) / 2) * r.width - px, ((1 - w.y) / 2) * r.height - py);
       if (d < best) { best = d; spot = [x, y, z]; }
     };
+    if (snap) {
+    if (pen.mode === 'outline' && pen.points.length > 2) consider(...pen.points[0]);
     if (state.holesVisible()) for (const c of state.shownCollars()) { const t = state.paths.get(c.holeId); if (t) for (const i of [0, t.md.length - 1]) consider(t.x[i], t.y[i], t.z[i]); }
     if (state.showPlanned) for (const p of state.planned) { consider(p.x, p.y, p.z); consider(...plannedToe(p)); }
     const seg = hit?.object === this.tubeMesh && typeof hit?.faceIndex === 'number' ? this.segs[Math.floor(hit.faceIndex / (this.sides * 2))] : null, path = seg && state.paths.get(seg.holeId);
     if (seg?.row && path) for (const d of [seg.row.from, seg.row.to]) { const q = positionAt(path, d); consider(q.x, q.y, q.z); }
-    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible) for (let i = 0; i < l.xyz.length; i += 3) { const x = l.xyz[i], y = l.xyz[i + 1], z = l.xyz[i + 2]; consider(x, y, l.draped || !Number.isFinite(z) ? state.topoAt(x, y) : z); }
-    return spot ?? real(hit ? hit.point : this.under(clientX, clientY));
+    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible) for (let i = 0, own = pen.dragging && pen.held && l.id === pen.into ? (l.starts[pen.held.k] + pen.held.i) * 3 : -1; i < l.xyz.length; i += 3) {
+      if (i === own) continue;
+      const x = l.xyz[i], y = l.xyz[i + 1], z = l.xyz[i + 2]; consider(x, y, l.draped || !Number.isFinite(z) ? state.topoAt(x, y) : z); }
+    }
+    if (spot || !else_) return spot;
+    // With only the section shown, a point in the open is on the section itself.
+    const s = this.clipCorridor && pen.on && !hit ? state.section : null, a = ((s?.azimuth ?? 0) * Math.PI) / 180;
+    const on = s && ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(Math.cos(a), -Math.sin(a), 0), new THREE.Vector3(s.cx - this.origin.x, s.cy - this.origin.y, 0)), new THREE.Vector3());
+    return real(on || (hit ? hit.point : this.under(clientX, clientY)));
   }
 
   /** No hole under the pointer: try the model, and show the block that was clicked. */
@@ -1195,7 +1244,7 @@ export class ThreeView {
     ctx.fillStyle = paper ? '#ffffff' : cssVar('--bg-3d', '#11161d');
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(src, 0, 0);
-    if (this.values.length || this.ruler.points.length) ctx.drawImage(this.valueCanvas, 0, 0, out.width, out.height);
+    if (this.values.length || this.ruler.points.length || pen.on) ctx.drawImage(this.valueCanvas, 0, 0, out.width, out.height);
     return out;
   }
 }
