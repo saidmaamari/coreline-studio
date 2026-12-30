@@ -14,6 +14,7 @@ import { download, field, fmt, h, numInput, select, toast } from './dom';
 import { fromGrid, toGrid } from '../core/grid';
 import { blockModelCsv, meshesObj } from '../io/export';
 import { classEditor } from './classEditor';
+import { fromEvents } from './eventsPanel';
 import { tickList } from './menu';
 import { int, r2 } from '../measure';
 import { classSolids, codeSolids } from '../views/shells';
@@ -122,7 +123,7 @@ export class ModelPanel {
     return lens[Math.floor(lens.length / 2)] ?? 2;
   }
 
-  private defaults(ref: string, team: Plan['team'] = 'all'): Settings {
+  defaults(ref: string, team: Plan['team'] = 'all'): Settings {
     const med = Math.max(1, Math.round(this.usualLength(ref, team)));
     return {
       method: 'ok',
@@ -165,9 +166,9 @@ export class ModelPanel {
     el.replaceChildren();
     if (!state.project) return;
     if (!state.fields().length) { el.append(h('div', { class: 'hint' }, 'Import assay or lithology intervals to build a model.')); return; }
-    const built = state.models.filter((m) => !m.imported), on = state.activeModel();
+    const built = state.models.filter((m) => !m.imported && !fromEvents(m)), on = state.activeModel();
     // The model on screen, else the one opened last, else a new one.
-    if (this.open === null && on?.visible && !on.imported) this.open = on.id;
+    if (this.open === null && on?.visible && built.includes(on)) this.open = on.id;
     const m = built.find((x) => x.id === this.open) ?? (this.draft ??= this.newDraft());
     el.append(this.form(m, built));
   }
@@ -358,7 +359,7 @@ export class ModelPanel {
   }
 
   /** The one block grid every column of the model is estimated on. */
-  private gridFor(p: Plan, all: { smp: Samples; s: Settings }[]): GridDef | string {
+  gridFor(p: Plan, all: { smp: Pick<Samples, 'xs' | 'ys' | 'zs'>; s: Pick<Settings, 'maxDist'> }[]): GridDef | string {
     const imp = p.blocks === 'match' ? this.blocksFrom(p) : null, ref = imp?.result?.grid;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, reach = -Infinity;
     for (const { smp, s } of all) {

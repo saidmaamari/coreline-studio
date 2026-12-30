@@ -5,6 +5,7 @@ import type { LinesLayer } from '../core/types';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
+import { onSection, shifted } from '../core/sections';
 import { runsWithin } from '../core/inside';
 import { rgbToHex } from '../core/color';
 import { sectionSlice, sliceImage } from './sectionSlice';
@@ -12,7 +13,9 @@ import { askName, askSeries, openSection, savedNow, savedSections, step, stepTo 
 import { removeTarget } from '../ui/remove';
 import { cursor } from '../ui/cursor';
 import { icon } from '../ui/icons';
-import { bindPointer, boxTakes } from '../ui/move';
+import { bindPointer, boxTakes, moveKey } from '../ui/move';
+import type { P3 } from '../core/ruler';
+import { pen } from '../ui/pen';
 import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
 import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
@@ -70,7 +73,7 @@ export class SectionView {
         h('button', { class: 'btn', onclick: () => { this.mode = 'level'; this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); } }, 'Show a level plan instead'),
       ),
     ));
-    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.valueNote, this.tip, this.ruler.banner, h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
+    this.el = h('div', { class: 'view section-view' }, this.controls, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.valueNote, this.tip, this.ruler.banner, pen.attach(this.canvas, () => this.draw()), cursor.twin('section', (p) => { if (p.z === null || (this.mode === 'section' && !state.section)) return null; const [u, v] = this.project(p.x, p.y, p.z); return [this.sx(u), this.sy(v)]; }), h('div', { class: 'map-legend', id: 'section-legend' }), h('div', { class: 'map-legend second', id: 'section-legend2' })));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     this.bindPanZoom();
     state.on('project', () => { this.fittedKey = ''; this.renderControls(); this.rebuildSlice(); this.draw(); });
@@ -89,6 +92,26 @@ export class SectionView {
   }
 
   activate() { this.resize(); }
+
+  /** Show a hole that was picked in another view: a section that misses it moves sideways until it passes through. */
+  reveal(holeId: string) {
+    const path = state.paths.get(holeId);
+    if (!path) return;
+    const n = path.md.length - 1, m = positionAt(path, path.depth / 2);
+    if (this.mode === 'section') {
+      const s = state.section ?? state.defaultSection();
+      if (!s) return;
+      if (!state.section || !this.runs(path).length) {
+        const [u, , w] = onSection(s)(m.x, m.y, m.z);
+        // Longer when the hole is beyond its end. It is no longer the saved section it came from.
+        const next = shifted({ ...s, id: undefined, halfLength: Math.max(s.halfLength, Math.abs(u) + s.halfWidth) }, w);
+        state.section = next; state.emit('section');
+      }
+    }
+    const [u0, v0] = this.project(path.x[0], path.y[0], path.z[0]), [u1, v1] = this.project(path.x[n], path.y[n], path.z[n]), x = this.sx((u0 + u1) / 2), y = this.sy((v0 + v1) / 2);
+    if (x < 0 || y < 0 || x > this.W || y > this.H) { this.u0 = (u0 + u1) / 2; this.v0 = (v0 + v1) / 2; }
+    this.draw();
+  }
 
   private renderControls() {
     const s = state.section;
@@ -295,6 +318,7 @@ export class SectionView {
       ctx.fillText("A'", this.sx(s.halfLength) - 6, 36);
     }
     this.ruler.draw(ctx, ([x, y, z]) => { const [u, v] = this.project(x, y, z); return [this.sx(u), this.sy(v)]; });
+    pen.draw(ctx, this.canvas, this.onPaper);
   }
 
   private drawGrid() {
@@ -665,7 +689,7 @@ export class SectionView {
 
   private bindPanZoom() {
     bindPointer(this.canvas, {
-      busy: () => this.ruler.on,
+      busy: () => this.ruler.on || pen.on,
       move: (dx, dy) => { this.u0 -= dx / this.scale; this.v0 += dy / this.scale; this.draw(); },
       box: (b) => {
         const by = new Map<string, [number, number][][]>();
@@ -685,21 +709,31 @@ export class SectionView {
       this.draw();
     }, { passive: false });
     let finger: { x: number; y: number } | null = null;
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (pen.mode !== 'corners' || e.button !== 0 || moveKey(e)) return;
+      const r = this.canvas.getBoundingClientRect();
+      if (!pen.grab(e.clientX - r.left, e.clientY - r.top, this.onPaper, this.groundAt(e))) return;
+      e.stopImmediatePropagation(); this.canvas.setPointerCapture(e.pointerId);
+    });
+    const drop = () => { if (pen.dragging) pen.drop(); };
+    this.canvas.addEventListener('pointerup', drop); this.canvas.addEventListener('pointercancel', drop);
     this.canvas.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') finger = { x: e.clientX, y: e.clientY }; });
     this.canvas.addEventListener('pointerup', () => { finger = null; });
     this.canvas.addEventListener('pointermove', (e) => {
       if (finger) { this.u0 -= (e.clientX - finger.x) / this.scale; this.v0 += (e.clientY - finger.y) / this.scale; finger = { x: e.clientX, y: e.clientY }; this.draw(); return; }
-      if (this.ruler.on) { const r = this.canvas.getBoundingClientRect(); this.tip.classList.add('hidden'); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); } else this.hover(e);
+      if (pen.dragging) { pen.drag(this.snapAt(e, true)?.p ?? this.groundAt(e)); this.track(e); return; }
+      if (pen.on) { const r = this.canvas.getBoundingClientRect(), q = this.snapAt(e); this.tip.classList.add('hidden'); pen.follow(this.canvas, q?.px ?? [e.clientX - r.left, e.clientY - r.top], !!q); }
+      else if (this.ruler.on) { const r = this.canvas.getBoundingClientRect(); this.tip.classList.add('hidden'); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); } else this.hover(e);
       this.track(e);
     });
-    this.canvas.addEventListener('click', (e) => { if (this.ruler.on) { const p = this.groundAt(e); if (p) this.ruler.add(p); return; } const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
-    this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); });
+    this.canvas.addEventListener('click', (e) => { if (pen.on) { const p = this.snapAt(e)?.p ?? this.groundAt(e); if (pen.drawing && p) pen.add(p); return; } if (this.ruler.on) { const p = this.groundAt(e); if (p) this.ruler.add(p); return; } const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
+    this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); pen.leave(); });
   }
 
   /** Tell the bottom bar where the pointer is, in mine coordinates. */
   private track(e: PointerEvent) {
     const p = this.groundAt(e);
-    if (p) cursor.set(this.mode === 'level' ? { x: p[0], y: p[1], z: state.picked?.lo ?? state.level.rl, at: state.level.rl } : { x: p[0], y: p[1], z: p[2] });
+    if (p) cursor.set(this.mode === 'level' ? { x: p[0], y: p[1], z: state.picked?.lo ?? state.level.rl, at: state.level.rl } : { x: p[0], y: p[1], z: p[2] }, 'section');
   }
   /** The place in the ground under the pointer: on the section itself, or on the level. */
   private groundAt(e: MouseEvent): [number, number, number] | null {
@@ -708,6 +742,31 @@ export class SectionView {
     if (!s) return null;
     const a = (s.azimuth * Math.PI) / 180;
     return [s.cx + u * Math.sin(a), s.cy + u * Math.cos(a), v];
+  }
+
+  /** Pixels of a point, or null when it is not on this section or level. */
+  private onPaper = ([x, y, z]: P3): [number, number] | null => {
+    if (this.mode === 'section' && !state.section) return null;
+    const [u, v, w] = this.project(x, y, z);
+    return Math.abs(w) > (this.mode === 'section' ? state.section!.halfWidth : this.slab().half) + 0.01 ? null : [this.sx(u), this.sy(v)];
+  };
+  /** The logged contact, hole end or line corner next to the pointer, at its true place in the ground. `moving`: the corner that is held does not count. */
+  private snapAt(e: MouseEvent, moving = false): { p: P3; px: [number, number] } | null {
+    if (!pen.snap) return null;
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    let best = 10, out: { p: P3; px: [number, number] } | null = null;
+    const consider = (p: P3) => { const px = this.onPaper(p); if (!px) return; const d = Math.hypot(px[0] - x, px[1] - y); if (d < best) { best = d; out = { p, px }; } };
+    for (const p of pen.points.slice(0, 1)) if (pen.points.length > 2 && pen.mode === 'outline') consider(p);
+    for (const d of this.drawn) {
+      if (Math.min(d.ax, d.bx) > x + 10 || Math.max(d.ax, d.bx) < x - 10 || Math.min(d.ay, d.by) > y + 10 || Math.max(d.ay, d.by) < y - 10) continue;
+      const path = state.paths.get(d.holeId);
+      if (path) for (const m of [d.row.from, d.row.to]) { const q = positionAt(path, m); consider([q.x, q.y, q.z]); }
+    }
+    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible && !l.draped && l.xyz.length < 60000) {
+      const own = moving && l.id === pen.into && pen.held ? l.starts[pen.held.k] + pen.held.i : -1;
+      for (let i = 0; i < l.xyz.length / 3; i++) if (i !== own && Number.isFinite(l.xyz[i * 3 + 2])) consider([l.xyz[i * 3], l.xyz[i * 3 + 1], l.xyz[i * 3 + 2]]);
+    }
+    return out;
   }
 
   private hitTest(e: MouseEvent): DrawnInterval | null {

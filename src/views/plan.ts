@@ -63,6 +63,7 @@ export class PlanView {
           nav('fit', 'Fit', 'Bring everything that is switched on back into view. To move the map, drag with the right button or the wheel.', () => this.fit()),
           nav('plus', 'Zoom in', 'Or scroll up.', () => this.zoom(1)),
           nav('minus', 'Zoom out', 'Or scroll down.', () => this.zoom(-1))))),
+      cursor.twin('map', (p) => this.spot(p.x, p.y)),
       h('div', { class: 'map-legend', id: 'plan-legend' }),
     );
     bindPointer(this.mapEl, {
@@ -129,7 +130,7 @@ export class PlanView {
       this.sectionLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
-        cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) });
+        cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) }, 'map');
       });
       this.map.on('zoomend', () => {
         const g = state.model?.grid;
@@ -253,6 +254,14 @@ export class PlanView {
     if (!this.map || !this.fitted) return null;
     const s = this.map.getSize(), a = this.toXY(this.map.containerPointToLatLng([0, s.y])), b = this.toXY(this.map.containerPointToLatLng([s.x, 0]));
     return s.x && s.y ? [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] : null;
+  }
+
+  /** Pixels of a place on the map. */
+  private spot = (x: number, y: number): [number, number] | null => { if (!this.map) return null; const q = this.map.latLngToContainerPoint(this.toLL(x, y)); return [q.x, q.y]; };
+  /** Bring a hole into view, only when it is outside it. */
+  reveal(holeId: string) {
+    const c = state.project?.collars.find((x) => x.holeId === holeId), q = c && this.spot(c.x, c.y), m = 24;
+    if (c && q && (q[0] < m || q[1] < m || q[0] > this.mapEl.clientWidth - m || q[1] > this.mapEl.clientHeight - m)) this.map!.panTo(this.toLL(c.x, c.y), { animate: true });
   }
 
   invalidate() {
