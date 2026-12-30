@@ -5,7 +5,7 @@ import { heightOn, loose, makeSurface, weld, type Tin } from './tin';
 let ready: Promise<ManifoldToplevel> | null = null;
 export function kernel(): Promise<ManifoldToplevel> {
   return (ready ??= (async () => {
-    const [{ default: start }, { default: url }] = await Promise.all([import('manifold-3d'), import('manifold-3d/manifold.wasm?inline')]);
+    const [{ default: start }, { default: url }] = await Promise.all([import('manifold-3d'), import('manifold-3d/manifold.wasm?url&inline')]);
     const wasmBinary = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
     const m = await start({ wasmBinary } as never);
     m.setup();
@@ -72,15 +72,16 @@ const flip = (t: Tin, k: number) => { const s = t.tri[k + 1]; t.tri[k + 1] = t.t
 
 /** A closed solid, given as loose triangles, whichever way its faces look. */
 export function bodyOf(k: ManifoldToplevel, tris: Float64Array, o: Origin): Manifold {
-  let t = weld(tris);
-  if (!even(t)) {
-    const a = turnAlike(t);
-    if (!a) throw new ShapeError('its faces do not fit together');
+  const w = weld(tris), ok = even(w), a = turnAlike(w);
+  let t = w;
+  if (a) {
     t = a.tin;
-    // A piece inside another one is a hole in it; every other piece is solid.
+    // A piece inside another one is a hollow in it; every other piece is solid.
     const box = a.parts.map((p) => { const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; for (const q of p) for (let e = 0; e < 3; e++) for (let d = 0; d < 3; d++) { const v = t.xyz[3 * t.tri[q + e] + d]; b[d] = Math.min(b[d], v); b[d + 3] = Math.max(b[d + 3], v); } return b; });
     a.parts.forEach((p, i) => { const depth = box.filter((b, j) => j !== i && b[0] < box[i][0] && b[1] < box[i][1] && b[2] < box[i][2] && b[3] > box[i][3] && b[4] > box[i][4] && b[5] > box[i][5] && within(t, a.parts[j], 3 * t.tri[p[0]])).length; if (signed(t, p) > 0 === (depth % 2 === 1)) p.forEach((q) => flip(t, q)); });
-  } else if (signed(t) < 0) for (let q = 0; q < t.tri.length; q += 3) flip(t, q);
+  } else if (!ok) throw new ShapeError('its faces do not fit together');
+  if (ok && !even(t)) t = w; // pieces that share an edge cannot be turned one by one
+  if (t === w && signed(t) < 0) for (let q = 0; q < t.tri.length; q += 3) flip(t, q);
   try { return new k.Manifold(mesh(k, t, o)); } catch { throw new ShapeError('its surface is not closed everywhere'); }
 }
 /** Is a corner inside a closed piece? Counts the faces above it. */

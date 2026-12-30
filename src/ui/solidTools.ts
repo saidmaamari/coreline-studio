@@ -4,7 +4,7 @@ import { aroundBlocks, link, raise, solidLayer } from '../core/makeSolid';
 import { hasDepth, type Pt } from '../core/mine';
 import type { Area, LinesLayer } from '../core/types';
 import { classesOf, int, r2 } from '../measure';
-import { closedIn, solidsDxf } from '../io/solids';
+import { closedIn, partsOf, solidsDxf } from '../io/solids';
 import { state } from '../state';
 import { newId } from '../store/db';
 import { askArea } from './areaDepth';
@@ -14,12 +14,12 @@ import { keepUndo } from './undo';
 import { openSolids } from './solidImport';
 
 export interface SolidHost { /** `under`: outlines to show while drawing. */ drawOutline(under?: Pt[][]): Promise<Pt[] | null>; /** The user's layer that is selected. */ here(): string | null; /** Bring the 3D view up, on the thing just made. */ show(): void }
-const COLOURS = ['#e0a458', '#5fa8a0', '#c97b84', '#8fae5d', '#6d9bc9', '#a98bc4'];
+export const COLOURS = ['#e0a458', '#5fa8a0', '#c97b84', '#8fae5d', '#6d9bc9', '#a98bc4'];
 
 export const solidLayers = (): LinesLayer[] => state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && closedIn(l).length > 0);
 export const noSolids = () => (solidLayers().length ? null : 'Make or open a solid first.');
 export const solidVolume = (l: LinesLayer) => closedIn(l).reduce((s, q) => s + q.volume, 0);
-const freeName = (base: string) => { let n = base, i = 2; while (state.mapLayers.some((l) => l.name === n)) n = `${base} ${i++}`; return n; };
+export const freeName = (base: string) => { let n = base, i = 2; while (state.mapLayers.some((l) => l.name === n)) n = `${base} ${i++}`; return n; };
 
 function add(host: SolidHost, made: { name: string; tris: Float64Array; layer: string | null }[], how: string, say = '') {
   const p = state.project;
@@ -124,10 +124,12 @@ export function withSolid(btn: HTMLElement, run: (l: LinesLayer) => void) {
   if (list.length === 1) run(list[0]); else menu(btn, list.map((l) => ({ label: l.name, hint: `${int(solidVolume(l))} m³`, run: () => run(l) })));
 }
 export const toBlocks = (btn: HTMLElement) => withSolid(btn, (l) => openSolids(l.name, closedIn(l), () => {}, (keys) => { const to = state.layerOf(mapKey(l.id)); if (to) state.putIn(keys, to.id); }));
-export function saveSolids() {
-  const all = solidLayers(), picked = all.filter((l) => state.isTarget('layer', l.id)), list = picked.length ? picked : all;
+const cadLayers = () => state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines');
+export const noCad = () => (cadLayers().length ? null : 'Make or open a solid, a surface or lines first.');
+/** Solids, surfaces and lines: the selected ones, or all. */
+export function saveDxf(only?: LinesLayer) {
+  const all = cadLayers(), picked = only ? [only] : all.filter((l) => state.isTarget('layer', l.id)), list = picked.length ? picked : all;
   if (!list.length) return;
-  const parts = list.flatMap((l) => { const c = closedIn(l); return c.map((s) => ({ name: c.length > 1 ? `${l.name}_${s.name}` : l.name, tris: s.tris })); });
-  download(`${(list.length === 1 ? list[0].name : `${state.project?.name ?? 'project'} solids`).replace(/[^\w.\- ]+/g, '').trim() || 'solids'}.dxf`, solidsDxf(parts), 'application/dxf');
-  toast(`${parts.length === 1 ? '1 solid' : `${parts.length} solids`} saved as DXF`, 'ok');
+  download(`${(list.length === 1 ? list[0].name : `${state.project?.name ?? 'project'} solids and lines`).replace(/[^\w.\- ]+/g, '').trim() || 'solids'}.dxf`, solidsDxf(list.flatMap(partsOf)), 'application/dxf');
+  toast(`${list.length === 1 ? list[0].name : `${list.length} layers`} saved as DXF`, 'ok');
 }

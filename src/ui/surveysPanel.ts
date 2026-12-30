@@ -2,18 +2,15 @@
 import { between, type Between, type Surface } from '../core/betweenSurfaces';
 import { layerBounds } from '../core/layers';
 import { benchesFor, type Range } from '../core/mine';
-import { solidsIn } from '../io/solids';
 import { toCsv } from '../io/parse';
 import { classesOf, columnsOf, int, r2, type Classes } from '../measure';
 import { attrOf, through } from '../models';
 import { state, type ModelEntry } from '../state';
 import { download, field, h, numInput, select } from './dom';
+import { surfaces } from './shapes';
 import { answerFrom, hasDensity, result, type Answer, type Density } from './queryPanel';
 
 const ask: { before: string | null; after: string | null; model: string | null; column: string | null; own: boolean; ignore: number } = { before: null, after: null, model: null, column: null, own: false, ignore: 0 };
-
-/** What can stand for the ground: elevation grids, and faces that do not close into solids. */
-export const surfaces = (): Surface[] => state.mapLayers.filter((l): l is Surface => l.kind === 'dem' || (l.kind === 'lines' && !l.draped && l.kinds.includes(2) && solidsIn(l).some((s) => !s.closed)));
 
 let kept: { key: string; a: unknown; b: unknown; v: unknown; d: unknown; r: Between | null } | null = null;
 let levels: Range[] = [];

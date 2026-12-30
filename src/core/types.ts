@@ -1,5 +1,8 @@
 // Domain types for Coreline Studio. Everything lives in the user's browser.
 
+import type { Blast } from './blast';
+import type { PitPlan } from './pitDesign';
+
 export type CellValue = number | string | null;
 
 /** Drill holes that belong together, under a name the user gives them. */
@@ -103,6 +106,8 @@ export interface PlannedHole {
   dip: number; // negative = down
   type: string;
   color: string;
+  /** The blast pattern it was made for. */
+  blast?: string;
 }
 
 /** General project settings. */
@@ -174,7 +179,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'surface' | 'contours' | 'cut' | 'cutsurface' | 'pit' | 'blast';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
@@ -271,6 +276,10 @@ export interface LinesLayer extends MapLayerBase {
   hiddenGroups?: number[];
   draped: boolean;
   bbox: [number, number, number, number, number, number];
+  /** The pit design these lines and faces were made from. */
+  pit?: PitPlan;
+  /** Its lines are lines of equal height, with their level written on the map. */
+  heights?: boolean;
 }
 
 export type MapLayer = DemLayer | ImageLayer | LinesLayer;
@@ -302,6 +311,8 @@ export interface Project {
   grid?: MineGrid;
   areas?: Area[];
   planned?: PlannedHole[];
+  /** Blast patterns; their holes are in `planned`. */
+  blasts?: Blast[];
   layouts?: Layout[];
   /** Sections the user saved, by name. */
   sections?: SavedSection[];

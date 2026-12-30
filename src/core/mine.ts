@@ -231,7 +231,7 @@ export function densityPerClass(r: VolumeReport): (number | null)[] {
 }
 
 /** Regular drill pattern inside an outline, centred on it. */
-export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0): Pt[] {
+export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0, stagger = false): Pt[] {
   if (!(dx > 0) || !(dy > 0)) return [];
   const a = (azimuth * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
   const [x0, y0, x1, y1] = bbox(poly), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -241,8 +241,8 @@ export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0): 
   if ((nu + 1) * (nv + 1) > 20000) return [];
   const su = (u0 + u1 - nu * dx) / 2, sv = (v0 + v1 + nv * dy) / 2;
   const out: Pt[] = [];
-  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
-    const u = su + i * dx, v = sv - j * dy;
+  for (let j = 0; j <= nv; j++) for (let i = stagger ? -1 : 0; i <= nu; i++) {
+    const u = su + (stagger ? i + (j % 2 ? 0.75 : 0.25) : i) * dx, v = sv - j * dy;
     if (pointInPoly(u, v, rot)) out.push([cx + u * c + v * s, cy - u * s + v * c]);
   }
   return out;

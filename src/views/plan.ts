@@ -18,6 +18,7 @@ import { openSection } from '../ui/sections';
 import { leg, type P3 } from '../core/ruler';
 import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
+import { handles } from '../ui/handles';
 import { levelImage } from './blockDraw';
 import { freeLabels } from './labels';
 import { GroundImage } from './groundImage';
@@ -90,7 +91,8 @@ export class PlanView {
     state.on('mine', () => { this.drawAreas(); this.drawPlanned(); });
     state.on('tool', () => { this.drawAreas(); this.drawPlanned(); this.syncCursor(); });
     state.on('view', () => this.draw());
-    onThemeChange(() => { this.draw(); this.drawSection(); this.drawUserLayers(); });
+    handles.draw = () => this.drawHandles();
+    onThemeChange(() => { this.draw(); this.drawSection(); this.drawUserLayers(); this.drawHandles(); });
   }
 
   private build() {
@@ -128,6 +130,8 @@ export class PlanView {
       this.layer.addTo(this.map);
       this.nameLayer.addTo(this.map);
       this.sectionLayer.addTo(this.map);
+      this.handleLayer.addTo(this.map);
+      this.heightLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
         cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) }, 'map');
@@ -136,7 +140,7 @@ export class PlanView {
         const g = state.model?.grid;
         if (g && this.blockPx(g) >= 9 !== this.blockLines) this.drawBlocks();
       });
-      this.map.on('moveend', () => this.drawNames());
+      this.map.on('moveend', () => { this.drawNames(); this.drawHeights(); });
       this.map.on('mouseout', () => cursor.set(null));
       this.bindDrawing(this.map);
       this.tiles = null;
@@ -150,6 +154,8 @@ export class PlanView {
     this.drawBlocks();
     this.drawAreas();
     this.drawPlanned();
+    this.pulling = false;
+    this.drawHandles();
     this.syncCursor();
     if (!this.fitted) this.fit();
   }
@@ -178,13 +184,34 @@ export class PlanView {
         new GroundImage(url, this.corners(b), { pane: 'userImages', opacity: l.opacity, interactive: false }).addTo(this.userLayers);
       } else this.drawLines(l);
     }
+    this.drawHeights();
+  }
+
+  private heightLayer = L.layerGroup();
+  /** The level of the main contours, once on each line, as many as fit. */
+  private drawHeights() {
+    this.heightLayer.clearLayers();
+    const w = this.window(), map = this.map;
+    if (!map || !w) return;
+    const spots: { x: number; y: number; text: string; at: L.LatLng; long: number }[] = [];
+    for (const l of state.mapLayers) if (l.kind === 'lines' && l.heights && l.visible) for (let k = 0; k < l.starts.length - 1; k++) {
+      if (l.group[k] !== 1 || l.hiddenGroups?.includes(1)) continue;
+      // Beside the corner nearest to the middle of the screen, among those that are on it.
+      let best = -1, off = Infinity, on = 0;
+      for (let i = l.starts[k]; i < l.starts[k + 1]; i++) { const x = l.xyz[3 * i], y = l.xyz[3 * i + 1]; if (x < w[0] || x > w[2] || y < w[1] || y > w[3]) continue; on++; const d = Math.hypot(x - (w[0] + w[2]) / 2, y - (w[1] + w[3]) / 2); if (d < off) { off = d; best = i; } }
+      if (best < 0) continue;
+      const at = this.toLL(l.xyz[3 * best], l.xyz[3 * best + 1]), q = map.latLngToContainerPoint(at);
+      spots.push({ x: q.x, y: q.y, text: r2(l.xyz[3 * best + 2]), at, long: on });
+    }
+    spots.sort((a, b) => b.long - a.long);
+    freeLabels(spots).forEach((ok, i) => { if (ok) L.marker(spots[i].at, { icon: L.divIcon({ className: 'height-label', html: spots[i].text, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(this.heightLayer); });
   }
 
   private drawLines(l: LinesLayer) {
     const n = l.starts.length - 1;
     let faces = 0;
     for (let k = 0; k < n; k++) if (l.kinds[k] === 2) faces++;
-    const drawFaces = faces <= 6000;
+    const drawFaces = faces <= 6000 && !l.pit; // a design is read from its crests, toes and ramp
     const byGroup = new Map<number, L.LatLng[][]>();
     for (let k = 0; k < n; k++) {
       if ((l.kinds[k] === 2 && !drawFaces) || l.hiddenGroups?.includes(l.group[k])) continue;
@@ -406,6 +433,36 @@ export class PlanView {
       L.marker(this.toLL(x, y), { icon: L.divIcon({ className: `area-label${here ? '' : ' away'}`, html: `<span>${esc(a.name)}<small>${esc(here ? state.digName(i) : `RL ${r2(a.lo!)} to ${r2(a.hi!)}`)}</small></span>`, iconSize: [0, 0] }), keyboard: false, bubblingMouseEvents: true }).on('click', pick).addTo(this.areaLayer);
     });
   }
+
+  /** Corners of the outline a tool is working on. While one is dragged only its own lines are redrawn. */
+  private drawHandles() {
+    if (this.pulling) return;
+    this.handleLayer.clearLayers();
+    const q = handles.now, map = this.map;
+    if (!map || !q) return;
+    const pts = q.outline.map((p): Pt => [...p]), closed = () => [...pts, pts[0]].map(([x, y]) => this.toLL(x, y)), round = (ll: L.LatLng): Pt => { const [x, y] = this.toXY(ll); return [Math.round(x * 100) / 100, Math.round(y * 100) / 100]; };
+    const line = L.polyline(closed(), { pane: 'areas', color: cssVar('--c-area'), weight: 2.5, interactive: false }).addTo(this.handleLayer);
+    let start: Pt | null = q.start && [...q.start];
+    const mark = (at: Pt, cls: string, title: string, size: number, text = '') => L.marker(this.toLL(at[0], at[1]), { draggable: true, keyboard: false, title, icon: L.divIcon({ className: `sec-handle shape ${cls}`, html: text, iconSize: [size, size] }) }).addTo(this.handleLayer);
+    const pull = (m: L.Marker, to: (p: Pt) => void) => {
+      m.on('dragstart', () => { this.pulling = true; });
+      m.on('drag', () => { const p = round(m.getLatLng()); to(p); line.setLatLngs(closed()); this.say(`E ${p[0].toFixed(1)}   N ${p[1].toFixed(1)}`); handles.now?.change(pts.map((c): Pt => [...c]), start, false); });
+      m.on('dragend', () => { this.pulling = false; this.say(null); handles.now?.change(pts.map((c): Pt => [...c]), start, true); });
+      m.on('click', (e) => L.DomEvent.stop(e));
+    };
+    pts.forEach((p, i) => {
+      const m = mark(p, '', 'Drag to move this corner. Double-click to remove it.', 14);
+      pull(m, (to) => { pts[i] = to; });
+      m.on('dblclick', (e) => { L.DomEvent.stop(e); if (pts.length < 4) { toast('An outline needs at least three corners', 'info'); return; } handles.now?.change(pts.filter((_, k) => k !== i), start, true); });
+      const n = pts[(i + 1) % pts.length], mid = mark([(p[0] + n[0]) / 2, (p[1] + n[1]) / 2], 'mid', 'Drag to add a corner here', 9);
+      let own = -1;
+      mid.on('dragstart', () => { own = i + 1; pts.splice(own, 0, round(mid.getLatLng())); });
+      pull(mid, (to) => { pts[own] = to; });
+    });
+    if (start) pull(mark(start, 'ramp', 'Drag along the outline: the ramp starts here', 18, 'R'), (to) => { start = to; });
+  }
+  private pulling = false;
+  private handleLayer = L.layerGroup();
 
   private drawPlanned() {
     this.plannedLayer.clearLayers();
