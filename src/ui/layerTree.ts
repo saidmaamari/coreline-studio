@@ -44,6 +44,8 @@ export interface TreeHost {
   addFiles(layer: string | null): void; buildModel(id: string): void; /** Volumes and grades of this model. */ report(id: string): void;
   modelLook(p: { opacity?: number; blocks?: boolean } | undefined, id: string): { opacity: number; blocks: boolean };
   topo(v?: boolean): boolean;
+  /** Open the dig blocks tool. */
+  dig(): void;
   /** Show this saved section. */
   section(id: string): void;
 }
@@ -190,7 +192,10 @@ export class LayerTree {
         set: (v) => { const change = kids.filter((k) => k.on !== v), models = change.flatMap((k) => (k.target?.kind === 'model' ? [k.target.id] : [])); for (const k of change) if (k.target?.kind !== 'model') k.set(v); if (models.length) state.setModelsShown(models, v); },
         rename: (n) => { l.name = n; state.emit('arrange'); }, remove: () => removeLayer(l.id, kids.map((k) => k.key!)) });
     }
-    return [...out, ...all.values(), ...this.display()];
+    // Dig blocks can be many, so those in no layer of the user's share one row.
+    const digs = [...all.values()].filter((n) => n.target?.kind === 'area' && state.areas.find((a) => areaKey(a.id) === n.key)?.dig), rest = [...all.values()].filter((n) => !digs.includes(n));
+    if (digs.length) rest.push({ id: 'digs', name: 'Dig blocks', icon: 'dig', on: digs.some((n) => n.on), kids: digs, count: String(digs.length), set: (v) => { for (const a of state.areas) if (digs.some((n) => n.key === areaKey(a.id))) a.hidden = !v; state.emit('mine'); } });
+    return [...out, ...rest, ...this.display()];
   }
 
   private datasets(): Node_[] {
@@ -206,9 +211,9 @@ export class LayerTree {
         colour: { get: structureColor(t), set: (v: string) => { (styl.structureColors ??= {})[t] = v; state.emit('structures'); } },
         set: (v: boolean) => { if (v) { if (!state.showStructures) for (const q of types) state.hiddenStructureTypes.add(q); state.hiddenStructureTypes.delete(t); state.showStructures = true; } else state.hiddenStructureTypes.add(t); state.emit('structures'); } })) });
     out.push(...state.models.filter((m) => m.result && m.meta).map((m) => this.modelNode(m)), ...state.mapLayers.map((l) => this.layerNode(l)));
-    out.push(...state.areas.map((a, i): Node_ => ({ id: areaKey(a.id), key: areaKey(a.id), name: a.name, icon: 'area', on: !a.hidden, set: (v) => state.setAreasShown(v, a.id), count: state.digName(i),
+    out.push(...state.areas.map((a, i): Node_ => ({ id: areaKey(a.id), key: areaKey(a.id), name: a.name, icon: 'area', on: !a.hidden, set: (v) => state.setAreasShown(v, a.id), count: a.dig ? (a.dig === 'ore' ? 'Ore' : 'Waste') : state.digName(i),
       rename: (n) => { a.name = n; state.emit('mine'); }, target: { kind: 'area', id: a.id }, remove: () => removeTarget({ kind: 'area', id: a.id }),
-      props: () => h('div', null, areaProps(a), this.inLayer(areaKey(a.id))) })));
+      props: () => h('div', null, areaProps(a), a.dig ? h('button', { class: 'btn small', onclick: () => this.host.dig() }, 'Tonnes, grade and dilution') : null, this.inLayer(areaKey(a.id))) })));
     return out;
   }
 

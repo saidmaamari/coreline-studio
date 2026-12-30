@@ -8,6 +8,7 @@ import { positionAt } from '../core/desurvey';
 import { runsWithin } from '../core/inside';
 import { rgbToHex } from '../core/color';
 import { sectionSlice, sliceImage, type Slice } from './sectionSlice';
+import { digColour, digSetup } from '../dig';
 import { drawn } from '../models';
 import { askName, askSeries, openSection, savedNow, savedSections, step, stepTo } from '../ui/sections';
 import { removeTarget } from '../ui/remove';
@@ -273,10 +274,11 @@ export class SectionView {
     if (this.showModel) for (const m of state.shownModels) this.drawThin(drawn(m));
     if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
     this.drawCad();
-    this.drawAreas();
+    const names = this.drawAreas();
     this.waiting = 0;
     this.taken.push(...covered(this.canvas.parentElement!, '.map-legend'));
     this.drawHoles();
+    names();
     this.drawPlanned();
     if (this.mode === 'section') this.drawValues();
     if (this.waiting && this.valueNote.classList.contains('hidden')) { this.valueNote.classList.remove('hidden'); this.valueNote.dataset.key = ''; this.valueNote.replaceChildren(h('span', null, `Zoom in to see ${this.waiting} more ${this.waiting === 1 ? 'label' : 'labels'}`)); }
@@ -353,13 +355,16 @@ export class SectionView {
   }
 
   /** Areas: their outline on a level plan, and a box from top to bottom where the section line crosses them. */
-  private drawAreas() {
+  /** Draws the outlines, and returns what writes their names once the holes are drawn. */
+  private drawAreas(): () => void {
+    const names: { txt: string; x: number; y: number; w: number; col: string }[] = [];
     const ctx = this.ctx, s = state.section, full = state.fullRange(), slab = this.slab();
     ctx.save();
     ctx.lineJoin = 'round';
     ctx.font = '600 11px system-ui';
+    const set = state.areas.some((a) => a.dig) ? digSetup() : undefined;
     for (const a of state.shownAreas) {
-      const col = cssVar(state.isTarget('area', a.id) ? '--c-hl' : '--c-area'), o = a.outline as Pt[], shapes: [number, number][][] = [];
+      const own = digColour(a, set), sel = state.isTarget('area', a.id), col = own && !sel ? own : cssVar(sel ? '--c-hl' : '--c-area'), o = a.outline as Pt[], shapes: [number, number][][] = [];
       if (this.mode === 'level') { if (areaRange(a, { lo: slab.mid - slab.half, hi: slab.mid + slab.half })) shapes.push(o); }
       else if (s) {
         const z = areaRange(a, { lo: Math.min(full.lo, a.lo ?? full.lo), hi: Math.max(full.hi, a.hi ?? full.hi) });
@@ -368,13 +373,23 @@ export class SectionView {
       for (const p of shapes) {
         ctx.beginPath(); p.forEach(([u, v], i) => (i ? ctx.lineTo(this.sx(u), this.sy(v)) : ctx.moveTo(this.sx(u), this.sy(v)))); ctx.closePath();
         ctx.fillStyle = col; ctx.globalAlpha = 0.08; ctx.fill();
-        ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
+        ctx.globalAlpha = 1;
+        if (own) { ctx.strokeStyle = cssVar('--c-area'); ctx.lineWidth = 5; ctx.stroke(); }
+        ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
         const x = Math.min(...p.map((q) => this.sx(q[0]))), y = Math.min(...p.map((q) => this.sy(q[1])));
-        ctx.lineWidth = 3; ctx.strokeStyle = cssVar('--bg-3d'); ctx.strokeText(a.name, x + 4, y - 5); ctx.fillText(a.name, x + 4, y - 5);
-        this.taken.push({ x: x + 4, y: y - 9, w: ctx.measureText(a.name).width });
+        const w = ctx.measureText(a.name).width;
+        if (names.some((q) => Math.abs(q.y - y) < 14 && x < q.x + q.w + 8 && q.x < x + w + 8)) continue; // blocks side by side on a small screen
+        names.push({ txt: a.name, x, y, w, col: own && !sel ? cssVar('--c-text') : col });
+        this.taken.push({ x: x + 4, y: y - 9, w });
       }
     }
     ctx.restore();
+    return () => {
+      ctx.save();
+      ctx.lineJoin = 'round'; ctx.font = '600 11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = cssVar('--bg-3d');
+      for (const q of names) { ctx.fillStyle = q.col; ctx.strokeText(q.txt, q.x + 4, q.y - 5); ctx.fillText(q.txt, q.x + 4, q.y - 5); }
+      ctx.restore();
+    };
   }
 
   /** Planned holes inside the corridor, dashed because they are not drilled. */

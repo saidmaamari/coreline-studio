@@ -12,6 +12,7 @@ import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
 import type { P3 } from '../core/ruler';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
+import { digColour, digSetup } from '../dig';
 import { drawn } from '../models';
 import { blockColour, gradeAt } from './blockDraw';
 import { classOf } from '../core/mine';
@@ -558,16 +559,18 @@ export class ThreeView {
     this.disposeGroup(this.areaGroup);
     if (!this.areaGroup.parent) this.world.add(this.areaGroup);
     const full = state.fullRange();
+    const set = state.areas.some((a) => a.dig) ? digSetup() : undefined;
     for (const a of state.shownAreas) {
-      const lo = a.lo ?? full.lo, hi = a.hi ?? full.hi, sel = state.isTarget('area', a.id), col = cssHex(sel ? '--c-hl' : '--c-area');
+      const lo = a.lo ?? full.lo, hi = a.hi ?? full.hi, sel = state.isTarget('area', a.id), own = digColour(a, set), col = own && !sel ? new THREE.Color(own) : cssHex(sel ? '--c-hl' : '--c-area');
       if (!(hi > lo) || a.outline.length < 3) continue;
       const flat = a.outline.map(([x, y]) => new THREE.Vector2(x - this.origin.x, y - this.origin.y));
       const g = new THREE.ExtrudeGeometry(new THREE.Shape(flat), { depth: hi - lo, bevelEnabled: false });
       g.translate(0, 0, lo - this.origin.z);
-      const body = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: sel ? 0.3 : 0.18, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
+      const body = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: sel ? 0.3 : own ? 0.35 : 0.18, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
       body.renderOrder = 70;
       const edge = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1), new THREE.LineBasicMaterial({ color: col, transparent: true, depthTest: false, clippingPlanes: this.clipPlanes }));
       edge.renderOrder = 71;
+      if (a.dig && !sel) { this.areaGroup.add(body, edge); continue; } // many small blocks: only the selected one is named
       const [lx, ly] = labelPoint(a.outline), tag = new CSS2DObject(h('div', { class: 'area-label3d' }, a.name));
       tag.renderOrder = 10; // above the hole names
       tag.position.set(lx - this.origin.x, ly - this.origin.y, hi - this.origin.z);

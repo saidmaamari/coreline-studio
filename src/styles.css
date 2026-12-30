@@ -1077,3 +1077,7 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .filter-num input { width: 100%; min-width: 0; }
 .filter-codes { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 168px; overflow: auto; }
 .filter-codes .inline { gap: 6px; }
+
+/* ---------- Dig blocks ---------- */
+.dig-table td .btn.link { display: inline-flex; align-items: center; gap: 6px; padding: 0; text-align: left; }
+.dig-table tr.sel td { background: var(--hover); }
