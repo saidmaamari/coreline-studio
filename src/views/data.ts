@@ -10,6 +10,7 @@ import { state } from '../state';
 import { ask, download, fluid, fmt, h, keepFocus, modal, numInput, select, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
+import { renderMethods } from './methods';
 import { renderStructures } from './structures';
 import { renderCharts, type StatsChoice } from './stats';
 import { bestMiddles, fitPlane } from '../core/trueWidth';
@@ -23,7 +24,7 @@ import { recomputeFormulas } from '../core/formula';
 import { detach } from '../core/history';
 import { keepUndo, undoLast } from '../ui/undo';
 
-export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check' | 'months';
+export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check' | 'months' | 'methods';
 
 interface Grid {
   headers: string[];
@@ -42,6 +43,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
   { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
   { key: 'check', label: 'Model check', sub: 'Does a model agree with the samples it was built from?' },
+  { key: 'methods', label: 'Methods', sub: 'Every setting behind your models on one page, so that anyone can see how they were made.' },
   { key: 'months', label: 'Reconciliation', sub: 'Month by month: what the reserve model promised, what grade control sent, and what the plant received.' },
 ];
 
@@ -74,7 +76,7 @@ export class DataView {
     for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
     onThemeChange(() => { if (this.section === 'analysis' && this.el.offsetParent) this.render(); });
     state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
-    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check') || (e === 'mine' && this.section === 'months')) && this.el.offsetParent) this.render(); });
+    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && (this.section === 'check' || this.section === 'methods')) || (e === 'mine' && this.section === 'months')) && this.el.offsetParent) this.render(); });
   }
 
   /** Set by the shell. */
@@ -125,6 +127,7 @@ export class DataView {
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();
     if (this.section === 'qaqc') { this.body.append(renderQaqc(() => this.render())); return; }
+    if (this.section === 'methods') { this.body.append(renderMethods(() => this.render())); return; }
     if (this.section === 'structures') { this.body.append(renderStructures(() => this.render())); return; }
     this.renderData();
   }

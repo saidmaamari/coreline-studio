@@ -133,7 +133,7 @@ export function openLogPrint(ids: string[], now: string | null, chosen: Set<stri
 }
 
 /** The pages as pictures, alone on the sheet. The page itself comes back once the printer window is closed. */
-function sendToPrinter(pages: { jpeg: Uint8Array }[], w: number, hh: number) {
+export function sendToPrinter(pages: { jpeg: Uint8Array }[], w: number, hh: number) {
   const urls = pages.map((q) => URL.createObjectURL(new Blob([q.jpeg as BlobPart], { type: 'image/jpeg' })));
   const css = h('style', null, `@page { size: ${w}mm ${hh}mm; margin: 0 } @media print { body > :not(.print-pages) { display: none !important } .print-pages { display: block !important } .print-pages img { width: ${w}mm; height: ${hh - 0.5}mm } }`), box = h('div', { class: 'print-pages' }, ...urls.map((u) => h('img', { src: u, alt: '' })));
   document.head.append(css); document.body.append(box);

@@ -1,3 +1,4 @@
+import { lessonHost, openLessons } from './ui/lessons';
 import { look as look3d } from './ui/look';
 import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
@@ -195,6 +196,7 @@ const ribbon = new Ribbon([
       { id: 'projects', label: 'Projects', what: 'Open another project, or start again.', icon: 'folder', run: () => void showProjects() },
     ] },
     { label: 'Set up', tools: [{ id: 'settings', label: 'Settings', what: 'Coordinate system, benches and flitches, hole names, theme.', icon: 'settings', run: () => settings() }] },
+    { label: 'Learn', tools: [{ id: 'lessons', label: 'Lessons', also: 'help tutorial guide learn how to start', what: 'Short guided walks through the app, on a made-up deposit.', icon: 'lessons', run: openLessons }] },
   ] },
   { id: 'general', label: 'General', groups: [
     { label: 'Clipboard', tools: [
@@ -291,6 +293,7 @@ const ribbon = new Ribbon([
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
       volumes,
       modelCheck,
+      { ...dataTool('methods', 'Methods', 'Every setting behind your models on one page, to save or print.', 'methods'), also: 'report settings variogram parameters table 1 audit' },
     ] },
     { label: 'By level', tools: [
       { id: 'averages', label: 'Bench averages', what: 'The weighted average of every grade, and the main material, on each flitch or bench. From drill holes or a block model.', icon: 'benches', run: toggleTool('averages'), on: toolLit('averages'), off: noAverages },
@@ -606,6 +609,7 @@ async function renderWelcome() {
           h('button', { class: 'btn primary', onclick: () => state.startEmpty() }, 'Open Coreline Studio'),
             h('button', { class: 'btn', onclick: () => openImport() }, 'Add my data'),
           h('button', { class: 'btn', onclick: () => void loadDemo() }, 'Explore the demo project'),
+          h('button', { class: 'btn', onclick: openLessons }, 'Take a guided lesson'),
           h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open a project file'),
         ),
         h('p', { class: 'drop-hint' }, 'Or drop your files anywhere on this page.'),
@@ -639,6 +643,11 @@ function welcomeFooter(): HTMLElement {
   return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, 'Buy me a coffee'));
 }
 
+lessonHost.demo = async () => {
+  if (state.project?.name.startsWith('Demo:') && state.models.some((m) => m.id === 'demo-reserve')) { layout.show(null); setView('map'); return; }
+  const old = (await savedProjects()).find((q) => q.name.startsWith('Demo:'));
+  if (old) await openProject(old.id); else await loadDemo();
+};
 async function loadDemo() {
   const p = await buildDemo();
   await state.save(p);
