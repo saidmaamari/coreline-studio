@@ -164,6 +164,10 @@ export function sanitiseProject(raw: unknown): Project {
     p.areas = objs(p.areas).filter((a) => Array.isArray(a.outline) && a.outline.length > 2 && a.outline.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1])));
     for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; if (a.dig !== 'ore' && a.dig !== 'waste') delete a.dig; }
   }
+  if (p.months !== undefined) {
+    const m = isObj(p.months) ? p.months : {}, amount = (a: unknown) => { const q = isObj(a) ? a : {}; return { t: isNum(q.t) ? q.t : null, g: isNum(q.g) ? q.g : null }; };
+    p.months = { unit: text(m.unit, '%'), list: objs(m.list).filter((q) => text(q.id)).map((q) => ({ id: text(q.id), month: text(q.month), reserve: amount(q.reserve), control: amount(q.control), mill: amount(q.mill), ...(Array.isArray(q.blocks) ? { blocks: q.blocks.filter((b) => typeof b === 'string') } : {}), ...(text(q.note) ? { note: text(q.note) } : {}) })) };
+  }
   if (p.sections !== undefined) {
     p.sections = objs(p.sections).filter((s) => text(s.id) && [s.cx, s.cy, s.azimuth, s.halfLength, s.halfWidth].every(isNum) && (s.halfLength as number) > 0 && (s.halfWidth as number) > 0);
     for (const s of p.sections as Obj[]) { s.id = text(s.id); s.name = text(s.name, 'Section'); if (s.series !== undefined) s.series = text(s.series) || undefined; }

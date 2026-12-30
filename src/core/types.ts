@@ -309,6 +309,8 @@ export interface Project {
   areas?: Area[];
   planned?: PlannedHole[];
   layouts?: Layout[];
+  /** Reserve model, grade control and plant, month by month. */
+  months?: import('./months').Months;
   /** Sections the user saved, by name. */
   sections?: SavedSection[];
   /** Last view settings, restored when the project opens. */

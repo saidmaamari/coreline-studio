@@ -305,6 +305,7 @@ const ribbon = new Ribbon([
     ] },
     { label: 'Dig', tools: [
       { id: 'dig', label: 'Dig blocks', also: 'grade control ore waste polygon outline dilution ore loss flitch mark out field', what: 'Outline ore and waste on a flitch. Gives the tonnes, grade and dilution of each block, and files for the field.', icon: 'dig', run: toggleTool('dig'), on: toolLit('dig'), off: needData },
+      { ...dataTool('months', 'Reconciliation', 'Month by month: the ore the reserve model promised, the ore grade control sent, and what the plant received.', 'months'), also: 'monthly reserve grade control mill plant actual planned compare factor', off: () => null },
     ] },
   ] },
   { id: 'layout', label: 'Layout', groups: [
@@ -638,7 +639,7 @@ async function loadDemo() {
 async function renewDemo(old: Project): Promise<Project> {
   const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.qc = old.qc;
+  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.months = old.months; p.qc = old.qc;
   // Holes the user added stay, with their data.
   p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
   for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
