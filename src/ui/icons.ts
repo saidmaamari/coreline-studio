@@ -120,6 +120,9 @@ const P = {
   // Solids
   solid: '<path class="f1 o" d="M9 5l12-2 8 9-13 4z"/><path class="f3 o" d="M9 5l7 11-5 13-8-14z"/><path class="f5 o" d="M16 16l13-4-5 14-13 3z"/><path class="s thin" d="M16 16l8 10"/>',
   raise: `<path class="s thin" stroke-dasharray="2 1.500" d="M3 24l11-6 11 4"/>${box(14, 30, 11, 11, 11, 'ga o', 'f4 o', 'f5 o')}${arrow(26, 9, 0, 1.2)}`,
+  drawLines: '<path class="f1 o" d="M2.5 9c7-3 12 3 27-1v5c-13 5-19-1-27 1z"/><path class="f3 o" d="M2.5 14c8-2 14 4 27-1v15h-27z"/><path class="s x" d="M4 25l7-5 6 2"/><circle class="f6 h" cx="4.5" cy="25" r="2"/><circle class="f6 h" cx="11" cy="20" r="2"/><path class="ga o" d="M17 23l2-6L28 6l4 3.500-9 11z"/><path class="f6" d="M17 23l2-6 4 3.500z"/>',
+  events: '<path class="f1 o" d="M2.500 8c9-3 18-1 27 0v6c-9 0-18 3-27 0z"/><path class="f3 o" d="M2.500 14c9 3 18 0 27 0v7c-9 1-18 3-27 0z"/><path class="f5 o" d="M2.500 21c9 3 18 1 27 0v8h-27z"/><path class="ga o" d="M17 29c-1-6 0-14 5-15s6 9 4 15z"/><path class="s x" d="M6 4l8 26"/>',
+  sideBySide: '<path class="ga o" d="M2.500 4h13v12h-13z"/><path class="f3 o" d="M16.500 4h13v12h-13z"/><path class="f1 o" d="M2.500 17h27v11h-27z"/><path class="f5" d="M4 26c6-7 10-1 15-4s7-1 9-1v5.500H4z"/><path class="s thin" d="M5 13l3-5 3 3 2-4"/>',
   link: '<path class="f3" d="M3 24l7-15 12 1 7 14-13 6z" opacity=".75"/><path class="f5" d="M16 30l-2-17 8-3 7 14z" opacity=".6"/><path class="f4 o" d="M3 24l12-5 14 5-13 6z"/><path class="ga o" d="M10 9l7-4 5 5-8 3z"/><path class="s thin" d="M3 24l7-15M16 30l-2-17M29 24l-7-14"/>',
   shell: `<g opacity=".55">${cubes(16, 31, 4.8, 3, () => 0)}</g><path class="f6 o" d="M9 17c0-5 4-7 8-6s8 3 6 8-7 6-10 4-4-3-4-6z"/><path class="hl" d="M12 15c1-2 3-2.500 5-2l-.5 1.500c-1.500-.3-2.800.2-3.400 1.300z"/>`,
   // Layers

@@ -174,7 +174,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'pit' | 'schedule';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'pit' | 'schedule';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
