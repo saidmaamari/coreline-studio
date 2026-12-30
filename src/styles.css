@@ -1112,3 +1112,10 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .sn-line { fill: none; stroke: var(--text); stroke-width: 0.9; stroke-opacity: 0.75; pointer-events: none; }
 .sn-ring { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-dasharray: 5 3; pointer-events: none; }
 .struct-pick { border: 1px solid var(--accent-2); border-radius: var(--radius); padding: 8px 10px; margin: 8px 0; } .struct-pick .row-actions { margin-top: 6px; }
+
+.log-columns { display: flex; flex-direction: column; gap: 6px; }
+.photo-add .table-scroll { max-height: 46vh; } .photo-add td.file { max-width: 260px; overflow: hidden; text-overflow: ellipsis; } .photo-add td input { width: 100%; min-width: 84px; } .photo-add tr.need td { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.photo-big img { display: block; max-width: 100%; max-height: 64vh; margin: 0 auto 10px; } .photo-big .row-actions { align-items: center; }
+.print-set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px); gap: 18px; align-items: start; } .print-look { width: 100%; border: 1px solid var(--line-2); background: #fff; }
+@media (max-width: 700px) { .print-set { grid-template-columns: 1fr; } }
+.print-pages { display: none; } .print-pages img { display: block; break-after: page; }

@@ -15,6 +15,10 @@ import { autoMap, buildCollars, buildIntervalTable, buildSamples, buildSurveys, 
 import { EXTRA, FIELD_NAME, inDegrees, isSamples, missingFields, NEEDED, outlook } from '../io/outlook';
 import { importGuide, outlookList } from './importGuide';
 import { LAYER_ACCEPT } from '../io/layers';
+import { asCurves } from '../io/mapping';
+import { depthSteps, isLas, lasTable } from '../io/curves';
+import { isPhoto } from '../core/photos';
+import { addPhotos } from './photoImport';
 import { parseFile, toCsv, type RawTable } from '../io/parse';
 import { emptyProject, newId } from '../store/db';
 import { state } from '../state';
@@ -35,7 +39,7 @@ export function openImport(files?: File[], asTable = false, add = false, given: 
   const drop = h('div', { class: 'dropzone' },
     h('div', { class: 'drop-title' }, 'Drop your files here'),
     h('button', { class: 'btn primary', onclick: () => pick() }, 'Choose files'),
-    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage or KML. Files are read on this computer only.'),
+    h('div', { class: 'hint' }, 'CSV, TXT, Excel, DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage, KML, LAS or core photos. Files are read on this computer only.'),
   );
   const guide = h('details', { class: 'advanced import-guide', open: true }, h('summary', null, 'What each file needs'), importGuide(), h('button', { class: 'btn link', onclick: () => downloadTemplates() }, 'Download example drill hole files'));
   const ahead = h('div');
@@ -193,12 +197,14 @@ export function openImport(files?: File[], asTable = false, add = false, given: 
   const toBlocks = (f: File, more: File[] = []) => void openBlockImport([f, ...more], (x) => openImport([x], true, add));
   const addFiles = async (all: File[]) => {
     // Elevation, pictures and CAD files are not tables: they have their own window.
-    const odd = all.find((f) => !isLayerFile(f.name) && !/\.(csv|txt|tsv|xlsx)$/i.test(f.name));
+    const shots = all.filter((f) => isPhoto(f.name));
+    if (shots.length) { all = all.filter((f) => !isPhoto(f.name)); if (!all.length && !items.length) closeModal(); if (all.length || items.length) toast('Add the core photos once the holes are in.', 'info', 7000); else void addPhotos(shots); }
+    const odd = all.find((f) => !isLayerFile(f.name) && !isTable(f.name));
     if (odd) toast(cannotOpen(odd.name), 'error', 7000);
-    all = all.filter((f) => isLayerFile(f.name) || /\.(csv|txt|tsv|xlsx)$/i.test(f.name));
+    all = all.filter((f) => isLayerFile(f.name) || isTable(f.name));
     if (!all.length) return;
-    const layerFiles = all.filter((f) => isLayerFile(f.name)), fs = all.filter((f) => !isLayerFile(f.name));
-    if (layerFiles.length) { if (!fs.length && !items.length) closeModal(); void importLayerFiles(layerFiles); }
+    const layerFiles = all.filter((f) => isLayerFile(f.name)), fs = all.filter((f) => !isLayerFile(f.name) && !isLas(f.name)), las = all.filter((f) => isLas(f.name));
+    if (layerFiles.length) { if (!fs.length && !las.length && !items.length) closeModal(); void importLayerFiles(layerFiles); }
     for (const f of fs) {
       try {
         if (!asTable && /\.(csv|txt)$/i.test(f.name) && looksLikeBlockModel(openBlockCsv(await f.slice(0, 60_000).text()))) {
@@ -207,12 +213,22 @@ export function openImport(files?: File[], asTable = false, add = false, given: 
           return;
         }
         const tables = await parseFile(f);
-        for (const raw of tables) items.push({ raw, map: autoMap(raw), file: f });
+        for (const one of tables) { const raw = asCurves(one) ?? one; items.push({ raw, map: autoMap(raw), file: f }); }
       } catch (e) {
         toast(e instanceof Error ? e.message : String(e), 'error', 6000);
       }
     }
+    if (las.length) try {
+      const known = [...(state.project?.collars.map((c) => c.holeId) ?? []), ...items.filter((q) => q.map.kind === 'collar').flatMap((q) => buildCollars(q.raw, q.map).collars.map((c) => c.holeId))];
+      const raw = depthSteps(lasTable(await Promise.all(las.map(async (f) => ({ name: f.name, text: await f.text() }))), known), 0, 1);
+      items.push({ raw, map: autoMap(raw), file: las[0] });
+    } catch (e) { toast(e instanceof Error ? e.message : String(e), 'error', 6000); }
     if (items.length) guide.open = false;
+    // Only samples or curves, of holes that are open here: they belong with them, also in the demo.
+    if (p && !fresh && items.length && items.every((q) => isSamples(q.map.kind) && q.map.fields.holeId !== undefined && q.map.fields.x === undefined)) {
+      const here = new Set(p.collars.map((c) => c.holeId));
+      if (items.every((q) => here.has(String(q.raw.rows[0]?.[q.map.fields.holeId!] ?? '').trim()))) target.value = 'add';
+    }
     // The first file suggests the names; both can be typed over.
     const from = items[0]?.raw.source.split(/[›.]/)[0].trim() ?? '', start = from.replace(/[ _-]?(collars?|assays?|surveys?|litho(logy)?|logging)$/i, '').trim() || from;
     if (!name.value) name.value = start;
@@ -354,19 +370,21 @@ function turnSurveys(l: Project['surveys'], back: ((x: number, y: number) => [nu
   }
 }
 
-const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage or KML.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
+const cannotOpen = (name: string) => `${name}: this kind of file cannot be added here. Use CSV, TXT, Excel (.xlsx), DUF, DXF, OBJ, GeoTIFF, shapefile, GeoPackage, KML, LAS, JPG or PNG.${/\.json$/i.test(name) ? ' To open a saved project, use the project name at the top left.' : ''}`;
 /** Any files the app reads, sorted to the right window. `layer`: the user's layer they go into, or null. */
 export async function openFiles(files: File[], openProject: (f: File) => Promise<void>, layer: string | null = null): Promise<void> {
   state.into = layer;
-  const known = files.filter((f) => isLayerFile(f.name) || /\.(csv|txt|tsv|xlsx|json)$/i.test(f.name));
+  const known = files.filter((f) => isLayerFile(f.name) || /\.(json)$/i.test(f.name) || isTable(f.name) || isPhoto(f.name));
   if (known.length < files.length) toast(cannotOpen(files.find((f) => !known.includes(f))!.name), 'error', 7000);
   if (!known.length) return;
   const saved = known.find((f) => /\.json$/i.test(f.name));
   if (saved) return openProject(saved);
+  if (known.every((f) => isPhoto(f.name))) return addPhotos(known);
   if (known.every((f) => isLayerFile(f.name))) return importLayerFiles(known);
   openImport(known, false, !!layer);
 }
-const ANY_FILE = `.csv,.txt,.tsv,.xlsx,${LAYER_ACCEPT}`;
+const isTable = (name: string) => /\.(csv|txt|tsv|xlsx|las)$/i.test(name);
+const ANY_FILE = `.csv,.txt,.tsv,.xlsx,.las,.jpg,.jpeg,.png,${LAYER_ACCEPT}`;
 
 function downloadTemplates() {
   const p = buildDemoProject(), ours = (r: { holeId: string }) => r.holeId.startsWith('MZD'); // exploration holes only

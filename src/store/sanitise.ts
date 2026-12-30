@@ -191,6 +191,10 @@ export function sanitiseProject(raw: unknown): Project {
   const b = p.benching;
   if (b !== undefined && !(isObj(b) && isNum(b.height) && b.height >= 0.1 && isNum(b.base) && Number.isInteger(b.flitches) && (b.flitches as number) >= 1 && (b.flitches as number) <= 100)) delete p.benching;
   if (p.settings !== undefined) p.settings = isObj(p.settings) ? Object.fromEntries(Object.entries(p.settings).filter(([, v]) => typeof v === 'string' || isNum(v))) : {};
+  if (p.photos !== undefined) {
+    p.photos = objs(p.photos).filter((q) => q.data instanceof Uint8Array && isNum(q.from) && isNum(q.to) && (q.to as number) > (q.from as number));
+    for (const q of p.photos as Obj[]) { q.id = text(q.id); q.holeId = text(q.holeId); q.name = text(q.name); q.w = num(q.w, 4); q.h = num(q.h, 1); }
+  }
   if (p.structures !== undefined) {
     if (!isObj(p.structures)) delete p.structures;
     else {

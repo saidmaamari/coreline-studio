@@ -19,7 +19,7 @@ import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
 import { holeValues, shortNames, type HoleValue } from './core/values';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange' | 'undo';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange' | 'undo' | 'photos';
 
 export interface Extent { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
 

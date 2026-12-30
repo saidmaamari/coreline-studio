@@ -44,7 +44,11 @@ export interface IntervalTable {
   role: 'assay' | 'lithology' | 'other';
   columns: { name: string; kind: ColumnKind; unit?: string; /** Calculated field: formula over other columns of this table. */ formula?: string }[];
   rows: IntervalRow[];
+  /** Readings every few centimetres, drawn as a line on the log. */
+  curve?: boolean;
 }
+/** A picture of the core between two depths. `data` is a JPEG. */
+export interface CorePhoto { id: string; holeId: string; from: number; to: number; name: string; w: number; h: number; data: Uint8Array }
 
 export interface ProjectStyle {
   categoryColors: Record<string, Record<string, string>>; // column -> value -> #hex
@@ -305,6 +309,7 @@ export interface Project {
   qc?: QcData;
   /** Oriented-core structural measurements (veins, faults, bedding...). */
   structures?: StructureData;
+  photos?: CorePhoto[];
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
   /** The user's own layers, in order. Missing = saved before there were any. */

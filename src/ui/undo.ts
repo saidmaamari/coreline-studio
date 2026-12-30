@@ -9,7 +9,7 @@ import { clearOffers } from './remove';
 let history: History | null = null, of: object | null = null, due = 0, first = 0, held = false, busy = false;
 const now = () => snap(state.project!, state.models, state.section);
 
-const NAMES: Partial<Record<Part, string>> = { name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Areas', planned: 'Planned holes', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', grid: 'Mine grid', models: 'Block models', section: 'Section' };
+const NAMES: Partial<Record<Part, string>> = { photos: 'Core photos', name: 'Project name', crs: 'Coordinate system', settings: 'Settings', benching: 'Benches and flitches', collars: 'Drill holes', surveys: 'Surveys', tables: 'Data tables', structures: 'Structures', qc: 'QA/QC', style: 'Colours and classes', areas: 'Areas', planned: 'Planned holes', mapLayers: 'Map layers', layers: 'Layers', holeSets: 'Layers', names: 'Names', sections: 'Sections', grid: 'Mine grid', models: 'Block models', section: 'Section' };
 /** What changed, in a word. Colours come along with almost everything, so they are named only when they changed alone. */
 const nameOf = (p: Part[]) => { const l = p.filter((k) => k !== 'style'), n = [...new Set((l.length ? l : p).map((k) => NAMES[k] ?? k))]; return `Change to ${n.slice(0, 2).join(' and ').toLowerCase()}`; };
 

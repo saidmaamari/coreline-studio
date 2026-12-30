@@ -10,6 +10,8 @@ const GROUPS: { title: string; icon: IconName; note: string; rows: Row[] }[] = [
     { name: 'Survey', needs: 'Hole ID, Depth, Dip', more: 'Azimuth', gives: 'The real path of holes that lean or bend' },
     { name: 'Assays', needs: 'Hole ID, From, To', more: 'Any grades: Cu, Au, Fe…', gives: 'Holes coloured by grade' },
     { name: 'Logging', needs: 'Hole ID, From, To', more: 'Any codes: rock type, weathering…', gives: 'Holes coloured by rock' },
+    { name: 'Geophysics', needs: 'A LAS file, or a table with Hole ID and Depth', more: 'Any readings: gamma, density, calliper…', gives: 'Curves on the hole log. They colour the holes too' },
+    { name: 'Core photos', needs: 'JPG or PNG, named with the hole and depths, such as DH001_12.0-15.0.jpg', more: 'Other names work: you fill in the depths', gives: 'Photos beside the hole log, also when printed' },
   ] },
   { title: 'Surface samples', icon: 'samples', note: 'Soil, rock chips and trenches. A trench that has From and To can also go in as a drill hole with a dip of 0.', rows: [
     { name: 'Samples', needs: 'Easting, Northing', more: 'Elevation, sample name, any grades and codes', gives: 'Points coloured by grade, and a grid between them' },

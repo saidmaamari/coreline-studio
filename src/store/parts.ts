@@ -45,7 +45,7 @@ function change(m: ModelEntry, fn: (a: Float32Array) => Float32Array): ModelEntr
 /** Store the large models of a project apart when it is too large to store whole. Gives what to store as the project, and what to do after. */
 export async function putParts(p: Project): Promise<{ record: Project; tidy: () => Promise<void> }> {
   const models = (p.models ?? []) as ModelEntry[], layers = (p.mapLayers ?? []).flatMap((l) => Object.values(l).filter((v): v is ArrayBufferView => ArrayBuffer.isView(v)));
-  const far = bytes([...models.flatMap(arraysOf), ...layers]) > WHOLE ? models.filter((m) => bytes(arraysOf(m)) > LARGE_MODEL) : [];
+  const far = bytes([...models.flatMap(arraysOf), ...layers, ...(p.photos ?? []).map((q) => q.data)]) > WHOLE ? models.filter((m) => bytes(arraysOf(m)) > LARGE_MODEL) : [];
   const drop = async (used: Set<string>) => { for (const k of await run('readonly', (s) => s.getAllKeys(mine(p.id)))) if (!used.has(String(k))) await run('readwrite', (s) => s.delete(k)); };
   if (!far.length) return { record: p, tidy: async () => { if (split.delete(p.id)) await drop(new Set()); } };
   // Another tab may have tidied up, so what is there is looked at and not remembered.
