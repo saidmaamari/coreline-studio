@@ -1,4 +1,5 @@
 // Draws the things on a layout page. Always black on white, in both themes. Each item draws inside its own box, in millimetres.
+import { digLine } from '../dig';
 import { chosenGround, classesOf, countAreas, int, levelText, mainClass, meanGrade, r2, shortName, spanText, windowOf, type Pick } from '../measure';
 import { densityPerClass, areaRange, bbox, boxPts, clipConvex, labelPoint, mergeTotals, polyArea, type Pt } from '../core/mine';
 import { through } from '../models';
@@ -149,7 +150,8 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
   if (it.show.grid) { c.globalAlpha = 0.4; each(win[0], win[2], (x) => p.line(sx(x) / k, 0, sx(x) / k, it.h, 0.15)); each(win[1], win[3], (y) => p.line(0, sy(y) / k, it.w, sy(y) / k, 0.15)); c.globalAlpha = 1; }
   if (it.show.design) for (const L of state.mapLayers) if (L.kind === 'lines' && L.visible) design(c, L, lv, sx, sy, Math.max(0.7, 0.35 * k));
   const path = (o: Pt[]) => { c.beginPath(); o.forEach(([x, y], i) => (i ? c.lineTo(sx(x), sy(y)) : c.moveTo(sx(x), sy(y)))); c.closePath(); };
-  const shown = state.areas.filter((a) => (l.area === 'all' || a.id === l.area || (l.area === '*' && !a.hidden)) && areaRange(a, z));
+  const dug = !!state.areas.find((a) => a.id === l.area)?.dig; // a page of one dig block shows the blocks beside it too
+  const shown = state.areas.filter((a) => (l.area === 'all' || a.id === l.area || ((l.area === '*' || (dug && a.dig)) && !a.hidden)) && areaRange(a, z));
   if (it.show.areas) for (const a of shown) { path(a.outline as Pt[]); c.strokeStyle = '#fff'; c.lineWidth = 1.4 * k; c.stroke(); path(a.outline as Pt[]); c.strokeStyle = INK; c.lineWidth = 0.65 * k; c.stroke(); }
   const dot = (x: number, y: number, fill: string, name: string) => {
     if (x < win[0] || x > win[2] || y < win[1] || y > win[3]) return;
@@ -159,8 +161,8 @@ function drawMap(p: Pen, l: Layout, it: LayoutMap) {
   if (it.show.holes) for (const q of state.shownCollars()) dot(q.x, q.y, '#ffffff', q.holeId);
   if (it.show.planned) for (const q of state.planned) dot(q.x, q.y, q.color, q.name);
   if (it.show.areas && it.show.labels) for (const a of shown) {
-    const L = [state.digName(state.areas.indexOf(a), lv)], s = 2.7;
-    if (m && it.show.blocks) {
+    const L = a.dig ? [a.name, ...digLine(a).split(', ')] : [state.digName(state.areas.indexOf(a), lv)], s = 2.7;
+    if (!a.dig && m && it.show.blocks) {
       const c2 = classesOf(m), r = countAreas(m, [a], z, c2), t = r && mergeTotals(r.classes);
       if (r && t?.volume) L.push(m.kind === 'grade' ? `${fmt(meanGrade(t))} ${m.meta!.unit}` : c2.names[mainClass(r)], `${int(t.volume)} m³`);
     }

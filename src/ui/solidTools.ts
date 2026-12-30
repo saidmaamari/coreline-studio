@@ -4,6 +4,7 @@ import { aroundBlocks, link, raise, solidLayer } from '../core/makeSolid';
 import { hasDepth, type Pt } from '../core/mine';
 import type { Area, LinesLayer } from '../core/types';
 import { classesOf, int, r2 } from '../measure';
+import { drawn } from '../models';
 import { closedIn, partsOf, solidsDxf } from '../io/solids';
 import { state } from '../state';
 import { newId } from '../store/db';
@@ -102,7 +103,7 @@ function chooseLinked(list: Flat[], on: Set<string>): Promise<Flat[] | 'draw' | 
 
 /** A solid around the blocks of the shown model that are above a cut-off, or of one rock type. */
 export function fromModel(host: SolidHost, btn: HTMLElement) {
-  const m = state.activeModel();
+  const lead = state.activeModel(), m = lead && drawn(lead); // only the blocks that are drawn
   if (!m?.visible || !m.result || !m.meta) return;
   const r = m.result, meta = m.meta, k = classesOf(m), g = r.grid, block = g.dx * g.dy * g.dz, layer = state.layerOf(modelKey(m.id))?.id ?? null;
   const make = (name: string, pick: { from: number } | { code: number }) => {

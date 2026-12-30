@@ -427,6 +427,10 @@ details.advanced > summary { cursor: pointer; font-size: 12px; color: var(--text
 .empty-state h3 { margin: 0; color: var(--text); font-size: 16px; }
 .sec-handle { box-sizing: border-box; border-radius: 50%; background: var(--c-section); border: 2px solid var(--bg-2); box-shadow: 0 1px 4px var(--shadow); cursor: grab; }
 .sec-handle.side { border-radius: 4px; cursor: ew-resize; }
+.sec-handle.shape { background: var(--bg-2); border-color: var(--c-area); display: grid; place-items: center; }
+.sec-handle.shape.mid { opacity: .75; border-width: 1.5px; }
+.sec-handle.shape.ramp { background: var(--c-area); color: var(--bg-2); border-color: var(--bg-2); font-size: 10px; font-weight: 700; line-height: 1; }
+.height-label { color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translate(-50%, -50%); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); }
 .sec-handle.move { background: var(--bg-2); border-color: var(--c-section); cursor: move; }
 
 .seg.small { margin: 6px 0 8px; }
@@ -1063,6 +1067,25 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .parts .swatch { margin-right: 6px; }
 .parts td { white-space: nowrap; }
 
+/* ---------- Several models at once, and which of their blocks are drawn ---------- */
+.legend-part + .legend-part { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+.under.many { max-width: min(36vw, 480px); white-space: nowrap; }
+.under.many i { font-style: normal; color: var(--text-3); }
+.under.many i:not(:first-child) { margin-left: 8px; }
+.filter-editor { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.filter-row { width: 100%; border: 1px solid var(--line); border-radius: var(--r-s); padding: 6px; }
+.filter-head { display: flex; align-items: center; gap: 4px; }
+.filter-head select { flex: 1; min-width: 0; }
+.filter-range { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.filter-num { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; }
+.filter-num input { width: 100%; min-width: 0; }
+.filter-codes { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 168px; overflow: auto; }
+.filter-codes .inline { gap: 6px; }
+
+/* ---------- Dig blocks ---------- */
+.dig-table td .btn.link { display: inline-flex; align-items: center; gap: 6px; padding: 0; text-align: left; }
+.dig-table tr.sel td { background: var(--hover); }
+
 /* Views side by side */
 .views.split { display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 3px; background: var(--line-2); }
 .views.split > .view { position: relative; inset: auto; min-width: 0; min-height: 0; background: var(--bg); }
@@ -1095,3 +1118,20 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
   .views.split .map-banner.pen { display: none; }
   body:has(.views.split) .draw-say { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: var(--r-s); font-weight: 600; }
 }
+
+/* ---------- Reconciliation, month by month ---------- */
+.months h3 { margin: 4px 0 0; font-size: 14px; }
+.months table.grid thead th.span { text-align: center; border-left: 1px solid var(--line); }
+.months-in input[type=number] { width: 100%; min-width: 84px; text-align: right; }
+.months-in input[type=month] { min-width: 150px; padding: 6px 8px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line-2); border-radius: var(--r-s); }
+.months-in .row-actions { display: flex; align-items: center; gap: 4px; }
+.months-in tbody th .hint { font-weight: 400; max-width: 220px; white-space: normal; }
+.months-out td.good { color: var(--ok); } .months-out td.fair { color: var(--warn-text); } .months-out td.bad { color: var(--danger-text); }
+.month-blocks { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px; margin-top: 4px; }
+.month-level { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 0 0 24px; }
+.month-blocks .inline { gap: 6px; }
+
+/* Lists of lines and points to build a surface from */
+.pick-list { display: grid; gap: 2px; max-height: 200px; overflow-y: auto; }
+.pick-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; }
+.pick-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

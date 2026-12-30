@@ -82,7 +82,7 @@ export interface Benching {
   naming?: 'rl' | 'ul';
 }
 
-/** An outline with a top and a bottom (project coordinates). The app no longer makes these; projects that have them keep them. */
+/** An outline with a top and a bottom (project coordinates). Dig blocks are areas with `dig`; areas without it come from earlier versions and are kept. */
 export interface Area {
   id: string;
   name: string;
@@ -92,6 +92,8 @@ export interface Area {
   hi?: number;
   /** Switched off in the layer list. */
   hidden?: boolean;
+  /** A dig block, and where it is sent. */
+  dig?: 'ore' | 'waste';
 }
 
 /** A hole planned on the map; not drilled yet, so it is kept apart from the drill data. */
@@ -114,6 +116,10 @@ export interface PlannedHole {
 export interface ProjectSettings {
   /** Put in front of dig block numbers, e.g. RAK. */
   digPrefix?: string;
+  /** What dig blocks are counted on: a block model, its column, and the grade that ore starts at. */
+  digModel?: string;
+  digField?: string;
+  digFrom?: number;
   preparedBy?: string;
   company?: string;
   holePrefix?: string;
@@ -179,7 +185,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'surface' | 'contours' | 'cut' | 'cutsurface' | 'pit' | 'blast';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'dig' | 'surface' | 'contours' | 'cut' | 'cutsurface' | 'pit' | 'blast';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
@@ -314,6 +320,8 @@ export interface Project {
   /** Blast patterns; their holes are in `planned`. */
   blasts?: Blast[];
   layouts?: Layout[];
+  /** Reserve model, grade control and plant, month by month. */
+  months?: import('./months').Months;
   /** Sections the user saved, by name. */
   sections?: SavedSection[];
   /** Last view settings, restored when the project opens. */

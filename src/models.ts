@@ -2,6 +2,7 @@
 // One column is on screen at a time; `kind`, `result` and `meta` of the entry always mirror that one.
 import type { ModelEntry, ModelMeta } from './state';
 import type { ModelResult } from './model/engine';
+import { asks, filterText, passing } from './core/blockFilter';
 
 export interface ModelAttr { kind: 'grade' | 'geology'; result: ModelResult; meta: ModelMeta }
 
@@ -65,6 +66,37 @@ export function attrOf(m: ModelEntry, field: string): ModelAttr | null {
   const attr: ModelAttr = { kind: 'geology', meta: { field, label: columnOf(field), unit: '', sg: 0, method: 'Material class of each block' }, result: { kind: 'geology', grid: from.result.grid, values, meshes: [], variogram: null, elapsedMs: 0, categories: names, proportions: [] } };
   zoned.set(from.result.values, { key, attr });
   return attr;
+}
+
+/** Conditions of a model that ask something about a column it has. */
+export const activeFilters = (m: ModelEntry) => (m.filters ?? []).filter((f) => asks(f) && m.attrs.some((a) => a.meta.field === f.field));
+export const filtersText = (m: ModelEntry): string => activeFilters(m).map((f) => filterText(f, m.attrs.find((a) => a.meta.field === f.field)!.meta.label)).join(' and ');
+
+const masks = new WeakMap<ModelAttr, { key: string; of: ModelAttr[]; mask: Uint8Array | null }>();
+/** Blocks that meet the conditions of a model, or null when it has none. */
+export function blocksKept(m: ModelEntry): Uint8Array | null {
+  const f = activeFilters(m);
+  if (!f.length) return null;
+  const key = JSON.stringify(f), had = masks.get(m.attrs[0]);
+  if (had?.key === key && had.of.length === m.attrs.length && had.of.every((a, i) => a === m.attrs[i])) return had.mask;
+  const mask = passing(m.attrs[0].result.values.length, f, (field) => { const a = m.attrs.find((q) => q.meta.field === field); return a ? { kind: a.kind, values: a.result.values, categories: a.result.categories } : null; });
+  masks.set(m.attrs[0], { key, of: [...m.attrs], mask });
+  return mask;
+}
+const cut = new WeakMap<Uint8Array, Map<Float32Array, ModelResult>>();
+/** The model as it is drawn: blocks that do not meet its conditions are empty. The model itself is not changed. */
+export function drawn(m: ModelEntry): ModelEntry {
+  const mask = m.result ? blocksKept(m) : null, r = m.result;
+  if (!mask || !r || mask.length !== r.values.length) return m;
+  let made = cut.get(mask);
+  if (!made) cut.set(mask, (made = new Map()));
+  let result = made.get(r.values);
+  if (!result) {
+    const none = m.kind === 'geology' ? -1 : NaN;
+    if (made.size > 1) made.clear(); // one column is on screen at a time
+    made.set(r.values, (result = { ...r, values: r.values.map((v, i) => (mask[i] ? v : none)), meshes: [] }));
+  }
+  return { ...m, result };
 }
 
 /** The same model seen through one of its columns, or null when it does not have it. The model itself is not changed. */

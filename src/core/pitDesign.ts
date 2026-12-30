@@ -220,5 +220,3 @@ export function underGround(l: PitLine, ground: (x: number, y: number) => number
   return out.filter((q) => q.length > 3).map((q) => ({ kind: l.kind, closed: false, line: Float64Array.from(q) }));
 }
 
-export type { ManifoldToplevel };
-export const insidePit = (p: Pit, x: number, y: number) => pointInPoly(x, y, p.rim);

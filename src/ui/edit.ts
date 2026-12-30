@@ -62,7 +62,7 @@ function put(items: Clip[], into: string | null | undefined, word: string) {
   for (const c of items) {
     const id = newId();
     if (c.kind === 'area') { (p.areas ??= []).push({ ...c.it, id, hidden: false, outline: c.it.outline.map(([x, y]) => [x, y]), name: freeName(c.it.name, state.areas.map((a) => a.name)) }); keys.push({ key: areaKey(id), layer: here(c.from) }); made.push({ kind: 'area', id }); }
-    else if (c.kind === 'planned') { (p.planned ??= []).push({ ...c.it, id, name: freeName(c.it.name, [...state.planned.map((q) => q.name), ...p.collars.map((q) => q.holeId)]) }); made.push({ kind: 'planned', id }); }
+    else if (c.kind === 'planned') { (p.planned ??= []).push({ ...c.it, blast: undefined, id, name: freeName(c.it.name, [...state.planned.map((q) => q.name), ...p.collars.map((q) => q.holeId)]) }); made.push({ kind: 'planned', id }); }
     else if (c.kind === 'layer') { (p.mapLayers ??= []).push({ ...copyLayer(c.it), id, visible: true, name: freeName(c.it.name, state.mapLayers.map((l) => l.name)) }); keys.push({ key: mapKey(id), layer: here(c.from) }); made.push({ kind: 'layer', id }); }
     else { state.models.push({ ...c.it, attrs: [...c.it.attrs], id, visible: false, role: undefined, name: freeName(c.it.name, state.models.map((m) => m.name)) }); keys.push({ key: modelKey(id), layer: here(c.from) }); made.push({ kind: 'model', id }); }
   }
@@ -114,7 +114,11 @@ function apply(list: Target[], s: Shift) {
     if (t.kind === 'planned') { const q = p.planned?.find((x) => x.id === t.id); if (q) { const [x, y] = shifted(s, q.x, q.y); set(q, { x: r(x), y: r(y), z: r(q.z + s.dz), azimuth: r((((q.azimuth + s.turn) % 360) + 360) % 360) }); } }
     if (t.kind === 'layer') {
       const l = p.mapLayers?.find((q) => q.id === t.id);
-      if (l?.kind === 'lines') set(l, shiftLines(l, s));
+      if (l?.kind === 'lines') {
+        // A pit design keeps what it was made from in step with its lines.
+        const to = ([x, y]: Pt): Pt => { const q = shifted(s, x, y); return [r(q[0]), r(q[1])]; }, q = l.pit;
+        set(l, { ...shiftLines(l, s), ...(q ? { pit: { ...q, outline: q.outline.map(to), floor: r(q.floor + s.dz), top: q.top === null ? null : r(q.top + s.dz), ramp: q.ramp && { ...q.ramp, start: to(q.ramp.start) } } } : {}) });
+      }
       if (l?.kind === 'image') set(l, { minX: l.minX + s.dx, maxX: l.maxX + s.dx, minY: l.minY + s.dy, maxY: l.maxY + s.dy });
       if (l?.kind === 'dem') set(l, { ox: l.ox + s.dx, oy: l.oy + s.dy, ...(s.dz ? { z: l.z.map((v) => v + s.dz), zmin: l.zmin + s.dz, zmax: l.zmax + s.dz } : {}) });
     }
@@ -173,8 +177,8 @@ function show(keys: Set<DataKey>, on: boolean, rest?: boolean) {
   if (state.project!.structures) state.showStructures = want('structures', state.showStructures);
   for (const a of state.areas) a.hidden = !want(areaKey(a.id), !a.hidden);
   for (const l of state.mapLayers) l.visible = want(mapKey(l.id), l.visible);
-  const live = state.models.find((m) => want(modelKey(m.id), m.visible)) ?? null;
-  state.showModel(live?.id ?? null);
+  for (const m of state.models) m.visible = want(modelKey(m.id), m.visible);
+  state.setModelsShown([], true); // the leading one may have gone
   for (const e of ['view', 'structures', 'mine', 'layers', 'style'] as const) state.emit(e);
 }
 const chosenKeys = () => new Set(chosen().flatMap((t) => keyOf(t) ?? []));

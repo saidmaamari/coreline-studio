@@ -111,7 +111,7 @@ export function blastPanel(host: PitHost): HTMLElement {
   if (!own.length) answer.append(h('div', { class: 'verdict warn' }, 'The holes of this pattern were removed.'), h('button', { class: 'btn', onclick: () => change({}) }, 'Put them back'));
   if (r && c.k) answer.append(result({ title: 'Rock in the blast', span: `${r2(b.lo)} to ${r2(b.hi)} m`, unit: c.unit, column: c.m!.meta!.label, total: r.total, missing: r.missing, ...answerFrom(r, c.k, c.density, c.graded, c.unit) }));
   answer.append(h('button', { class: 'btn', disabled: !own.length, onclick: () => save(b, own, density) }, 'Save the holes and charges as CSV'),
-    h('button', { class: 'btn', onclick: () => host.show() }, 'See it in 3D'),
+    h('button', { class: 'btn', onclick: () => host.look(own.map((q) => ({ kind: 'planned', id: q.id }))) }, 'See it in 3D'),
     h('div', { class: 'hint' }, 'Drag the corners on the map to change the outline. The numbers are a start for the drawing board: the blasting engineer decides. Changing a number places all holes of the pattern again.'),
     h('button', { class: 'btn link', onclick: async () => {
       if (!(await ask('Remove this pattern?', `${b.name} and its ${int(own.length)} holes will be removed. You can undo this.`, 'Remove'))) return;

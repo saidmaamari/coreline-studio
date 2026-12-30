@@ -8,7 +8,7 @@ import { state } from '../state';
 import { newId } from '../store/db';
 import { download, field, fmt, h, numInput, select, toast } from './dom';
 
-export interface ToolHost { drawOutline(under?: Pt[][]): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean }
+export interface ToolHost { /** `snap`: corners take hold of the outlines in `under`. */ drawOutline(under?: Pt[][], snap?: boolean): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean }
 
 const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h('h2', null, title), h('p', null, text));
 

@@ -52,7 +52,21 @@ function mapLayer(l: Obj): boolean {
   if (l.kind !== 'lines' || !(l.xyz instanceof Float64Array && l.starts instanceof Uint32Array && l.kinds instanceof Uint8Array && l.group instanceof Uint16Array)) return false;
   l.groupNames = texts(l.groupNames);
   l.groupColors = Array.isArray(l.groupColors) ? l.groupColors.map(safeColor) : [];
+  if (l.heights !== true) delete l.heights;
+  if (l.pit !== undefined && !pitPlan(l.pit)) delete l.pit; // its lines stay
   return Array.isArray(l.bbox) && l.bbox.length === 6;
+}
+
+const outline = (o: unknown): boolean => Array.isArray(o) && o.length > 2 && o.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1]));
+const above0 = (o: Obj, keys: string[]) => keys.every((k) => isNum(o[k]) && (o[k] as number) > 0);
+/** The numbers a pit design was made from: all of them right, or the design becomes plain lines. */
+function pitPlan(q: unknown): boolean {
+  if (!isObj(q) || !outline(q.outline) || !isNum(q.floor) || !above0(q, ['bench', 'face']) || !isNum(q.berm) || q.berm < 0) return false;
+  if (q.top !== null && !isNum(q.top)) q.top = null;
+  if (typeof q.ground !== 'string') q.ground = null;
+  const r = q.ramp;
+  if (r === null) return true;
+  return isObj(r) && above0(r, ['width', 'gradient']) && (r.way === 'cw' || r.way === 'ccw') && Array.isArray(r.start) && isNum(r.start[0]) && isNum(r.start[1]);
 }
 
 function modelResult(r: unknown): boolean {
@@ -81,6 +95,7 @@ function model(m: Obj): boolean {
   m.name = text(m.name, 'Model');
   m.summary = text(m.summary);
   if (m.note !== undefined) m.note = text(m.note);
+  if (m.filters !== undefined) m.filters = objs(m.filters).filter((f) => text(f.field)).map((f) => ({ field: text(f.field), ...(isNum(f.min) ? { min: f.min } : {}), ...(isNum(f.max) ? { max: f.max } : {}), ...(Array.isArray(f.codes) ? { codes: texts(f.codes) } : {}) }));
   if (Array.isArray(m.attrs) && m.attrs.length) {
     if ((m.result || m.meta) && !modelColumn(m)) { m.result = null; m.meta = null; }
     m.attrs = objs(m.attrs).filter(modelColumn);
@@ -159,9 +174,17 @@ export function sanitiseProject(raw: unknown): Project {
       h.z = num(h.z, 0); h.depth = num(h.depth, 0); h.azimuth = num(h.azimuth, 0); h.dip = num(h.dip, -90);
     }
   }
+  if (p.blasts !== undefined) {
+    p.blasts = objs(p.blasts).filter((b) => text(b.id) && outline(b.outline) && isNum(b.lo) && isNum(b.hi) && b.hi > b.lo && above0(b, ['diameter', 'burden', 'spacing', 'explosive']) && isNum(b.sub) && isNum(b.stemming) && isNum(b.rows));
+    for (const b of p.blasts as Obj[]) { b.name = text(b.name, 'Blast'); b.color = safeColor(b.color); b.stagger = b.stagger === true; b.collar = b.collar === 'ground' ? 'ground' : 'top'; }
+  }
   if (p.areas !== undefined) {
     p.areas = objs(p.areas).filter((a) => Array.isArray(a.outline) && a.outline.length > 2 && a.outline.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1])));
-    for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; }
+    for (const a of p.areas as Obj[]) { a.name = text(a.name); if (!isNum(a.lo)) delete a.lo; if (!isNum(a.hi)) delete a.hi; if (a.dig !== 'ore' && a.dig !== 'waste') delete a.dig; }
+  }
+  if (p.months !== undefined) {
+    const m = isObj(p.months) ? p.months : {}, amount = (a: unknown) => { const q = isObj(a) ? a : {}; return { t: isNum(q.t) ? q.t : null, g: isNum(q.g) ? q.g : null }; };
+    p.months = { unit: text(m.unit, '%'), list: objs(m.list).filter((q) => text(q.id)).map((q) => ({ id: text(q.id), month: text(q.month), reserve: amount(q.reserve), control: amount(q.control), mill: amount(q.mill), ...(Array.isArray(q.blocks) ? { blocks: q.blocks.filter((b) => typeof b === 'string') } : {}), ...(text(q.note) ? { note: text(q.note) } : {}) })) };
   }
   if (p.sections !== undefined) {
     p.sections = objs(p.sections).filter((s) => text(s.id) && [s.cx, s.cy, s.azimuth, s.halfLength, s.halfWidth].every(isNum) && (s.halfLength as number) > 0 && (s.halfWidth as number) > 0);
