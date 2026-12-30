@@ -33,6 +33,8 @@ import { openFinder } from './ui/finder';
 import { icon, type IconName } from './ui/icons';
 import { averagesPanel, noAverages } from './ui/averages';
 import { LayerTree } from './ui/layerTree';
+import { noPit, pitPanel, type PitHost } from './ui/pitPanel';
+import { schedulePanel } from './ui/schedulePanel';
 import { LevelBar } from './ui/levelBar';
 import { menu } from './ui/menu';
 import { showModes, type Mode } from './ui/modes';
@@ -62,7 +64,7 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys', pit: 'Best pit limit', schedule: 'Schedule' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -290,6 +292,10 @@ const ribbon = new Ribbon([
     { label: 'Measure', tools: [
       { id: 'surveys', label: 'Mined volume', also: 'cut fill difference two surveys surfaces dem topography excavated', what: 'What was mined and filled between two surveys of the ground: volume, tonnes and grade on each bench.', icon: 'between', run: toggleTool('surveys'), on: toolLit('surveys'), off: () => (surfaces().length > 1 ? null : 'Add two surveys of the ground first: elevation grids (.tif), or surfaces with faces (.dxf, .obj, .duf).') },
     ] },
+    { label: 'Pit', tools: [
+      { id: 'pit', label: 'Best pit limit', also: 'optimisation optimization ultimate shell whittle lerchs grossmann pseudoflow price cost slope strip ratio', what: 'The pit that earns the most for your prices, costs and wall angles, worked out from a block model, with smaller and larger pits for other prices.', icon: 'pit', run: toggleTool('pit'), on: toolLit('pit'), off: noPit },
+      { id: 'schedule', label: 'Schedule', also: 'plan production month year period bench tonnes chart npv', what: 'Which benches are mined in which month or year, with a chart of ore, waste and grade.', icon: 'schedule', run: toggleTool('schedule'), on: toolLit('schedule'), off: noPit },
+    ] },
     { label: 'Drill', tools: [
       { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => addData() },
     ] },
@@ -491,6 +497,7 @@ layout.onSpace = (on) => {
   requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
 };
 
+const mineHost: PitHost = { again: () => renderTool(), open: (t) => setTool(t), show: (id) => { setView('3d'); requestAnimationFrame(() => three.fit(groundOf([{ kind: 'layer', id }]))); } };
 const checkHost: CheckHost = {
   show: (g, where) => { if (layout.shown || view() !== where) setView(where); setTimeout(() => { if (where === '3d') three.fit(g); else plan.fit(g ?? undefined); }, 60); },
   rows: (t, id) => { data.showRows(t, id); showData('data'); },
@@ -503,7 +510,7 @@ function renderTool() {
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
   if (t === 'averages') { keepFocus(toolBody, () => { const top = toolBody.scrollTop; toolBody.replaceChildren(averagesPanel(renderTool, () => settings('levels'))); toolBody.scrollTop = top; }); return; }
   const top = toolBody.scrollTop;
-  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : h('span'));
+  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : t === 'pit' ? pitPanel(mineHost) : t === 'schedule' ? schedulePanel(mineHost) : h('span'));
   toolBody.scrollTop = top;
 }
 
@@ -681,7 +688,7 @@ state.on('project', () => {
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if (state.tool && ['query', 'averages', 'forecast', 'surveys'].includes(state.tool) && idle(toolPanel)) renderTool();
+  if (state.tool && ['query', 'averages', 'forecast', 'surveys', 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
@@ -692,7 +699,7 @@ data.models = { importModel: () => void openBlockImport(), buildModel: () => { s
 state.on('section', () => ribbon.sync());
 state.on('undo', () => ribbon.sync());
 state.on('target', () => { if (state.tool === 'query' && followTarget()) renderTool(); ribbon.sync(); });
-state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
+state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {
