@@ -29,7 +29,7 @@ import { ThreeView } from './views/three3d';
 import type { Project, ToolKey } from './core/types';
 import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
-import { cursor } from './ui/cursor';
+import { cursor, type ViewKey } from './ui/cursor';
 import { openFinder } from './ui/finder';
 import { icon, type IconName } from './ui/icons';
 import { averagesPanel, noAverages } from './ui/averages';
@@ -40,6 +40,9 @@ import { showModes, type Mode } from './ui/modes';
 import { Ribbon } from './ui/ribbon';
 import { askSeries, openSection, savedSections, sectionForPage } from './ui/sections';
 import { checkHooks, checksPanel, type CheckHost } from './ui/checks';
+import { drawPanel, type DrawHost } from './ui/drawPanel';
+import { eventsPanel, openSetup, rockColumns, type EventsHost } from './ui/eventsPanel';
+import { pen } from './ui/pen';
 import { forecastPanel } from './ui/forecastPanel';
 import { surfaces, surveysPanel } from './ui/surveysPanel';
 import { digPanel } from './ui/digPanel';
@@ -64,7 +67,7 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys', dig: 'Dig blocks' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys', draw: 'Draw lines', events: 'Geology model', dig: 'Dig blocks' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -210,6 +213,7 @@ const ribbon = new Ribbon([
     ] },
   ] },
   { id: 'view', label: 'View', groups: [
+    { label: 'Views', tools: [{ id: 'split', label: 'Side by side', also: 'split screen link views windows', what: 'Map, 3D and section on one screen. A hole you click in one shows in all, and the pointer is marked in the others.', icon: 'sideBySide', run: () => setSplit(!split), on: () => split && !narrow(), off: () => (narrow() ? 'This screen is too small for three views.' : null) }] },
     { label: 'Look from', tools: [
       look('iso', 'Angle', 'From a corner, to see depth.', 'iso'), look('top', 'Top', 'Straight down, like a plan.', 'top'),
       { id: 'sides', label: 'Side', more: true, what: 'From the south, north, west, east or below, or straight at your section.', icon: 'sides', run: (b) => menu(b, [
@@ -271,6 +275,10 @@ const ribbon = new Ribbon([
       { ...dataTool('structures', 'Structures', 'Oriented core to true dip, with a stereonet.', 'stereonet'), small },
       { ...dataTool('qaqc', 'QA/QC', 'Standards, blanks and duplicates: can the lab be trusted?', 'qaqc'), small },
       { id: 'calc', label: 'New column', what: 'Make a column from a formula, a metal equivalent or a grouping.', icon: 'formula', run: () => openCalcField(), off: () => needHoles() ?? (state.project?.tables.length ? null : 'Import assays or logging first.') },
+    ] },
+    { label: 'Interpret', tools: [
+      { id: 'draw-lines', label: 'Draw lines', also: 'digitise polyline contact fault outline string interpretation', what: 'Draw contacts, faults and outlines on a section or in 3D. Points hold on to the logged contacts.', icon: 'drawLines', run: toggleTool('draw'), on: toolLit('draw'), off: needData },
+      { id: 'events', label: 'Geology model', also: 'implicit stratigraphy layers erosion intrusion vein fault timeline', what: 'Put rocks in the order they formed: layers, erosion, intrusions, veins and faults. The model plays it back between your holes.', icon: 'events', run: toggleTool('events'), on: toolLit('events'), off: () => needHoles() ?? (rockColumns().length ? null : 'Import logging with a rock code first.') },
     ] },
     { label: 'Block models', tools: [
       { id: 'blocks', label: 'Open model', what: 'Open a block model saved as .csv, with all its data. Leapfrog, Datamine, Surpac and Vulcan can all save one.', icon: 'reserve', run: () => { state.into = null; void openBlockImport(); } },
@@ -361,7 +369,7 @@ const header = h('header', { class: 'topbar' },
 
 const tree = new LayerTree({
   addFiles: (layer) => addData(layer),
-  buildModel: (id) => { modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
+  buildModel: (id) => { const m = state.models.find((q) => q.id === id); if (m && openSetup(m)) { setTool('events'); return; } modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
   modelLook: (p, id) => three.modelLook(p, id),
   dig: () => setTool('dig'),
   section: (id) => { openSection(id); setView(view() === 'map' && !layout.shown ? 'map' : 'section'); if (view() === 'section') section.show('section'); },
@@ -391,7 +399,7 @@ function showLayers(on: boolean, keep = true) {
   document.body.classList.toggle('layers-off', !on);
   layersBtn.setAttribute('aria-pressed', String(on));
   if (keep) { try { localStorage.setItem('cs.layers', on ? '1' : '0'); } catch { /* storage may be blocked */ } }
-  if (state.project && !layout.shown) requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
+  if (state.project && !layout.shown) requestAnimationFrame(activate);
 }
 tabBar.append(layersBtn);
 { let kept: string | null = null; try { kept = localStorage.getItem('cs.layers'); } catch { /* storage may be blocked */ } showLayers(kept ? kept === '1' : !narrow(), false); }
@@ -399,6 +407,38 @@ tabBar.append(layersBtn);
 for (const v of VIEWS) {
   viewHost.append(v.el);
   tabBar.append(h('button', { class: 'tab', role: 'tab', 'data-key': v.key, onclick: () => setView(v.key) }, icon(v.icon, 20), v.label));
+}
+
+// ---------- Views side by side ----------
+const TOGETHER: ViewKey[] = ['map', '3d', 'section'], REVEAL = { map: plan, '3d': three, section };
+let split = false;
+try { split = localStorage.getItem('cs.split') === '1'; } catch { /* storage may be blocked */ }
+const splitOn = () => split && !narrow() && TOGETHER.includes(state.activeView as ViewKey);
+const onScreen = (key: string) => key === state.activeView || (splitOn() && TOGETHER.includes(key as ViewKey));
+function activate() { for (const v of VIEWS) if (onScreen(v.key)) v.activate(); }
+function setSplit(on: boolean) {
+  split = on;
+  try { localStorage.setItem('cs.split', on ? '1' : '0'); } catch { /* storage may be blocked */ }
+  if (on && !state.section && state.project?.collars.length) { const s = state.defaultSection(); if (s) { state.section = s; state.emit('section'); } }
+  setView(on && !TOGETHER.includes(state.activeView as ViewKey) ? 'map' : state.activeView);
+}
+/** The view that was clicked last is the one the tools work in. */
+for (const v of VIEWS) v.el.addEventListener('pointerdown', () => { if (splitOn() && v.key !== state.activeView) { state.activeView = v.key; showFront(); syncShell(); syncModes(); } }, true);
+state.on('selection', () => { const id = state.selectedHole; if (id && splitOn()) for (const k of TOGETHER) if (k !== state.activeView) REVEAL[k].reveal(id); });
+let wasNarrow = narrow();
+addEventListener('resize', () => { if (narrow() !== wasNarrow) { wasNarrow = narrow(); if (split && state.project && !layout.shown) setView(state.activeView); } });
+const splitBtn = tip(h('button', { class: 'tab split-btn', 'aria-pressed': 'false', onclick: () => setSplit(!split) }, icon('sideBySide', 20), 'Side by side'), 'Side by side', 'Map, 3D and section on one screen. A click in one shows in all.');
+tabBar.append(splitBtn);
+function showFront() {
+  const all = splitOn();
+  cursor.linked = all;
+  viewHost.classList.toggle('split', all);
+  splitBtn.classList.toggle('on', split); splitBtn.setAttribute('aria-pressed', String(split));
+  for (const x of VIEWS) { x.el.classList.toggle('active', onScreen(x.key)); x.el.classList.toggle('front', all && x.key === state.activeView); }
+  tabBar.querySelectorAll<HTMLElement>('.tab[data-key]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.key === state.activeView);
+    b.setAttribute('aria-selected', String(b.dataset.key === state.activeView));
+  });
 }
 
 const modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Switched on now' });
@@ -438,15 +478,12 @@ function setView(key: string) {
   if (layout.shown) layout.show(null);
   state.activeView = v.key;
   cursor.set(null);
-  if (v.key !== '3d') three.ruler.stop();
-  if (v.key !== 'section') section.ruler.stop();
-  for (const x of VIEWS) x.el.classList.toggle('active', x === v);
-  tabBar.querySelectorAll<HTMLElement>('.tab').forEach((b) => {
-    b.classList.toggle('active', b.dataset.key === v.key);
-    b.setAttribute('aria-selected', String(b.dataset.key === v.key));
-  });
+  if (!onScreen('3d')) three.ruler.stop();
+  if (!onScreen('section')) section.ruler.stop();
+  if (!onScreen('3d') && !onScreen('section')) pen.stop();
+  showFront();
   syncShell(); syncModes();
-  requestAnimationFrame(() => { v.activate(); ribbon.sync(); });
+  requestAnimationFrame(() => { activate(); ribbon.sync(); });
   try { localStorage.setItem('dhs.view', v.key); } catch { /* storage may be blocked */ }
 }
 
@@ -460,6 +497,7 @@ function syncShell() {
 function setTool(t: ToolKey | null, go = true) {
   const was = state.tool;
   state.tool = t;
+  if (t !== 'draw') pen.stop();
   if (t && narrow()) showLayers(false, false);
   if (t === 'plan') {
     placing = true;
@@ -498,8 +536,23 @@ layout.onSpace = (on) => {
   if (on) { if (ribbon.current !== 'layout') ribbonBefore = ribbon.current; ribbon.open('layout'); levelBar.setLevels(true); return; }
   if (ribbon.current === 'layout') ribbon.open(ribbonBefore);
   syncShell();
-  requestAnimationFrame(() => VIEWS.find((v) => v.key === state.activeView)?.activate());
+  requestAnimationFrame(activate);
 };
+
+const drawHost: DrawHost = {
+  ready: () => {
+    const v = view(), can = v === '3d' || (v === 'section' && section.measurable);
+    if (!can) setView(state.section ? 'section' : '3d');
+    return !!state.extent();
+  },
+  show: () => solidHost.show(), again: renderTool, model: () => { if (rockColumns().length) setTool('events'); else toast('A geology model needs drill holes with a rock code. Import logging first.', 'info', 6000); },
+};
+const eventsHost: EventsHost = {
+  again: () => { if (state.tool === 'events') renderTool(); ribbon.sync(); }, draw: () => setTool('draw'),
+  grid: (p, at, maxDist) => modelPanel.gridFor(p, [{ smp: at, s: { maxDist } }]), reach: (ref, team) => Math.max(...(team === 'all' && state.holeSets.length ? state.holeSets.filter((q) => state.setCount(q.id)).map((q) => q.id) : [team]).map((q) => modelPanel.defaults(ref, q).maxDist)), // far enough for the most widely spaced holes
+  show: () => { if (!onScreen('3d') && !onScreen('section')) setView('3d'); },
+};
+pen.onChange = () => { if (state.tool === 'draw') renderTool(); ribbon.sync(); };
 
 const checkHost: CheckHost = {
   show: (g, where) => { if (layout.shown || view() !== where) setView(where); setTimeout(() => { if (where === '3d') three.fit(g); else plan.fit(g ?? undefined); }, 60); },
@@ -513,7 +566,7 @@ function renderTool() {
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
   if (t === 'averages') { keepFocus(toolBody, () => { const top = toolBody.scrollTop; toolBody.replaceChildren(averagesPanel(renderTool, () => settings('levels'))); toolBody.scrollTop = top; }); return; }
   const top = toolBody.scrollTop;
-  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : t === 'dig' ? digPanel(host, renderTool) : h('span'));
+  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : t === 'draw' ? drawPanel(drawHost) : t === 'events' ? eventsPanel(eventsHost) : t === 'dig' ? digPanel(host, renderTool) : h('span'));
   toolBody.scrollTop = top;
 }
 
@@ -690,7 +743,7 @@ state.on('project', () => {
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if (state.tool && ['query', 'averages', 'forecast', 'surveys', 'dig'].includes(state.tool) && idle(toolPanel)) renderTool();
+  if (state.tool && ['query', 'averages', 'forecast', 'surveys', 'draw', 'events', 'dig'].includes(state.tool) && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
@@ -699,9 +752,9 @@ state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
 data.models = { importModel: () => void openBlockImport(), buildModel: () => { setView('map'); setTool('model'); } };
 state.on('section', () => ribbon.sync());
-state.on('undo', () => ribbon.sync());
+state.on('undo', () => { ribbon.sync(); if ((state.tool === 'events' || state.tool === 'draw') && idle(toolPanel)) renderTool(); });
 state.on('target', () => { if ((state.tool === 'query' && followTarget()) || (state.tool === 'dig' && idle(toolPanel))) renderTool(); ribbon.sync(); });
-state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
+state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'draw', 'events'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {
