@@ -211,16 +211,16 @@ function colourBlocks(d: Done, m: ModelEntry) {
 export function bars(list: { name: string; ore: number; waste: number; title: string }[], on: number, pick: (i: number) => void, what: string): HTMLElement {
   return fluid((W) => {
     const H = 130, L = 40, B = 18, top = Math.max(1, ...list.map((q) => q.ore + q.waste)) * 1.05, y = (v: number) => H - B - (v / top) * (H - B - 6), step = (W - L - 4) / list.length, w = Math.max(1, Math.min(24, step - 2));
-    const unit = top >= 2e6 ? 1e6 : top >= 2e3 ? 1e3 : 1, el = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': what }), every = Math.ceil(list.reduce((m, q) => Math.max(m, q.name.length), 0) * 6.2 / step);
+    const unit = top >= 2e6 ? 1e6 : top >= 2e3 ? 1e3 : 1, el = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': what }), every = Math.ceil(list.reduce((m, q) => Math.max(m, q.name.length), 0) * 9 / step);
     for (const t of ticks(0, top / unit, 3)) el.append(svg('line', { x1: L, x2: W - 4, y1: y(t * unit), y2: y(t * unit), class: 'axis', opacity: 0.5 }), svg('text', { x: L - 5, y: y(t * unit) + 3, 'text-anchor': 'end', class: 'tick' }, short(t)));
     list.forEach((q, i) => {
       const x = L + i * step + (step - w) / 2, a = y(q.ore), b = y(q.ore + q.waste), gap = q.ore > 0 && a - b > 3 ? 2 : 0, hit = svg('rect', { x: L + i * step, y: 0, width: step, height: H - B, class: `hit ${i === on ? 'on' : ''}` });
       hit.append(svg('title', {}, q.title)); hit.addEventListener('click', () => pick(i));
       el.append(hit, svg('rect', { x, y: a, width: w, height: Math.max(0, H - B - a), class: 'ore', 'pointer-events': 'none' }), svg('rect', { x, y: b, width: w, height: Math.max(0, a - b - gap), class: 'waste', 'pointer-events': 'none' }));
-      if (i % every === 0) el.append(svg('text', { x: Math.max(L + q.name.length * 2.5, Math.min(W - q.name.length * 3, x + w / 2)), y: H - 5, 'text-anchor': 'middle', class: 'tick' }, q.name));
+      if (i % every === 0) el.append(svg('text', { x: Math.max(L + q.name.length * 2.5, Math.min(W - q.name.length * 3.6, x + w / 2)), y: H - 5, 'text-anchor': 'middle', class: 'tick' }, q.name));
     });
     return el;
-  });
+  }, 130);
 }
 export const barKey = (list: { ore: number; waste: number }[]) => { const top = Math.max(1, ...list.map((q) => q.ore + q.waste)) * 1.05; return h('div', { class: 'chart-key boxes' }, h('span', { style: '--k:var(--s2)' }, 'Ore'), h('span', { style: '--k:var(--c-hole)' }, 'Waste'), h('span', { style: '--k:transparent' }, top >= 2e6 ? 'Million tonnes' : top >= 2e3 ? 'Thousand tonnes' : 'Tonnes')); };
 /** One line over the same places as the bars. */
@@ -234,7 +234,7 @@ export function lineOver(list: { v: number | null; title: string }[], what: stri
     el.append(svg('path', { d, class: 's1' }));
     list.forEach((q, i) => { if (q.v === null) return; if (step > 9) el.append(svg('circle', { cx: x(i), cy: y(q.v), r: 3, class: 'd1' })); const hit = svg('rect', { x: L + i * step, y: 0, width: step, height: H, fill: 'transparent' }); hit.append(svg('title', {}, q.title)); el.append(hit); });
     return el;
-  });
+  }, tall);
 }
 
 export function densityField(m: ModelEntry, again: () => void): HTMLElement {

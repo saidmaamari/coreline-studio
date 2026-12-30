@@ -95,8 +95,9 @@ function planned(pit: Pit, q: SchedulePlan | undefined): Plan {
 function benchChart(p: Plan, pick: (i: number) => void): HTMLElement {
   const s = p.s, nb = s.benches.length, np = s.periods.length, by = new Map<number, { t: number; o: number; st: Set<number> }>();
   for (const q of s.parcels) { const id = q.period * nb + q.bench, c = by.get(id) ?? { t: 0, o: 0, st: new Set<number>() }; c.t += q.tonnes; c.o += q.ore; c.st.add(q.stage); by.set(id, c); }
+  const row = Math.max(5, Math.min(14, 260 / nb)), T = 4, H = T + nb * row + 18;
   return fluid((W) => {
-    const L = 40, row = Math.max(5, Math.min(14, 260 / nb)), T = 4, H = T + nb * row + 18, step = (W - L - 4) / np, el = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Benches mined in each period' }), every = Math.ceil(13 / row);
+    const L = 40, step = (W - L - 4) / np, el = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img', 'aria-label': 'Benches mined in each period' }), every = Math.ceil(13 / row);
     s.benches.forEach((b, i) => { if (i % every === 0) el.append(svg('line', { x1: L, x2: W - 4, y1: T + i * row, y2: T + i * row, class: 'axis', opacity: 0.5 }), svg('text', { x: L - 5, y: T + i * row + row / 2 + 3, 'text-anchor': 'end', class: 'tick' }, r2(b.lo))); });
     if (on >= 0) el.append(svg('rect', { x: L + on * step, y: T, width: step, height: nb * row, class: 'col-on' }));
     const gap = step > 6 ? 1 : 0;
@@ -111,7 +112,7 @@ function benchChart(p: Plan, pick: (i: number) => void): HTMLElement {
     const label = (i: number, anchor: string, x: number) => el.append(svg('text', { x, y: H - 5, 'text-anchor': anchor, class: 'tick' }, p.names[i]));
     if (np > 1) { label(0, 'start', L); label(np - 1, 'end', W - 4); } else label(0, 'middle', (W + L) / 2);
     return el;
-  });
+  }, H);
 }
 
 function showAt(host: PitHost, p: Plan, i: number, fit: boolean) {
