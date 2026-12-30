@@ -14,7 +14,7 @@ import * as edit from './ui/edit';
 import { groundOf } from './ui/edit';
 import { MOVE_KEY } from './ui/move';
 import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
-import { fromModel, fromOutline, linkOutlines, noModel, noSolids, saveSolids, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
+import { fromModel, fromOutline, linkOutlines, noCad, noModel, noSolids, saveDxf, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
 import { openFiles, openImport } from './ui/importer';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
 import { filtersText } from './models';
@@ -46,8 +46,13 @@ import { drawPanel, type DrawHost } from './ui/drawPanel';
 import { eventsPanel, openSetup, rockColumns, type EventsHost } from './ui/eventsPanel';
 import { pen } from './ui/pen';
 import { forecastPanel } from './ui/forecastPanel';
-import { surfaces, surveysPanel } from './ui/surveysPanel';
+import { surveysPanel } from './ui/surveysPanel';
+import { surfaces, type ShapeHost } from './ui/shapes';
 import { digPanel } from './ui/digPanel';
+import { contoursPanel, cutSurfacePanel, joinPanel, surfacePanel } from './ui/surfaceTools';
+import { pitDesignPanel, type DesignHost } from './ui/pitDesignPanel';
+import { blastPanel } from './ui/blastPanel';
+import { handles } from './ui/handles';
 import { looks, openSettings } from './ui/settings';
 import { tip } from './ui/tip';
 import { exportPlanned, fillArea, placeHole, planDefaults, planPanel, type ToolHost } from './ui/toolPanels';
@@ -69,7 +74,7 @@ const VIEWS: { key: string; label: string; icon: IconName; el: HTMLElement; acti
   { key: 'log', label: 'Hole log', icon: 'log', el: log.el, activate: () => log.activate() },
   { key: 'data', label: 'Data', icon: 'table', el: data.el, activate: () => data.activate() },
 ];
-const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys', draw: 'Draw lines', events: 'Geology model', dig: 'Dig blocks', pit: 'Best pit limit', schedule: 'Schedule' };
+const TOOL_NAMES: Record<ToolKey, string> = { plan: 'Place holes', model: 'Build a model', query: 'Query', averages: 'Bench averages', checks: 'Check data', forecast: 'Forecast', surveys: 'Between two surveys', draw: 'Draw lines', events: 'Geology model', dig: 'Dig blocks', surface: 'Make a surface', contours: 'Contours', cutsurface: 'Cut a surface', cut: 'Join and cut solids', pitdesign: 'Pit design', blast: 'Blast pattern', pit: 'Best pit limit', schedule: 'Schedule' };
 
 const app = document.getElementById('app')!;
 const tabBar = h('nav', { class: 'tabs', role: 'tablist' });
@@ -169,6 +174,7 @@ const queryTool = { id: 'query', label: 'Query', what: 'Volume, tonnes and grade
 /** The model window is where these work, not a layout page. */
 const inModel = (why: () => string | null) => () => (layout.shown ? 'Go back to Model first: the tabs are at the bottom.' : why());
 const small = true;
+const noSurface = () => (surfaces().length ? null : 'Make a surface first, or open an elevation file or a surface.');
 const solidHost: SolidHost = { drawOutline: (under) => host.drawOutline(under), here: () => tree.here, show: () => { setView('3d'); requestAnimationFrame(() => three.fit(groundOf(state.targets))); } };
 const fitTo = (only: ReturnType<typeof groundOf>) => { if (view() === '3d') three.fit(only); else if (view() === 'section' && !only) section.fit(); else { setView('map'); setTimeout(() => plan.fit(only ?? undefined), 60); } };
 const modelLook = (p: Parameters<typeof three.modelLook>[0]) => { three.modelLook(p); setView('3d'); tree.render(); };
@@ -258,13 +264,19 @@ const ribbon = new Ribbon([
       { id: 'raise', label: 'From outline', what: 'Raise an outline between two levels. Click its corners on the map, then give it a top and a bottom.', icon: 'raise', run: () => void fromOutline(solidHost) },
       { id: 'link', label: 'Link outlines', what: 'Draw outlines at different levels and join them into one solid, such as the ore on each bench.', icon: 'link', run: () => linkOutlines(solidHost) },
       { id: 'shell', label: 'From model', more: true, what: 'A solid around the blocks above a cut-off, or of one rock type.', icon: 'shell', run: (b) => fromModel(solidHost, b), off: noModel },
+      { id: 'cut', label: 'Join and cut', also: 'boolean union intersect subtract minus plus inside combine merge ore in pit', what: 'One solid minus, plus or inside another, such as the ore that lies inside the pit.', icon: 'join', run: toggleTool('cut'), on: toolLit('cut'), off: () => (solidLayers().length ? null : 'Make or open two solids first.') },
+    ] },
+    { label: 'Surfaces', tools: [
+      { id: 'surface', label: 'Make surface', also: 'triangulate tin dtm wireframe points survey xyz topography', what: 'A surface from survey points, contour lines or drill hole contacts.', icon: 'surface', run: toggleTool('surface'), on: toolLit('surface') },
+      { id: 'contours', label: 'Contours', also: 'isolines level lines topography', what: 'Lines of equal height on a surface, with the height written on them.', icon: 'contours', run: toggleTool('contours'), on: toolLit('contours'), off: noSurface },
+      { id: 'cutsurface', label: 'Cut surface', also: 'trim clip intersect topography above below solid between', what: 'Keep the part of a surface above or below another one, or make a solid of the ground between them.', icon: 'trim', run: toggleTool('cutsurface'), on: toolLit('cutsurface'), off: noSurface },
     ] },
     { label: 'Open', tools: [{ id: 'solids', label: 'Open solids', what: 'Bring in solids from .dxf or .obj files made in other software.', icon: 'fileObj', run: () => { state.into = null; void pickSolids('solids'); } }] },
     { label: 'Measure', tools: [{ ...queryTool, id: 'solid-query', label: 'Volume', what: 'Volume of a solid, with the tonnes and grade of the blocks inside it.', off: noSolids,
       run: () => { const l = solidLayers(); if (!toolLit('query')() && !l.some((q) => state.isTarget('layer', q.id))) askAbout(`solid:${l[l.length - 1].id}`); queryTool.run(); } }] },
     { label: 'Use', tools: [
       { id: 'to-blocks', label: 'Fill with blocks', what: 'Turn a solid into a block model, or into a column of one you have.', icon: 'blocks', run: (b) => toBlocks(b), off: noSolids },
-      { id: 'solid-dxf', label: 'Save as DXF', what: 'The selected solids, or all of them, as faces for other mining and CAD software.', icon: 'fileDxf', run: () => saveSolids(), off: noSolids },
+      { id: 'solid-dxf', label: 'Save as DXF', what: 'The selected solids, surfaces and lines, or all of them, for other mining and CAD software.', icon: 'fileDxf', run: () => saveDxf(), off: noCad },
     ] },
   ] },
   { id: 'geology', label: 'Geology', groups: [
@@ -305,6 +317,10 @@ const ribbon = new Ribbon([
     { label: 'Pit', tools: [
       { id: 'pit', label: 'Best pit limit', also: 'optimisation optimization ultimate shell whittle lerchs grossmann pseudoflow price cost slope strip ratio', what: 'The pit that earns the most for your prices, costs and wall angles, worked out from a block model, with smaller and larger pits for other prices.', icon: 'pit', run: toggleTool('pit'), on: toolLit('pit'), off: noPit },
       { id: 'schedule', label: 'Schedule', also: 'plan production month year period bench tonnes chart npv', what: 'Which benches are mined in which month or year, with a chart of ore, waste and grade.', icon: 'schedule', run: toggleTool('schedule'), on: toolLit('schedule'), off: noPit },
+    ] },
+    { label: 'Design', tools: [
+      { id: 'pitdesign', label: 'Pit design', also: 'bench berm ramp haul road face angle crest toe strip ratio open pit', what: 'Draw the bottom of a pit and give it benches, berms and a ramp. Tonnes and grade update as you change it.', icon: 'pitDesign', run: toggleTool('pitdesign'), on: toolLit('pitdesign') },
+      { id: 'blast', label: 'Blast pattern', also: 'burden spacing stemming explosive powder factor anfo emulsion subdrill holes', what: 'Rows of blast holes on a bench, with the explosive in each hole and for each tonne of rock.', icon: 'blast', run: toggleTool('blast'), on: toolLit('blast') },
     ] },
     { label: 'Drill', tools: [
       { id: 'results', label: 'Add results', what: 'Bring in drilled holes: collars, surveys, logging and lab results from .csv or .xlsx. New lab columns are added beside the old ones.', icon: 'importData', run: () => addData() },
@@ -505,6 +521,7 @@ function setTool(t: ToolKey | null, go = true) {
   const was = state.tool;
   state.tool = t;
   if (t !== 'draw') pen.stop();
+  if (t !== 'pitdesign' && t !== 'blast') handles.set(null);
   if (t && narrow()) showLayers(false, false);
   if (t === 'plan') {
     placing = true;
@@ -554,6 +571,8 @@ const drawHost: DrawHost = {
   },
   show: () => solidHost.show(), again: renderTool, model: () => { if (rockColumns().length) setTool('events'); else toast('A geology model needs drill holes with a rock code. Import logging first.', 'info', 6000); },
 };
+const shapeHost: ShapeHost = { show: () => solidHost.show(), again: renderTool, here: () => tree.here };
+const pitHost: DesignHost = { ...shapeHost, drawOutline: (under) => host.drawOutline(under), map: () => setView('map'), look: (t) => { setView('3d'); requestAnimationFrame(() => three.fit(groundOf(t))); } };
 const eventsHost: EventsHost = {
   again: () => { if (state.tool === 'events') renderTool(); ribbon.sync(); }, draw: () => setTool('draw'),
   grid: (p, at, maxDist) => modelPanel.gridFor(p, [{ smp: at, s: { maxDist } }]), reach: (ref, team) => Math.max(...(team === 'all' && state.holeSets.length ? state.holeSets.filter((q) => state.setCount(q.id)).map((q) => q.id) : [team]).map((q) => modelPanel.defaults(ref, q).maxDist)), // far enough for the most widely spaced holes
@@ -569,12 +588,12 @@ const checkHost: CheckHost = {
 checkHooks.open = () => { setTool('checks', false); };
 function renderTool() {
   const t = state.tool;
-  if (!state.project || !t) { toolBody.replaceChildren(); return; }
+  if (!state.project || !t) { handles.set(null); toolBody.replaceChildren(); return; }
   toolTitle.textContent = TOOL_NAMES[t];
   if (t === 'model') { toolBody.replaceChildren(h('div', { class: 'tool-body' }, modelPanel.el)); modelPanel.render(); return; }
   if (t === 'averages') { keepFocus(toolBody, () => { const top = toolBody.scrollTop; toolBody.replaceChildren(averagesPanel(renderTool, () => settings('levels'))); toolBody.scrollTop = top; }); return; }
   const top = toolBody.scrollTop;
-  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : t === 'draw' ? drawPanel(drawHost) : t === 'events' ? eventsPanel(eventsHost) : t === 'dig' ? digPanel(host, renderTool) : t === 'pit' ? pitPanel(mineHost) : t === 'schedule' ? schedulePanel(mineHost) : h('span'));
+  toolBody.replaceChildren(t === 'plan' ? planPanel(host) : t === 'query' ? queryPanel(renderTool) : t === 'checks' ? checksPanel(checkHost, renderTool) : t === 'forecast' ? forecastPanel(renderTool, () => setTool('plan')) : t === 'surveys' ? surveysPanel(renderTool) : t === 'draw' ? drawPanel(drawHost) : t === 'events' ? eventsPanel(eventsHost) : t === 'dig' ? digPanel(host, renderTool) : t === 'surface' ? surfacePanel(shapeHost) : t === 'contours' ? contoursPanel(shapeHost) : t === 'cutsurface' ? cutSurfacePanel(shapeHost) : t === 'cut' ? joinPanel(shapeHost) : t === 'pitdesign' ? pitDesignPanel(pitHost) : t === 'blast' ? blastPanel(pitHost) : t === 'pit' ? pitPanel(mineHost) : t === 'schedule' ? schedulePanel(mineHost) : h('span'));
   toolBody.scrollTop = top;
 }
 
@@ -646,7 +665,7 @@ async function loadDemo() {
 async function renewDemo(old: Project): Promise<Project> {
   const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.months = old.months; p.qc = old.qc;
+  p.areas = old.areas; p.planned = old.planned; p.blasts = old.blasts; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.months = old.months; p.qc = old.qc;
   // Holes the user added stay, with their data.
   p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
   for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
@@ -748,10 +767,12 @@ state.on('project', () => {
   ribbon.sync();
 });
 /** Re-render a panel unless the user is typing or picking a colour in it. */
+/** Tools that make or measure shapes: their choices follow the layers. */
+const SHAPES: ToolKey[] = ['surface', 'contours', 'cutsurface', 'cut', 'pitdesign', 'blast'];
 const idle = (el: Element | null) => !el || !el.contains(document.activeElement) || !(document.activeElement instanceof HTMLInputElement);
 state.on('style', () => {
   renderLegendAll(); ribbon.sync();
-  if (state.tool && ['query', 'averages', 'forecast', 'surveys', 'draw', 'events', 'dig', 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool();
+  if (state.tool && ['query', 'averages', 'forecast', 'surveys', 'draw', 'events', 'dig', 'pitdesign', 'blast', 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool();
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
@@ -760,9 +781,9 @@ state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
 data.models = { importModel: () => void openBlockImport(), buildModel: () => { setView('map'); setTool('model'); } };
 state.on('section', () => ribbon.sync());
-state.on('undo', () => { ribbon.sync(); if ((state.tool === 'events' || state.tool === 'draw') && idle(toolPanel)) renderTool(); });
-state.on('target', () => { if ((state.tool === 'query' && followTarget()) || (state.tool === 'dig' && idle(toolPanel))) renderTool(); ribbon.sync(); });
-state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'draw', 'events', 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
+state.on('undo', () => { ribbon.sync(); if ((state.tool === 'events' || state.tool === 'draw' || SHAPES.includes(state.tool!)) && idle(toolPanel)) renderTool(); });
+state.on('target', () => { if ((state.tool === 'query' && followTarget()) || ((state.tool === 'dig' || state.tool === 'pitdesign') && idle(toolPanel))) renderTool(); ribbon.sync(); });
+state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'draw', 'events', ...SHAPES, 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {

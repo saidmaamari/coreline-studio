@@ -9,7 +9,7 @@ import { state, type ModelEntry } from '../state';
 import { newId } from '../store/db';
 import { ask, download, field, h, modal, numInput, select, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
-import { surfaces } from '../ui/surveysPanel';
+import { surfaces } from '../ui/shapes';
 import { keepUndo } from '../ui/undo';
 
 const TITLE: Record<Side, string> = { reserve: 'Reserve model', control: 'Grade control', mill: 'Plant' };

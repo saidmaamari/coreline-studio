@@ -9,7 +9,7 @@ import { r2 } from '../measure';
 import { state, type ModelEntry } from '../state';
 import { download, field, fluid, h, numInput, select, toast } from './dom';
 import { hasDensity } from './queryPanel';
-import { surfaces } from './surveysPanel';
+import { surfaces } from './shapes';
 import { keepUndo } from './undo';
 import { svg } from './variogram';
 import { barKey, bars, cash, densityField, g3, gradeAttr, grounds, groundOf, hideLayer, lineOver, modelOf, moneyOf, mt, pitBusy, pitDone, pitName, plainLabel, planOf, putColumn, putSurface, rockDensity, runPits, sampler, stale, unitOf, wallsOf, WHEN, workOn, type PitHost } from './pitPanel';

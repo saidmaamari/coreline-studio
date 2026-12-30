@@ -52,7 +52,21 @@ function mapLayer(l: Obj): boolean {
   if (l.kind !== 'lines' || !(l.xyz instanceof Float64Array && l.starts instanceof Uint32Array && l.kinds instanceof Uint8Array && l.group instanceof Uint16Array)) return false;
   l.groupNames = texts(l.groupNames);
   l.groupColors = Array.isArray(l.groupColors) ? l.groupColors.map(safeColor) : [];
+  if (l.heights !== true) delete l.heights;
+  if (l.pit !== undefined && !pitPlan(l.pit)) delete l.pit; // its lines stay
   return Array.isArray(l.bbox) && l.bbox.length === 6;
+}
+
+const outline = (o: unknown): boolean => Array.isArray(o) && o.length > 2 && o.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1]));
+const above0 = (o: Obj, keys: string[]) => keys.every((k) => isNum(o[k]) && (o[k] as number) > 0);
+/** The numbers a pit design was made from: all of them right, or the design becomes plain lines. */
+function pitPlan(q: unknown): boolean {
+  if (!isObj(q) || !outline(q.outline) || !isNum(q.floor) || !above0(q, ['bench', 'face']) || !isNum(q.berm) || q.berm < 0) return false;
+  if (q.top !== null && !isNum(q.top)) q.top = null;
+  if (typeof q.ground !== 'string') q.ground = null;
+  const r = q.ramp;
+  if (r === null) return true;
+  return isObj(r) && above0(r, ['width', 'gradient']) && (r.way === 'cw' || r.way === 'ccw') && Array.isArray(r.start) && isNum(r.start[0]) && isNum(r.start[1]);
 }
 
 function modelResult(r: unknown): boolean {
@@ -159,6 +173,10 @@ export function sanitiseProject(raw: unknown): Project {
       h.name = text(h.name); h.type = text(h.type); h.color = safeColor(h.color);
       h.z = num(h.z, 0); h.depth = num(h.depth, 0); h.azimuth = num(h.azimuth, 0); h.dip = num(h.dip, -90);
     }
+  }
+  if (p.blasts !== undefined) {
+    p.blasts = objs(p.blasts).filter((b) => text(b.id) && outline(b.outline) && isNum(b.lo) && isNum(b.hi) && b.hi > b.lo && above0(b, ['diameter', 'burden', 'spacing', 'explosive']) && isNum(b.sub) && isNum(b.stemming) && isNum(b.rows));
+    for (const b of p.blasts as Obj[]) { b.name = text(b.name, 'Blast'); b.color = safeColor(b.color); b.stagger = b.stagger === true; b.collar = b.collar === 'ground' ? 'ground' : 'top'; }
   }
   if (p.areas !== undefined) {
     p.areas = objs(p.areas).filter((a) => Array.isArray(a.outline) && a.outline.length > 2 && a.outline.every((q) => Array.isArray(q) && isNum(q[0]) && isNum(q[1])));

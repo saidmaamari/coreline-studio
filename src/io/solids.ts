@@ -37,19 +37,29 @@ function describe(name: string, color: string, t: Float64Array): Solid {
   return { name, color, tris, closed, volume: closed ? exact(tris, at) ?? enclosed(tris) : 0, box };
 }
 
-/** Exact volume of one closed body whose faces all look the same way; null when they do not, or when there are several bodies. */
+/** Exact volume of closed bodies whose faces all look the same way; null when they do not, or when one body may lie inside another. */
 function exact(t: Float64Array, id: (i: number, p: Float64Array) => number): number | null {
   const way = new Map<string, number>(), up = new Map<number, number>();
   const root = (a: number): number => { let r = a; while ((up.get(r) ?? r) !== r) r = up.get(r)!; up.set(a, r); return r; };
-  let six = 0;
+  const parts: { at: number; i: number; six: number }[] = [];
   for (let i = 0; i < t.length; i += 9) {
     const v = [id(i, t), id(i + 3, t), id(i + 6, t)];
     for (const [a, b] of [[v[0], v[1]], [v[1], v[2]], [v[2], v[0]]]) { const k = a < b ? `${a},${b}` : `${b},${a}`; way.set(k, (way.get(k) ?? 0) + (a < b ? 1 : -1)); up.set(root(a), root(b)); }
     const [ax, ay, az, bx, by, bz, cx, cy, cz] = Array.from(t.subarray(i, i + 9), (q, k) => q - t[k % 3]); // from a near origin: mine coordinates are large
-    six += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    parts.push({ at: v[0], i, six: ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx) });
   }
   for (const n of way.values()) if (n) return null;
-  return new Set([...up.keys()].map(root)).size === 1 ? Math.abs(six) / 6 : null;
+  const by = new Map<number, { six: number; b: number[] }>();
+  for (const q of parts) {
+    const r = root(q.at);
+    let c = by.get(r);
+    if (!c) by.set(r, (c = { six: 0, b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] }));
+    c.six += q.six;
+    for (let k = 0; k < 9; k++) { const d = k % 3; c.b[d] = Math.min(c.b[d], t[q.i + k]); c.b[d + 3] = Math.max(c.b[d + 3], t[q.i + k]); }
+  }
+  const all = [...by.values()];
+  if (all.length > 60 || all.some((a, i) => all.some((c, j) => j > i && [0, 1, 2].every((d) => a.b[d] < c.b[d + 3] - 1e-6 && c.b[d] < a.b[d + 3] - 1e-6)))) return null;
+  return all.reduce((v, c) => v + Math.abs(c.six) / 6, 0);
 }
 
 /** Volume by even-odd columns of 1/200 of its width, which holds whatever way round the faces were drawn. */
@@ -206,18 +216,35 @@ export function volumeInSolid(m: BlockSource, s: Solid, lo: number, hi: number, 
   return { classes, total, missing: Math.max(0, total - covered) };
 }
 
-/** DXF R12 with one 3DFACE per triangle, one CAD layer per solid. Mining and CAD packages read it as a wireframe. */
-export function solidsDxf(list: { name: string; tris: Float64Array }[]): string {
+export interface DxfPart { name: string; tris?: Float64Array; lines?: { xyz: ArrayLike<number>; closed: boolean }[] }
+/** DXF R12 with a 3DFACE for each triangle and a 3D polyline for each line, one CAD layer per part. Mining and CAD packages read it as wireframes and strings. */
+export function solidsDxf(list: DxfPart[]): string {
   const o: string[] = ['0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1009', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES'], used = new Set<string>();
   for (const s of list) {
     const base = s.name.normalize('NFKD').replace(/[^\w$-]+/g, '_').slice(0, 26) || 'SOLID';
     let name = base;
     for (let n = 2; used.has(name.toUpperCase()); n++) name = `${base}_${n}`;
     used.add(name.toUpperCase());
-    for (let i = 0; i < s.tris.length; i += 9) {
+    const t = s.tris ?? [];
+    for (let i = 0; i < t.length; i += 9) {
       o.push('0', '3DFACE', '8', name);
-      [0, 3, 6, 6].forEach((k, c) => { for (let d = 0; d < 3; d++) o.push(String((d + 1) * 10 + c), s.tris[i + k + d].toFixed(4)); });
+      [0, 3, 6, 6].forEach((k, c) => { for (let d = 0; d < 3; d++) o.push(String((d + 1) * 10 + c), t[i + k + d].toFixed(4)); });
+    }
+    for (const l of s.lines ?? []) {
+      o.push('0', 'POLYLINE', '8', name, '66', '1', '10', '0', '20', '0', '30', '0', '70', l.closed ? '9' : '8');
+      for (let i = 0; i < l.xyz.length; i += 3) o.push('0', 'VERTEX', '8', name, '10', l.xyz[i].toFixed(4), '20', l.xyz[i + 1].toFixed(4), '30', (Number.isFinite(l.xyz[i + 2]) ? l.xyz[i + 2] : 0).toFixed(4), '70', '32');
+      o.push('0', 'SEQEND', '8', name);
     }
   }
   return `${[...o, '0', 'ENDSEC', '0', 'EOF'].join('\r\n')}\r\n`;
+}
+/** Everything in a dataset, one part for each of its groups. */
+export function partsOf(l: LinesLayer): DxfPart[] {
+  const out = l.groupNames.map((g): DxfPart & { t: number[] } => ({ name: l.groupNames.length > 1 ? `${l.name}_${g}` : l.name, t: [], lines: [] }));
+  for (let k = 0; k < l.starts.length - 1; k++) {
+    const p = out[l.group[k]], a = l.starts[k], b = l.starts[k + 1];
+    if (l.kinds[k] !== 2) p.lines!.push({ xyz: l.xyz.subarray(3 * a, 3 * b), closed: l.kinds[k] === 1 });
+    else for (let i = a + 1; i + 1 < b; i++) for (const q of [a, i, i + 1]) p.t.push(l.xyz[3 * q], l.xyz[3 * q + 1], l.xyz[3 * q + 2]);
+  }
+  return out.filter((p) => p.t.length || p.lines!.length).map(({ name, t, lines }) => ({ name, tris: Float64Array.from(t), lines }));
 }

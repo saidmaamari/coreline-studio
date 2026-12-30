@@ -859,7 +859,7 @@ class AppState {
     this.emit('layers');
   }
 
-  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName } & Partial<Pick<LinesLayer, 'xyz' | 'starts' | 'kinds' | 'group' | 'bbox'>>) {
+  updateMapLayer(id: string, patch: { visible?: boolean; opacity?: number; name?: string; hiddenGroups?: number[]; groupColors?: string[]; plain?: boolean; color?: string; ramp?: RampName } & Partial<Pick<LinesLayer, 'xyz' | 'starts' | 'kinds' | 'group' | 'bbox' | 'pit' | 'groupNames'>>) {
     const l = this.mapLayers.find((x) => x.id === id);
     if (!l) return;
     Object.assign(l, patch);

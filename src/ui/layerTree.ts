@@ -278,7 +278,7 @@ export class LayerTree {
       props: () => {
         const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(l.opacity) });
         op.addEventListener('change', () => state.updateMapLayer(l.id, { opacity: parseFloat(op.value) }));
-        const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : closedIn(l).length ? `${closedIn(l).length === 1 ? 'Closed solid' : `${closedIn(l).length} closed solids`}, ${int(closedIn(l).reduce((s, q) => s + q.volume, 0))} m³` : `CAD lines, ${l.starts.length - 1} items`;
+        const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : closedIn(l).length ? `${closedIn(l).length === 1 ? 'Closed solid' : `${closedIn(l).length} closed solids`}, ${int(closedIn(l).reduce((s, q) => s + q.volume, 0))} m³` : l.pit ? `Pit design, floor at ${l.pit.floor} m, benches of ${l.pit.bench} m` : l.heights ? `Contours, ${int(l.starts.length - 1)} lines` : l.kinds.every((k) => k === 2) ? `Surface, ${int(l.starts.length - 1)} triangles` : `CAD lines, ${int(l.starts.length - 1)} items`;
         return h('div', null, l.kind === 'dem' ? this.demColours(l) : null, field('Opacity', op), h('div', { class: 'hint' }, d), l.note ? h('div', { class: `hint ${/overlap/.test(l.note) ? 'warn-text' : ''}` }, l.note) : null, this.inLayer(mapKey(l.id)));
       } };
   }

@@ -113,6 +113,15 @@ export function lineInside(p: Pt[], c: Pt, azimuth: number, half: number): [numb
 }
 
 /** True when two non-neighbouring edges cross; such an outline has no single correct area. */
+/** Nearest place on a closed outline. */
+export function onOutline(p: Pt[], [x, y]: Pt): Pt {
+  let best: Pt = p[0], d = Infinity;
+  p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length], u = b[0] - a[0], v = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * u + (y - a[1]) * v) / (u * u + v * v || 1))), q: Pt = [a[0] + u * t, a[1] + v * t], e = Math.hypot(q[0] - x, q[1] - y);
+    if (e < d) { d = e; best = q; }
+  });
+  return best;
+}
 export function selfIntersects(p: Pt[]): boolean {
   const o = (a: Pt, b: Pt, c: Pt) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
   const n = p.length;
@@ -231,7 +240,7 @@ export function densityPerClass(r: VolumeReport): (number | null)[] {
 }
 
 /** Regular drill pattern inside an outline, centred on it. */
-export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0): Pt[] {
+export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0, stagger = false): Pt[] {
   if (!(dx > 0) || !(dy > 0)) return [];
   const a = (azimuth * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
   const [x0, y0, x1, y1] = bbox(poly), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
@@ -241,8 +250,8 @@ export function patternPoints(poly: Pt[], dx: number, dy: number, azimuth = 0): 
   if ((nu + 1) * (nv + 1) > 20000) return [];
   const su = (u0 + u1 - nu * dx) / 2, sv = (v0 + v1 + nv * dy) / 2;
   const out: Pt[] = [];
-  for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) {
-    const u = su + i * dx, v = sv - j * dy;
+  for (let j = 0; j <= nv; j++) for (let i = stagger ? -1 : 0; i <= nu; i++) {
+    const u = su + (stagger ? i + (j % 2 ? 0.75 : 0.25) : i) * dx, v = sv - j * dy;
     if (pointInPoly(u, v, rot)) out.push([cx + u * c + v * s, cy - u * s + v * c]);
   }
   return out;
