@@ -17,12 +17,13 @@ import { meanPlane } from '../core/structures';
 import { onThemeChange } from '../ui/theme';
 import { renderModelReport } from './modelReport';
 import { renderModelCheck } from './modelCheck';
+import { renderMonths } from './months';
 import { openCalcField } from '../ui/calcField';
 import { recomputeFormulas } from '../core/formula';
 import { detach } from '../core/history';
 import { keepUndo, undoLast } from '../ui/undo';
 
-export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check';
+export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check' | 'months';
 
 interface Grid {
   headers: string[];
@@ -41,6 +42,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
   { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
   { key: 'check', label: 'Model check', sub: 'Does a model agree with the samples it was built from?' },
+  { key: 'months', label: 'Reconciliation', sub: 'Month by month: what the reserve model promised, what grade control sent, and what the plant received.' },
 ];
 
 const FRESH = (): StatsChoice & { grade: string; group: string } => ({ grade: '', group: '__auto', cut: NaN, log: true, focus: null, x: '', y: '', even: false, cell: 0 });
@@ -72,7 +74,7 @@ export class DataView {
     for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
     onThemeChange(() => { if (this.section === 'analysis' && this.el.offsetParent) this.render(); });
     state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
-    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check')) && this.el.offsetParent) this.render(); });
+    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check') || (e === 'mine' && this.section === 'months')) && this.el.offsetParent) this.render(); });
   }
 
   /** Set by the shell. */
@@ -95,8 +97,8 @@ export class DataView {
   get page_(): Section { return this.section; }
 
   render() {
-    const at = this.section === 'models' ? this.body.scrollTop : 0; // moving from bench to bench keeps the table being read in place
-    if (this.section === 'models') keepFocus(this.el, () => this.draw()); else keepFocus(this.top, () => this.draw());
+    const at = this.section === 'models' || this.section === 'months' ? this.body.scrollTop : 0; // moving from bench to bench keeps the table being read in place
+    if (this.section === 'models' || this.section === 'months') keepFocus(this.el, () => this.draw()); else keepFocus(this.top, () => this.draw());
     if (at) this.body.scrollTop = at;
   }
 
@@ -115,9 +117,10 @@ export class DataView {
         this.section === 'data' || this.section === 'analysis' || this.section === 'intercepts' ? areaFilter('All data', this.editing) : null),
       h('div', { class: 'section-sub' }, cur.sub),
     );
-    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' || this.section === 'check' ? null : state.scope();
+    const sc = this.editing || this.section === 'structures' || this.section === 'qaqc' || this.section === 'models' || this.section === 'check' || this.section === 'months' ? null : state.scope();
     if (sc) this.top.append(h('div', { class: 'scope-note' }, h('span', null, `Showing ${sc.area.name} only${hasDepth(sc.area) ? `, RL ${r2(sc.area.lo)} to ${r2(sc.area.hi)} m` : ''}. ${this.section === 'data' ? 'Collars and surveys of the holes that pass through it, and the samples and logging inside it.' : this.section === 'analysis' ? 'Only samples inside it are counted.' : 'Runs whose middle is inside it.'}`), h('button', { class: 'btn link', onclick: () => state.setInArea(null) }, 'Show all data')));
     if (this.section === 'check') { this.body.append(renderModelCheck({ redraw: () => { if (this.section === 'check') this.render(); }, ...this.models })); return; }
+    if (this.section === 'months') { this.body.append(renderMonths(() => { if (this.section === 'months') this.render(); })); return; }
     if (this.section === 'models') { this.body.append(renderModelReport({ redraw: () => this.render(), ...this.models })); return; }
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();

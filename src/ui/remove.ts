@@ -21,7 +21,8 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 export function describe(list: Target[]): string {
   const names: Record<Target['kind'], [string, string]> = { hole: ['drill hole', 'drill holes'], set: ['set of holes', 'sets of holes'], planned: ['planned hole', 'planned holes'], area: ['area', 'areas'], layer: ['layer', 'layers'], model: ['block model', 'block models'], section: ['section line', 'section lines'], structures: ['structures', 'structures'], allPlanned: ['set of planned holes', 'sets of planned holes'] };
   const kinds = [...new Set(list.map((t) => t.kind))];
-  return kinds.map((k) => count(list.filter((t) => t.kind === k).length, ...names[k])).join(', ');
+  const dug = list.filter((t) => t.kind === 'area').every((t) => 'id' in t && state.areas.find((a) => a.id === t.id)?.dig);
+  return kinds.map((k) => { const [one, many] = k === 'area' && dug ? ['dig block', 'dig blocks'] : names[k]; return count(list.filter((t) => t.kind === k).length, one, many); }).join(', ');
 }
 
 function take(t: Target): Removed {

@@ -181,8 +181,8 @@ function show(keys: Set<DataKey>, on: boolean, rest?: boolean) {
   if (state.project!.structures) state.showStructures = want('structures', state.showStructures);
   for (const a of state.areas) a.hidden = !want(areaKey(a.id), !a.hidden);
   for (const l of state.mapLayers) l.visible = want(mapKey(l.id), l.visible);
-  const live = state.models.find((m) => want(modelKey(m.id), m.visible)) ?? null;
-  state.showModel(live?.id ?? null);
+  for (const m of state.models) m.visible = want(modelKey(m.id), m.visible);
+  state.setModelsShown([], true); // the leading one may have gone
   for (const e of ['view', 'structures', 'mine', 'layers', 'style'] as const) state.emit(e);
 }
 const chosenKeys = () => new Set(chosen().flatMap((t) => keyOf(t) ?? []));
