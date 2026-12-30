@@ -1,5 +1,8 @@
 // Domain types for Coreline Studio. Everything lives in the user's browser.
 
+import type { Blast } from './blast';
+import type { PitPlan as PitDesign } from './pitDesign';
+
 export type CellValue = number | string | null;
 
 /** Drill holes that belong together, under a name the user gives them. */
@@ -109,6 +112,8 @@ export interface PlannedHole {
   dip: number; // negative = down
   type: string;
   color: string;
+  /** The blast pattern it was made for. */
+  blast?: string;
 }
 
 /** General project settings. */
@@ -187,7 +192,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'dig' | 'pit' | 'schedule';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'dig' | 'surface' | 'contours' | 'cut' | 'cutsurface' | 'pitdesign' | 'blast' | 'pit' | 'schedule';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
@@ -284,6 +289,10 @@ export interface LinesLayer extends MapLayerBase {
   hiddenGroups?: number[];
   draped: boolean;
   bbox: [number, number, number, number, number, number];
+  /** The pit design these lines and faces were made from. */
+  pit?: PitDesign;
+  /** Its lines are lines of equal height, with their level written on the map. */
+  heights?: boolean;
 }
 
 export interface SurfaceSample { name: string; x: number; y: number; /** null: it lies on the ground. */ z: number | null; values: Record<string, CellValue> }
@@ -375,6 +384,8 @@ export interface Project {
   grid?: MineGrid;
   areas?: Area[];
   planned?: PlannedHole[];
+  /** Blast patterns; their holes are in `planned`. */
+  blasts?: Blast[];
   layouts?: Layout[];
   /** Reserve model, grade control and plant, month by month. */
   months?: import('./months').Months;

@@ -427,6 +427,10 @@ details.advanced > summary { cursor: pointer; font-size: 12px; color: var(--text
 .empty-state h3 { margin: 0; color: var(--text); font-size: 16px; }
 .sec-handle { box-sizing: border-box; border-radius: 50%; background: var(--c-section); border: 2px solid var(--bg-2); box-shadow: 0 1px 4px var(--shadow); cursor: grab; }
 .sec-handle.side { border-radius: 4px; cursor: ew-resize; }
+.sec-handle.shape { background: var(--bg-2); border-color: var(--c-area); display: grid; place-items: center; }
+.sec-handle.shape.mid { opacity: .75; border-width: 1.5px; }
+.sec-handle.shape.ramp { background: var(--c-area); color: var(--bg-2); border-color: var(--bg-2); font-size: 10px; font-weight: 700; line-height: 1; }
+.height-label { color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translate(-50%, -50%); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg); }
 .sec-handle.move { background: var(--bg-2); border-color: var(--c-section); cursor: move; }
 
 .seg.small { margin: 6px 0 8px; }
@@ -1177,3 +1181,8 @@ svg.chart .col-on { fill: var(--on-soft); } svg.chart .box { cursor: pointer; } 
 .sched-benches { max-height: 300px; overflow: auto; }
 .photo-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; } .photo-row .spacer { flex: 1; }
 @media (max-width: 700px) { body:has(.lesson-card) #toasts { bottom: auto; top: 230px; } .methods { padding: 12px 14px; } .methods .facts th { width: 38%; padding-right: 12px; } .methods .facts td { width: 62%; } }
+
+/* Lists of lines and points to build a surface from */
+.pick-list { display: grid; gap: 2px; max-height: 200px; overflow-y: auto; }
+.pick-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; }
+.pick-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

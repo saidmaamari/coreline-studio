@@ -821,10 +821,11 @@ export class ThreeView {
       g.setAttribute('position', new THREE.Float32BufferAttribute(facePos, 3));
       g.setAttribute('color', new THREE.Float32BufferAttribute(faceCol, 3));
       g.computeVertexNormals();
-      const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.6 * l.opacity, side: THREE.DoubleSide, depthWrite: false, clippingPlanes: this.clipPlanes }));
+      const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: (l.pit ? 1 : 0.6) * l.opacity, side: THREE.DoubleSide, depthWrite: !!l.pit && l.opacity > 0.95, polygonOffset: !!l.pit, polygonOffsetFactor: 1, polygonOffsetUnits: 2, clippingPlanes: this.clipPlanes }));
       mesh.renderOrder = 6;
       if (closedIn(l).length) mesh.userData.solid = l.id; // can be clicked; an open surface such as a pit lets clicks through
       out.push(mesh);
+      if (l.pit) return out; // a design has its crests and toes instead
       const edges = new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: cols[0] ?? 0xffffff, transparent: true, opacity: (facePos.length > 54000 ? 0.05 : 0.18) * l.opacity, clippingPlanes: this.clipPlanes })); // many small faces would be all lines
       out.push(edges);
     }

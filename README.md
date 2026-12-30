@@ -38,6 +38,10 @@ Then either click **Explore the demo project** or **Add my data** (or drag files
 | **Query** | Volume, tonnes and grade of a solid or a whole model, per material class. Density comes from the block model, or is one value you write. Ground without blocks is shown apart. CSV export. **Distance** measures length, slope, angle, direction and rise on the map, in 3D and on sections. |
 | **Mined volume** | Mine > Mined volume compares two surveys of the ground: m³ mined and filled on each bench, with the tonnes and grade of a block model. CSV export. |
 | **Dig blocks** | Mine > Dig blocks outlines ore and waste on a flitch, on the map; corners snap to the blocks beside. Each outline shows tonnes, average grade, dilution (waste inside an ore outline) or the ore lost in waste, counted on a block model and cut-off you choose. Save a level as **DXF** outlines, corner points or a table in CSV, or print it on a layout. |
+| **Pit design** | Mine > Pit design turns a pit bottom, drawn on the map or taken from a closed line, into benches with a face angle, berm and spiral ramp, up to the ground or a level you choose. Drag the corners and the volume, ore, waste, grade and waste for each tonne of ore follow, bench by bench. Save it as **DXF**, the benches as **CSV**, or the rock inside as a solid. The design stays changeable in the project. |
+| **Blast pattern** | Mine > Blast pattern fills an outline on a bench with blast holes at your burden and spacing, staggered or square. Shows metres to drill, explosive in a hole, for each m³ and for each tonne, and saves the holes with their charges as **CSV**. |
+| **Join and cut solids** | Solids > Join and cut: one solid minus, plus or inside another, such as the ore inside the pit. |
+| **Surfaces** | Solids > Make surface builds a surface from survey points, contour lines, collars or logged contacts. Contours draws lines of equal height with their heights. Cut surface keeps the part above or below another surface, or makes a solid of the ground between them. |
 | **Reconciliation** | Mine > Reconciliation compares, month by month, the ore the reserve model promised, the ore grade control sent and what the plant received: tonnes, grade and metal. The first two are counted from your block models over the dig blocks mined, or between two surveys; the plant numbers are typed. CSV export. |
 | **Several block models** | Tick as many block models as you like: they are drawn together on the map, on sections and in 3D. Each can be limited to the blocks that meet conditions on any of its columns, such as Cu from 0.5 and rock type SED. |
 | **Best pit limit** | Mine > Best pit limit finds the pit that earns the most from a block model for your prices, costs and wall angles (Hochbaum's pseudoflow, exact), with pits for lower and higher prices. Shown as a surface, as a model column, DXF and CSV. No ramps, and money is not discounted. |
@@ -114,7 +118,7 @@ npm run build      # → dist/index.html (single self-contained file)
 npm run demo       # rebuild the two demo models (src/demo/models.ts) after changing the demo or the engine
 ```
 
-Stack: TypeScript (strict) + Vite, Three.js (3D), Leaflet (map), PapaParse + read-excel-file (import), proj4 (UTM → lat/lon for basemaps). No UI framework.
+Stack: TypeScript (strict) + Vite, Three.js (3D), Leaflet (map), PapaParse + read-excel-file (import), proj4 (UTM → lat/lon for basemaps), Manifold (joining and cutting solids; Apache-2.0), Delaunator and Constrainautor (surfaces; ISC). No UI framework.
 
 ```
 src/core/      desurvey (minimum curvature), compositing, intercepts, validation, colours, CRS

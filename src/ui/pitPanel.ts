@@ -20,7 +20,7 @@ import { newId } from '../store/db';
 import { download, field, fluid, h, numInput, select, toast } from './dom';
 import { menu } from './menu';
 import { hasDensity } from './queryPanel';
-import { surfaces } from './surveysPanel';
+import { surfaces } from './shapes';
 import { keepUndo } from './undo';
 import { short, svg, ticks } from './variogram';
 
