@@ -179,12 +179,12 @@ h4 { font-size: 12px; margin: 12px 0 6px; color: var(--text-2); }
 .modal:focus { outline: none; }
 
 /* Fields */
-input[type='text'], input[type='number'], input[type='search'], select, input:not([type]), textarea {
+input[type='text'], input[type='number'], input[type='month'], input[type='search'], select, input:not([type]), textarea {
   background-color: var(--field); border: 1px solid var(--ctl-line); border-radius: var(--r-s); padding: 4px 9px; min-width: 0; min-height: var(--ctl); transition: border-color 0.12s;
 }
-input[type='text']:hover, input[type='number']:hover, input[type='search']:hover, select:hover:not(:disabled), textarea:hover { border-color: var(--ctl-line-2); }
+input[type='text']:hover, input[type='number']:hover, input[type='month']:hover, input[type='search']:hover, select:hover:not(:disabled), textarea:hover { border-color: var(--ctl-line-2); }
 input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
-input[type='number'] { width: 100%; }
+input[type='number'], input[type='month'] { width: 100%; }
 select { cursor: pointer; appearance: none; -webkit-appearance: none; padding-right: 27px; background-image: var(--chev); background-repeat: no-repeat; background-position: right 8px center; text-overflow: ellipsis; }
 select:disabled { opacity: 0.55; cursor: default; }
 select option { background: var(--bg-2); color: var(--text); }
@@ -1126,3 +1126,16 @@ table.grid.mini tr.hit td:first-child { box-shadow: inset 3px 0 0 var(--accent);
 .month-blocks { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); padding: 8px; margin-top: 4px; }
 .month-level { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 0 0 24px; }
 .month-blocks .inline { gap: 6px; }
+svg.chart .ore { fill: var(--s2); } svg.chart .waste { fill: var(--c-hole); } svg.chart .hit { fill: transparent; cursor: pointer; } svg.chart .hit:hover, svg.chart .hit.on { fill: var(--on-soft); }
+.chart-key.boxes span::before { height: 10px; width: 10px; }
+.chart-title { font-size: 12px; font-weight: 650; margin: 6px 0 2px; }
+.product { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.product:first-of-type { border-top: 0; padding-top: 0; }
+.with-unit { display: grid; grid-template-columns: 1fr 84px; gap: 8px; }
+.pick-rows td .best { color: var(--accent-line); margin-left: 4px; }
+.pick-rows tbody tr.sel { background: var(--on-soft); }
+.sched-table { overflow: auto; max-height: 300px; border: 1px solid var(--line); border-radius: var(--r-s); }
+.sched-table thead th { position: sticky; top: 0; background: var(--bg-2); }
+.sched-table td, .sched-table td .btn { white-space: nowrap; }
+svg.chart .col-on { fill: var(--on-soft); } svg.chart .box { cursor: pointer; } svg.chart .box:hover rect { stroke: var(--on); stroke-width: 1; }
+.sched-benches { max-height: 300px; overflow: auto; }
