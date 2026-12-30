@@ -641,7 +641,7 @@ async function loadDemo() {
 async function renewDemo(old: Project): Promise<Project> {
   const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.qc = old.qc;
+  p.areas = old.areas; p.planned = old.planned; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.qc = old.qc; p.photos = old.photos;
   // Holes the user added stay, with their data.
   p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
   for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
