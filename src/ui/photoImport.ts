@@ -85,7 +85,7 @@ export function showPhoto(ph: CorePhoto) {
     url = URL.createObjectURL(new Blob([all[i].data as BlobPart], { type: 'image/jpeg' }));
     img.src = url; img.alt = `${all[i].holeId}, ${fmtDepth(all[i])}`; cap.textContent = fmtDepth(all[i]);
   };
-  const close = modal(ph.holeId, h('div', { class: 'photo-big' }, img, h('div', { class: 'row-actions' }, h('button', { class: 'btn', onclick: () => at(i - 1) }, 'Up the hole'), h('button', { class: 'btn', onclick: () => at(i + 1) }, 'Down the hole'), cap, h('span', { class: 'spacer' }),
+  const close = modal(ph.holeId, h('div', { class: 'photo-big' }, img, h('div', { class: 'photo-row' }, h('button', { class: 'btn', onclick: () => at(i - 1) }, 'Up the hole'), h('button', { class: 'btn', onclick: () => at(i + 1) }, 'Down the hole'), cap, h('span', { class: 'spacer' }),
     h('button', { class: 'btn danger', onclick: async () => { if (await removePhotos([all[i]], 'this photo')) { close(); } } }, 'Remove'))), [{ label: 'Close', primary: true, onClick: () => URL.revokeObjectURL(url) }], true, () => URL.revokeObjectURL(url));
   at(i);
 }

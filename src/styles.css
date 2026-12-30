@@ -1175,3 +1175,5 @@ svg.chart .ore { fill: var(--s2); } svg.chart .waste { fill: var(--c-hole); } sv
 .sched-table td, .sched-table td .btn { white-space: nowrap; }
 svg.chart .col-on { fill: var(--on-soft); } svg.chart .box { cursor: pointer; } svg.chart .box:hover rect { stroke: var(--on); stroke-width: 1; }
 .sched-benches { max-height: 300px; overflow: auto; }
+.photo-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; } .photo-row .spacer { flex: 1; }
+@media (max-width: 700px) { body:has(.lesson-card) #toasts { bottom: auto; top: 230px; } .methods { padding: 12px 14px; } .methods .facts th { width: 38%; padding-right: 12px; } .methods .facts td { width: 62%; } }

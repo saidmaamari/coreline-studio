@@ -362,6 +362,8 @@ export interface Project {
   photos?: CorePhoto[];
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
+  /** Only in a stored project: its surface samples, which join the map layers when it opens. */
+  sampleLayers?: PointsLayer[];
   /** The user's own layers, in order. Missing = saved before there were any. */
   layers?: Layer[];
   holeSets?: HoleSet[];

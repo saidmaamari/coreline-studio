@@ -7,7 +7,7 @@ import { groupColumn, linesOf, samplesSet, tableOf } from '../src/io/gisData';
 import { inDegrees, outlook } from '../src/io/outlook';
 import { parseText } from '../src/io/parse';
 import { sanitiseProject } from '../src/store/sanitise';
-import { emptyProject } from '../src/store/db';
+import { deserialiseProject, emptyProject, serialiseProject } from '../src/store/db';
 import { state } from '../src/state';
 import type { PointsLayer } from '../src/core/types';
 
@@ -100,5 +100,20 @@ describe('map files into the project', () => {
     expect(t.headers).toEqual(['Easting', 'Northing', 'Elevation', 'Au']);
     expect(autoMap(t).kind).toBe('surface');
     expect(samplesSet(layer(), () => null).features[1].values).toEqual({ Sample: 'B', Au: 5, Type: 'chip' });
+  });
+});
+
+describe('older versions of the app', () => {
+  it('never meet a map layer they do not know, and hand the samples back untouched', async () => {
+    const p = { ...emptyProject('Old'), mapLayers: [layer()] };
+    const text = await serialiseProject(p).text(), raw = JSON.parse(text) as { project: { mapLayers: unknown[]; sampleLayers: unknown[] } };
+    expect(raw.project.mapLayers).toEqual([]);
+    expect(raw.project.sampleLayers).toHaveLength(1);
+    expect(p.mapLayers).toHaveLength(1); // the open project is not changed
+    const back = await deserialiseProject(new File([text], 'a.json'));
+    expect(back.mapLayers).toHaveLength(1);
+    expect('sampleLayers' in back).toBe(false);
+    const broken = await deserialiseProject(new File([text.replace('"sampleLayers":[', '"sampleLayers":[null,')], 'b.json'));
+    expect(broken.mapLayers).toHaveLength(1);
   });
 });
