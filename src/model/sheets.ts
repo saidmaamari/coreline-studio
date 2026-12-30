@@ -117,24 +117,33 @@ export function findSheets(xs: Float64Array, ys: Float64Array, zs: Float64Array,
     out.push({
       unit: c, thickness: usual, samples: used.flatMap((r) => Array.from({ length: r.b - r.a + 1 }, (_, i) => r.a + i)),
       inside(x, y, z) { const [u, v, w] = to([x, y, z]), [m, t] = read((u - lo[0]) / step, (v - lo[1]) / step); return t === -Infinity ? -reach : t / 2 - Math.abs(w - m); },
-      solid(room) {
-        // Four layers across the unit, two of them inside, so both walls fall exactly on the maps whatever the block size.
-        const g: GridDef = { ox: 0, oy: 0, oz: -1.5, nx: nu, ny: nv, nz: 4, dx: 1, dy: 1, dz: 1 }, f = new Float32Array(nu * nv * 4);
-        for (let k = 0; k < 4; k++) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
-          const q = j * nu + i, t = H[q], s = k - 1.5, p = t > 0 ? from(i, j, M[q] + (s * t) / 2) : null;
-          f[k * nu * nv + q] = t === -Infinity ? -Infinity : Math.min((1 - Math.abs(s)) * Math.abs(t) * (t > 0 || Math.abs(s) > 1 ? 1 : -1), p ? room(p[0], p[1], p[2]) : Infinity);
-        }
-        const m = surfaceNets(f, g, 0), P = m.positions;
-        for (let i = 0; i < P.length; i += 3) {
-          const a = Math.max(0, Math.min(nu - 1.001, P[i])), b = Math.max(0, Math.min(nv - 1.001, P[i + 1])), k = Math.round(b) * nu + Math.round(a);
-          let [l, t] = read(a, b);
-          if (t === -Infinity) { const near = [k, k + 1, k - 1, k + nu, k - nu].find((q) => H[q] > -Infinity) ?? k; l = M[near]; t = H[near]; }
-          const p = from(P[i], P[i + 1], l + (P[i + 2] * Math.max(0, t)) / 2);
-          P[i] = p[0]; P[i + 1] = p[1]; P[i + 2] = p[2];
-        }
-        return m;
-      },
+      solid: (room) => sheetSolid({ nu, nv, M, H, read, from }, room),
     });
   }
   return out;
+}
+
+/** Middle and thickness of a sheet over a plane, on nu × nv points. */
+export interface SheetMap {
+  nu: number; nv: number; M: Float32Array; H: Float32Array;
+  read(fu: number, fv: number): [number, number];
+  /** Project coordinates of a place on the plane, `w` metres off it. */
+  from(fu: number, fv: number, w: number): number[];
+}
+/** The sheet as a closed solid, where `room` is above zero. Four layers across it, two of them inside, so both walls fall exactly on the maps whatever the block size. */
+export function sheetSolid({ nu, nv, M, H, read, from }: SheetMap, room: (x: number, y: number, z: number) => number): Omit<MeshData, 'label'> {
+  const g: GridDef = { ox: 0, oy: 0, oz: -1.5, nx: nu, ny: nv, nz: 4, dx: 1, dy: 1, dz: 1 }, f = new Float32Array(nu * nv * 4);
+  for (let k = 0; k < 4; k++) for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+    const q = j * nu + i, t = H[q], s = k - 1.5, p = t > 0 ? from(i, j, M[q] + (s * t) / 2) : null;
+    f[k * nu * nv + q] = t === -Infinity ? -Infinity : Math.min((1 - Math.abs(s)) * Math.abs(t) * (t > 0 || Math.abs(s) > 1 ? 1 : -1), p ? room(p[0], p[1], p[2]) : Infinity);
+  }
+  const m = surfaceNets(f, g, 0), P = m.positions;
+  for (let i = 0; i < P.length; i += 3) {
+    const a = Math.max(0, Math.min(nu - 1.001, P[i])), b = Math.max(0, Math.min(nv - 1.001, P[i + 1])), k = Math.round(b) * nu + Math.round(a);
+    let [l, t] = read(a, b);
+    if (t === -Infinity) { const near = [k, k + 1, k - 1, k + nu, k - nu].find((q) => H[q] > -Infinity) ?? k; l = M[near]; t = H[near]; }
+    const p = from(P[i], P[i + 1], l + (P[i + 2] * Math.max(0, t)) / 2);
+    P[i] = p[0]; P[i + 1] = p[1]; P[i + 2] = p[2];
+  }
+  return m;
 }
