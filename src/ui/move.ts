@@ -111,6 +111,8 @@ export function boxTakes(b: Box, pts: [number, number][]): boolean {
 }
 
 const sync = (e: KeyboardEvent) => document.body.classList.toggle('move-key', moveKey(e));
-document.addEventListener('keydown', sync);
-document.addEventListener('keyup', sync);
-window.addEventListener('blur', () => document.body.classList.remove('move-key'));
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', sync);
+  document.addEventListener('keyup', sync);
+  window.addEventListener('blur', () => document.body.classList.remove('move-key'));
+}

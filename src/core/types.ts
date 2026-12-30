@@ -187,7 +187,7 @@ export interface Layout {
   items: LayoutItem[];
 }
 
-export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'dig';
+export type ToolKey = 'plan' | 'model' | 'query' | 'averages' | 'checks' | 'forecast' | 'surveys' | 'draw' | 'events' | 'dig' | 'pit' | 'schedule';
 
 /** What the user chose for the averages by level. Everything missing is worked out from the data. */
 export interface AveragesView {
@@ -301,6 +301,50 @@ export interface PointsLayer extends MapLayerBase {
 
 export type MapLayer = DemLayer | ImageLayer | LinesLayer | PointsLayer;
 
+/** What the best pit limit is worked out with. */
+export interface PitPlan {
+  /** Block model, by id. Missing = the one on screen. */
+  model?: string;
+  products: { /** Column of the model. */ field: string; /** Unit of the grades, when the column has none. */ unit?: string; price: number; per: string; /** Per the same unit as the price. */ selling: number; /** Percent. */ recovery: number }[];
+  mining: number; deeper: number; plant: number;
+  /** Percent. */
+  loss: number; dilution: number;
+  /** Wall angles, degrees: north, east, south, west. */
+  walls: [number, number, number, number];
+  /** Each wall has its own angle. */
+  sides?: boolean;
+  /** 'blocks' = top of the model, 'holes' = through the collars, or the id of a surface. Missing = the app picks. */
+  ground?: string;
+  /** How many blocks are joined, as '2x2x1'. Missing = the app picks. */
+  join?: string;
+  /** Prices and costs are still the examples of the app. */
+  example?: boolean;
+  /** Part of the price of the pit that was chosen. Missing = the best one. */
+  share?: number;
+  /** Surface that shows the chosen pit. */
+  layer?: string;
+}
+export interface SchedulePlan {
+  /** Surface of a designed pit, by id. Missing = the best pit limit. */
+  pit?: string;
+  unit: 'month' | 'quarter' | 'year';
+  /** First month, as 2027-01. */
+  start: string;
+  /** Tonnes in a period; missing = the app's suggestion. 0 for ore = no limit. */
+  ore?: number; total?: number;
+  /** Other limits for single periods, by number from 0. */
+  own?: Record<string, { ore?: number; total?: number }>;
+  stages: number;
+  /** Side where each bench starts, azimuth. */
+  from: number;
+  /** Discount rate, percent a year. */
+  rate: number;
+  /** Lowest ore grade, for a designed pit. */
+  cutoff?: number;
+  /** Surface that shows the pit at the end of a period. */
+  layer?: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -334,6 +378,8 @@ export interface Project {
   months?: import('./months').Months;
   /** Sections the user saved, by name. */
   sections?: SavedSection[];
+  pit?: PitPlan;
+  schedule?: SchedulePlan;
   /** Last view settings, restored when the project opens. */
   ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[]; /** Lines of the saved sections on the map. */ sectionLines?: boolean };
   /** Only on the demo project. */

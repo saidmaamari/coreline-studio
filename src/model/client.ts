@@ -1,5 +1,6 @@
 import { checkModel, runModel, type ModelRequest, type ModelResult } from './engine';
 import type { CheckRequest, CheckResult } from './grade';
+import { bestPits, type PitRequest, type PitResult } from '../core/pitLimit';
 import ModelWorker from './model.worker?worker&inline';
 
 type Msg =
@@ -28,10 +29,12 @@ function getWorker(): Worker | null {
 export const runModelAsync = (req: ModelRequest, onProgress: Report): Job<ModelResult> => send<ModelResult>({ req }, () => runModel(req, onProgress), onProgress);
 /** Compares a model with its samples, the same way. */
 export const checkModelAsync = (check: CheckRequest, onProgress: Report): Job<CheckResult> => send<CheckResult>({ check }, () => checkModel(check, onProgress), onProgress);
+/** Works out the best pits, the same way. */
+export const bestPitsAsync = (pits: PitRequest, onProgress: Report): Job<PitResult> => send<PitResult>({ pits }, () => bestPits(pits, onProgress), onProgress);
 
 type Report = (pct: number, msg: string) => void;
-interface Job<T> { promise: Promise<T>; cancel: () => void }
-function send<T>(work: { req: ModelRequest } | { check: CheckRequest }, here: () => T, onProgress: Report): Job<T> {
+export interface Job<T> { promise: Promise<T>; cancel: () => void }
+function send<T>(work: { req: ModelRequest } | { check: CheckRequest } | { pits: PitRequest }, here: () => T, onProgress: Report): Job<T> {
   const w = getWorker();
   if (!w) {
     return {

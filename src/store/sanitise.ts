@@ -193,6 +193,17 @@ export function sanitiseProject(raw: unknown): Project {
       for (const i of l.items as Obj[]) if (i.type === 'text') i.text = text(i.text); else if (i.type === 'section') { i.section = text(i.section); i.model = text(i.model); i.show = isObj(i.show) ? i.show : {}; i.cx = num(i.cx, 0); i.cy = num(i.cy, 0); i.scale = Math.max(1, num(i.scale, 1000)); } else if (i.type === 'legend') { i.title = text(i.title); i.names = isObj(i.names) ? Object.fromEntries(Object.entries(i.names).map(([k, v]) => [k, text(v)])) : {}; }
     }
   }
+  if (p.pit !== undefined) {
+    const q = p.pit as Obj, per = (v: unknown, or: number) => Math.min(100, Math.max(0, num(v, or)));
+    if (!isObj(q) || !Array.isArray(q.walls) || q.walls.length !== 4 || !q.walls.every(isNum)) delete p.pit;
+    else p.pit = { ...Object.fromEntries(['model', 'ground', 'join', 'layer'].filter((k) => text(q[k])).map((k) => [k, text(q[k])])), products: objs(q.products).filter((r) => text(r.field)).slice(0, 8).map((r) => ({ field: text(r.field), ...(text(r.unit) ? { unit: text(r.unit) } : {}), price: Math.max(0, num(r.price, 0)), per: text(r.per, 't'), selling: Math.max(0, num(r.selling, 0)), recovery: per(r.recovery, 90) })),
+      ...Object.fromEntries(['mining', 'deeper', 'plant'].map((k) => [k, Math.max(0, num(q[k], 0))])), loss: per(q.loss, 0), dilution: per(q.dilution, 0), walls: (q.walls as number[]).map((v) => Math.min(89, Math.max(5, v))), ...(q.sides === true ? { sides: true } : {}), ...(q.example === true ? { example: true } : {}), ...(isNum(q.share) ? { share: q.share } : {}) };
+  }
+  if (p.schedule !== undefined) {
+    const q = p.schedule as Obj, some = (o: Obj, keys: string[]) => Object.fromEntries(keys.filter((k) => isNum(o[k]) && (o[k] as number) >= 0).map((k) => [k, o[k]]));
+    if (!isObj(q) || !['month', 'quarter', 'year'].includes(q.unit as string) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(text(q.start))) delete p.schedule;
+    else p.schedule = { unit: q.unit, start: q.start, stages: Math.min(4, Math.max(1, Math.round(num(q.stages, 1)))), from: num(q.from, 0), rate: Math.min(100, Math.max(0, num(q.rate, 0))), ...some(q, ['ore', 'total', 'cutoff']), ...Object.fromEntries(['pit', 'layer'].filter((k) => text(q[k])).map((k) => [k, text(q[k])])), ...(isObj(q.own) ? { own: Object.fromEntries(Object.entries(q.own).filter(([k, v]) => /^\d{1,3}$/.test(k) && isObj(v)).map(([k, v]) => [k, some(v as Obj, ['ore', 'total'])])) } : {}) };
+  }
   const b = p.benching;
   if (b !== undefined && !(isObj(b) && isNum(b.height) && b.height >= 0.1 && isNum(b.base) && Number.isInteger(b.flitches) && (b.flitches as number) >= 1 && (b.flitches as number) <= 100)) delete p.benching;
   if (p.settings !== undefined) p.settings = isObj(p.settings) ? Object.fromEntries(Object.entries(p.settings).filter(([, v]) => typeof v === 'string' || isNum(v))) : {};
