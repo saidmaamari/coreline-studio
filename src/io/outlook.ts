@@ -11,12 +11,14 @@ export interface Here { collars: Collar[]; surveys: SurveyStation[]; tables: Int
 export interface Outlook { tone: 'ok' | 'note' | 'check' | 'need'; title: string; text: string; /** The collar columns could colour whole holes. */ whole?: FileMap }
 
 /** Columns a table cannot do without. */
-export const NEEDED: Record<TableKind, FieldKey[]> = { collar: ['holeId', 'x', 'y'], survey: ['holeId', 'depth', 'dip'], assay: ['holeId', 'from', 'to'], lithology: ['holeId', 'from', 'to'], interval: ['holeId', 'from', 'to'], ignore: [] };
+export const NEEDED: Record<TableKind, FieldKey[]> = { surface: ['x', 'y'], collar: ['holeId', 'x', 'y'], survey: ['holeId', 'depth', 'dip'], assay: ['holeId', 'from', 'to'], lithology: ['holeId', 'from', 'to'], interval: ['holeId', 'from', 'to'], ignore: [] };
 /** Columns that add something. */
-export const EXTRA: Record<TableKind, FieldKey[]> = { collar: ['z', 'depth', 'azimuth', 'dip'], survey: ['azimuth'], assay: ['x', 'y', 'z'], lithology: ['x', 'y', 'z'], interval: ['x', 'y', 'z'], ignore: [] };
-export const FIELD_NAME: Record<FieldKey, string> = { holeId: 'Hole ID', x: 'Easting (X)', y: 'Northing (Y)', z: 'Elevation (Z, RL)', depth: 'Depth', azimuth: 'Azimuth', dip: 'Dip', from: 'From', to: 'To' };
+export const EXTRA: Record<TableKind, FieldKey[]> = { surface: ['z', 'sample'], collar: ['z', 'depth', 'azimuth', 'dip'], survey: ['azimuth'], assay: ['x', 'y', 'z'], lithology: ['x', 'y', 'z'], interval: ['x', 'y', 'z'], ignore: [] };
+export const FIELD_NAME: Record<FieldKey, string> = { sample: 'Sample name', holeId: 'Hole ID', x: 'Easting (X)', y: 'Northing (Y)', z: 'Elevation (Z, RL)', depth: 'Depth', azimuth: 'Azimuth', dip: 'Dip', from: 'From', to: 'To' };
 
 export const isSamples = (k: TableKind): boolean => k === 'assay' || k === 'lithology' || k === 'interval';
+/** Named longitude and latitude, and small enough to be. */
+export const inDegrees = (f: FileMap): boolean => { const { x, y } = f.map.fields; return x !== undefined && y !== undefined && /lon|lat/i.test(`${f.raw.headers[x]} ${f.raw.headers[y]}`) && f.raw.rows.every((r) => Math.abs(toNumber(r[x]) ?? 0) <= 180 && Math.abs(toNumber(r[y]) ?? 0) <= 90); };
 export const missingFields = (m: TableMapping): FieldKey[] => NEEDED[m.kind].filter((k) => m.fields[k] === undefined);
 
 const many = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
@@ -32,7 +34,14 @@ export function outlook(files: FileMap[], here: Here): Outlook[] {
     const gone = missingFields(f.map);
     if (gone.length) out.push({ tone: 'need', title: `${f.raw.source} needs a column`, text: `Choose the column for ${gone.map((k) => FIELD_NAME[k]).join(', ')}.${f.map.kind === 'collar' && gone.includes('holeId') ? ' If this is a block model, save it as .csv and add it again.' : ''}` });
   }
-  const ready = used.filter((f) => !missingFields(f.map).length);
+  const whole = used.filter((f) => !missingFields(f.map).length), ready = whole.filter((f) => f.map.kind !== 'surface');
+  for (const f of whole) if (f.map.kind === 'surface') {
+    const at = (r: CellValue[], k: FieldKey) => { const i = f.map.fields[k]; return i === undefined ? null : toNumber(r[i]); }, ok = f.raw.rows.filter((r) => at(r, 'x') !== null && at(r, 'y') !== null), lost = f.raw.rows.length - ok.length, cols = f.map.dataColumns.map((i) => f.raw.headers[i]);
+    if (!ok.length) { out.push({ tone: 'need', title: `${f.raw.source}: no sample has a place`, text: 'No row has a number for Easting and Northing. Check these columns.' }); continue; }
+    out.push({ tone: 'ok', title: `${many(ok.length, 'surface sample')} on the map and in 3D`, text: `${cols.length ? `You can colour them by ${list(cols, 5)}, and make a grid from any number.` : 'They have no values to colour by.'}${f.map.fields.z === undefined ? ' They have no elevation, so they lie on the ground.' : f.map.fields.sample === undefined && /xlsx/i.test(f.raw.source) ? ' If this is a block model, save it as .csv and add it again.' : ''}` });
+    if (lost) out.push({ tone: 'check', title: `${many(lost, 'sample')} without coordinates`, text: 'These rows have no number for Easting or Northing and are left out.' });
+    if (inDegrees(f)) out.push({ tone: 'ok', title: 'Longitude and latitude', text: 'They are converted to metres when you import them.' });
+  }
   if (!ready.length) return out;
 
   const text = (f: FileMap, r: CellValue[], k: FieldKey) => { const i = f.map.fields[k], v = i === undefined ? null : r[i]; return v === null ? '' : String(v).trim(); };

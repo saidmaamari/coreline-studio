@@ -28,7 +28,8 @@ import { northMark } from '../ui/northMark';
 import { addModel, type Corridor } from './modelMesh';
 import { demSample, demTint, layerBounds, projectDem } from '../core/layers';
 import { closedIn } from '../io/solids';
-import type { Collar, DemLayer, ImageLayer, LinesLayer } from '../core/types';
+import { PLAIN, sampleRows } from '../ui/samplesPanel';
+import type { Collar, DemLayer, ImageLayer, LinesLayer, PointsLayer, SurfaceSample } from '../core/types';
 import { structureColor } from './structures';
 import { download, h, toast } from '../ui/dom';
 import { fieldRef, type IntervalRow } from '../core/types';
@@ -729,10 +730,21 @@ export class ThreeView {
       if (!l.visible) continue;
       if (l.kind === 'image') this.userGroup.add(this.drapeImage(l, win));
       else if (l.kind === 'lines') for (const o of this.cadObjects(l)) this.userGroup.add(o);
+      else if (l.kind === 'points' && l.rows.length) this.userGroup.add(this.sampleBalls(l));
     }
     for (const [url, t] of this.texCache) if (!live.has(url)) { t.dispose(); this.texCache.delete(url); }
     this.markSolids();
   }
+
+  /** Surface samples: a small ball each, on the ground when the file gives no height. */
+  private sampleBalls(l: PointsLayer): THREE.Object3D {
+    const r = this.radius * 2 * (l.size ?? 1), colour = state.sampleColour(l), m = new THREE.Matrix4(), c = new THREE.Color();
+    const inst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(r, l.rows.length > 20000 ? 0 : 1), new THREE.MeshLambertMaterial({ transparent: l.opacity < 1, opacity: l.opacity, clippingPlanes: this.clipPlanes }), l.rows.length);
+    l.rows.forEach((q, i) => { inst.setMatrixAt(i, m.setPosition(q.x - this.origin.x, q.y - this.origin.y, this.sampleZ(q) - this.origin.z)); inst.setColorAt(i, c.set(colour(q) ?? PLAIN)); });
+    inst.userData.samples = l.id;
+    return inst;
+  }
+  private sampleZ(q: SurfaceSample): number { return q.z ?? state.topoAt(q.x, q.y); }
 
   /** Selected solids light up. */
   private markSolids() {
@@ -1193,6 +1205,20 @@ export class ThreeView {
     this.showInfo(m.name, `X ${x.toFixed(1)}   Y ${y.toFixed(1)}   Z ${z.toFixed(1)}`, rows, hit.point);
   }
 
+  /** Bring one place to the middle of the view, near enough to see it, with its details beside it. */
+  showPlace(x: number, y: number, z: number, title: string, sub: string, rows: [string, string, string?][]) {
+    if (!this.controls) return;
+    const at = this.local(x, y, z);
+    at.z *= this.exag;
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize(), far = Math.min(this.camera.position.distanceTo(this.controls.target), this.radius * 60);
+    this.tween = null;
+    this.controls.target.copy(at);
+    this.camera.position.copy(at).addScaledVector(dir, far);
+    this.controls.update();
+    this.needsRender = true;
+    this.showInfo(title, sub, rows, at);
+  }
+
   /** The box with details of what was clicked. It stays with that point while the view moves. */
   private showInfo(title: string, sub: string, rows: InfoRow[], at: THREE.Vector3) {
     const most = 14;
@@ -1221,6 +1247,11 @@ export class ThreeView {
     if (!this.renderer) return;
     const ray = this.rayAt(e.clientX, e.clientY);
     const hits = (this.tubeMesh ? ray.intersectObject(this.tubeMesh, false) : []).filter((hh) => this.clipPlanes.every((p) => p.distanceToPoint(hh.point) >= 0));
+    const ball = ray.intersectObjects(this.userGroup.children.filter((c) => c.userData.samples), false).find((q) => this.clipPlanes.every((p) => p.distanceToPoint(q.point) >= 0));
+    if (ball && ball.instanceId !== undefined && !(hits.length && hits[0].distance < ball.distance)) {
+      const l = state.mapLayers.find((q) => q.id === ball.object.userData.samples), r = l?.kind === 'points' ? l.rows[ball.instanceId] : null;
+      if (l?.kind === 'points' && r) { state.pick({ kind: 'layer', id: l.id }, e.shiftKey); this.showInfo(r.name || l.name, `X ${r.x.toFixed(1)}   Y ${r.y.toFixed(1)}   Z ${this.sampleZ(r).toFixed(1)}`, sampleRows(l, r), ball.point); return; }
+    }
     const seg = hits.length && typeof hits[0].faceIndex === 'number' ? this.segs[Math.floor(hits[0].faceIndex / (this.sides * 2))] : null;
     if (!seg) { this.pickBlock(ray, e.shiftKey); return; }
     state.pick({ kind: 'hole', id: seg.holeId }, e.shiftKey);

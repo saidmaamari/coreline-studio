@@ -86,6 +86,7 @@ function takeHoles(ids: Set<string>): Removed {
   p.collars = keep(p.collars); p.surveys = keep(p.surveys);
   for (const t of p.tables) t.rows = keep(t.rows);
   if (p.structures) p.structures = { ...p.structures, rows: keep(p.structures.rows) };
+  if (p.photos) p.photos = keep(p.photos);
   state.selectedHole = null;
   state.dataChanged();
   return { label: ids.size === 1 ? [...ids][0] : count(ids.size, 'drill hole') };

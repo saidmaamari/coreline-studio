@@ -10,7 +10,12 @@ import { state } from '../state';
 import { ask, download, fluid, fmt, h, keepFocus, modal, numInput, select, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { renderQaqc } from './qaqc';
+import { renderMethods } from './methods';
 import { renderStructures } from './structures';
+import { renderCharts, type StatsChoice } from './stats';
+import { bestMiddles, fitPlane } from '../core/trueWidth';
+import { meanPlane } from '../core/structures';
+import { onThemeChange } from '../ui/theme';
 import { renderModelReport } from './modelReport';
 import { renderModelCheck } from './modelCheck';
 import { renderMonths } from './months';
@@ -19,7 +24,7 @@ import { recomputeFormulas } from '../core/formula';
 import { detach } from '../core/history';
 import { keepUndo, undoLast } from '../ui/undo';
 
-export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check' | 'months';
+export type Section = 'data' | 'models' | 'analysis' | 'intercepts' | 'structures' | 'qaqc' | 'check' | 'months' | 'methods';
 
 interface Grid {
   headers: string[];
@@ -38,8 +43,11 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
   { key: 'qaqc', label: 'QA/QC', sub: 'Check the lab: certified reference materials (CRMs), blanks and duplicates.' },
   { key: 'models', label: 'Volumes', sub: 'Volume and grade of every material in one model, at any bench or for all of it.' },
   { key: 'check', label: 'Model check', sub: 'Does a model agree with the samples it was built from?' },
+  { key: 'methods', label: 'Methods', sub: 'Every setting behind your models on one page, so that anyone can see how they were made.' },
   { key: 'months', label: 'Reconciliation', sub: 'Month by month: what the reserve model promised, what grade control sent, and what the plant received.' },
 ];
+
+const FRESH = (): StatsChoice & { grade: string; group: string } => ({ grade: '', group: '__auto', cut: NaN, log: true, focus: null, x: '', y: '', even: false, cell: 0 });
 
 export class DataView {
   readonly el: HTMLElement;
@@ -55,7 +63,7 @@ export class DataView {
   private pending = new Map<string, CellValue>(); // `${table}:${idx}:${col}`
   private deletes = new Set<string>(); // `${table}:${idx}`
   // analysis
-  private an = { grade: '' as string, group: '__auto' as string, cut: NaN, log: true, focus: null as string | null };
+  private an = FRESH();
 
   constructor() {
     this.top = h('div', { class: 'data-sections' });
@@ -64,10 +72,11 @@ export class DataView {
     this.el = h('div', { class: 'view data-view' }, this.top, this.tabs, this.body);
     state.on('project', () => {
       const p = state.project;
-      if (!p || !(this.active === 'collars' || this.active === 'surveys' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = { grade: '', group: '__auto', cut: NaN, log: true, focus: null }; this.render(); });
+      if (!p || !(this.active === 'collars' || this.active === 'surveys' || p.tables.some((t) => t.id === this.active))) { this.active = 'collars'; this.page = 0; } this.an = FRESH(); this.render(); });
     for (const e of ['scope', 'mine'] as const) state.on(e, () => { if (e === 'mine' && (!state.inArea || this.section === 'models')) return; if (e === 'scope') this.an.cut = NaN; this.page = 0; if (this.el.offsetParent && !this.editing) this.render(); });
+    onThemeChange(() => { if (this.section === 'analysis' && this.el.offsetParent) this.render(); });
     state.on('style', () => { if ((this.section === 'analysis' || this.section === 'models') && this.el.offsetParent) this.render(); });
-    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && this.section === 'check') || (e === 'mine' && this.section === 'months')) && this.el.offsetParent) this.render(); });
+    for (const e of ['level', 'model', 'mine'] as const) state.on(e, () => { if ((this.section === 'models' || (e === 'model' && (this.section === 'check' || this.section === 'methods')) || (e === 'mine' && this.section === 'months')) && this.el.offsetParent) this.render(); });
   }
 
   /** Set by the shell. */
@@ -118,6 +127,7 @@ export class DataView {
     if (this.section === 'analysis') return this.renderAnalysis();
     if (this.section === 'intercepts') return this.renderIntercepts();
     if (this.section === 'qaqc') { this.body.append(renderQaqc(() => this.render())); return; }
+    if (this.section === 'methods') { this.body.append(renderMethods(() => this.render())); return; }
     if (this.section === 'structures') { this.body.append(renderStructures(() => this.render())); return; }
     this.renderData();
   }
@@ -388,7 +398,7 @@ export class DataView {
         h('div', { class: 'hint' }, '"Share of metal" = grade × metres in this group as a share of the total. Box = middle half of samples, line = median, dot = mean, whiskers = P10–P90.'),
       ));
     }
-    this.body.append(grid);
+    this.body.append(grid, h('div', { class: 'chart-grid' }, ...renderCharts(a, gf, a.group, samples, groups.map((g) => g.group), nums, (t) => this.inside(t), rerender)));
 
     // Summary of every field
     const numRows = fields.filter((f) => f.kind === 'numeric').map((f) => {
@@ -460,18 +470,38 @@ export class DataView {
       h('label', { class: 'inline' }, 'Including ≥', numInput(ip.includeCutoff ?? 0, (v) => { ip.includeCutoff = v > 0 ? v : null; rerun(); }, { style: 'width:70px' })),
     );
     const ints: Intercept[] = calcIntercepts(fi.table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).filter((q) => state.inShownSet(q.holeId) && (state.scope()?.has(q.holeId, q.from, q.to) ?? true));
-    const unit = fi.unit;
-    const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
-    const csvRows: CellValue[][] = ints.map((i) => [i.holeId, i.from, i.to, i.length, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit)]);
+    const unit = fi.unit, wide = ints.map((i) => state.trueWidth(i));
+    const headers = ['Hole', 'From (m)', 'To (m)', 'Length (m)', 'Est. true width (m)', `Grade${unit ? ' (' + unit + ')' : ''}`, 'Grade × metres', 'Intercept'];
+    const csvRows: CellValue[][] = ints.map((i, k) => [i.holeId, i.from, i.to, i.length, wide[k] === null ? null : Math.round(wide[k]! * 100) / 100, Math.round(i.grade * 1000) / 1000, Math.round(i.gramMetres * 100) / 100, fmtIntercept(i, unit, 2, wide[k])]);
     form.append(h('span', { class: 'spacer' }), h('span', { class: 'hint' }, `${ints.length} intercepts`), h('button', { class: 'btn small', onclick: () => download('intercepts.csv', toCsv(headers, csvRows)) }, icon('download', 13), 'CSV'));
-    this.body.append(form, h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
-      h('thead', null, h('tr', null, ...headers.map((x, i) => h('th', { class: i > 0 && i < 6 ? 'num' : '' }, x)))),
-      h('tbody', null, ...ints.slice(0, 1000).map((i) => {
-        const tr = h('tr', { class: i.holeId === state.selectedHole ? 'sel' : '' }, h('td', null, i.holeId), h('td', { class: 'num' }, fmt(i.from, 1)), h('td', { class: 'num' }, fmt(i.to, 1)), h('td', { class: 'num' }, fmt(i.length, 1)), h('td', { class: 'num' }, fmt(i.grade, 3)), h('td', { class: 'num' }, fmt(i.gramMetres, 1)), h('td', null, fmtIntercept(i, unit)));
+    this.body.append(form, this.orebody(ints), h('div', { class: 'table-scroll' }, h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, ...headers.map((x, i) => h('th', { class: i > 0 && i < 7 ? 'num' : '' }, x)))),
+      h('tbody', null, ...ints.slice(0, 1000).map((i, k) => {
+        const tr = h('tr', { class: i.holeId === state.selectedHole ? 'sel' : '' }, h('td', null, i.holeId), h('td', { class: 'num' }, fmt(i.from, 1)), h('td', { class: 'num' }, fmt(i.to, 1)), h('td', { class: 'num' }, fmt(i.length, 1)), h('td', { class: 'num' }, wide[k] === null ? '' : fmt(wide[k]!, 1)), h('td', { class: 'num' }, fmt(i.grade, 3)), h('td', { class: 'num' }, fmt(i.gramMetres, 1)), h('td', null, fmtIntercept(i, unit, 2, wide[k])));
         tr.addEventListener('click', () => state.select(i.holeId));
         return tr;
       })),
     )));
+  }
+
+  /** How the orebody lies: typed, from measured structures, or from the intercepts themselves. */
+  private orebody(ints: Intercept[]): HTMLElement {
+    const p = state.orePlane, put = (dip: number, dipDir: number) => { state.setOrePlane({ dip, dipDir }); this.render(); };
+    const items = state.orientedStructures().items, sets = state.structureTypes().flatMap((t) => { const m = meanPlane(items.filter((i) => i.row.type === t)); return m ? [{ t, m }] : []; });
+    const box = (v: number | undefined, on: (v: number) => void, name: string, max: number) => { const i = numInput(v ?? 0, on, { style: 'width:64px', min: 0, max, 'aria-label': name, placeholder: '–' }); if (v === undefined) i.value = ''; return i; };
+    return h('div', { class: 'table-tools wrap' }, h('b', null, 'True width'),
+      h('label', { class: 'inline' }, 'Orebody dip', box(p?.dip, (v) => put(v, p?.dipDir ?? 0), 'Orebody dip', 90), '°'),
+      h('label', { class: 'inline' }, 'Dip direction', box(p?.dipDir, (v) => put(p?.dip ?? 0, v), 'Orebody dip direction', 360), '°'),
+      select([{ value: '', label: 'Take it from…' }, { value: 'fit', label: 'The best intercept of each hole' }, ...sets.map(({ t }, i) => ({ value: String(i), label: `Mean of ${t}` }))], '', (v) => {
+        if (v === 'fit') {
+          const f = fitPlane(bestMiddles(ints, state.paths));
+          if (!f) { toast('The best intercepts do not lie on one plane yet. It needs three holes or more that are not in one line.', 'info', 7000); this.render(); return; }
+          toast(`Dip ${f.dip.toFixed(0)}° towards ${f.dipDir.toFixed(0)}°. The intercepts lie ${f.off.toFixed(0)} m from this plane on average. Check it on a section.`, f.off > 25 ? 'info' : 'ok', 8000);
+          put(f.dip, f.dipDir);
+        } else if (v) put(sets[+v].m.dip, sets[+v].m.dipDir);
+      }, { 'aria-label': 'Take the direction from' }),
+      p ? h('button', { class: 'btn link', onclick: () => { state.setOrePlane(null); this.render(); } }, 'Clear') : null,
+      h('span', { class: 'hint' }, p ? 'The thickness across the body, estimated as if it were a flat sheet lying this way.' : 'Say how the orebody lies, and each intercept gets its estimated true width.'));
   }
 }
 

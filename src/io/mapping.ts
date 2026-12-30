@@ -1,12 +1,13 @@
 import { toNumber } from '../core/intervals';
 import { unitIn } from './blockModel';
 import { normaliseDips } from '../core/desurvey';
-import type { CellValue, Collar, ColumnKind, IntervalRow, IntervalTable, SurveyStation } from '../core/types';
+import type { CellValue, Collar, ColumnKind, IntervalRow, IntervalTable, SurfaceSample, SurveyStation } from '../core/types';
 import type { RawTable } from './parse';
+import { depthSteps } from './curves';
 
-export type TableKind = 'collar' | 'survey' | 'assay' | 'lithology' | 'interval' | 'ignore';
+export type TableKind = 'surface' | 'collar' | 'survey' | 'assay' | 'lithology' | 'interval' | 'ignore';
 
-export type FieldKey = 'holeId' | 'x' | 'y' | 'z' | 'depth' | 'azimuth' | 'dip' | 'from' | 'to';
+export type FieldKey = 'sample' | 'holeId' | 'x' | 'y' | 'z' | 'depth' | 'azimuth' | 'dip' | 'from' | 'to';
 
 export interface TableMapping {
   kind: TableKind;
@@ -21,6 +22,7 @@ export interface TableMapping {
 const norm = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]/g, '');
 
 const PATTERNS: Record<FieldKey, RegExp> = {
+  sample: /^(sample|sampleid|sampleno|samplename|samplenumber|samp|sampid|station|stationid|site|name|id)$/,
   holeId: /^(holeid|bhid|hole|holeno|holename|holenumber|drillhole|dhid|dh|siteid|holecode|hid)$/,
   x: /^(x|east|easting|eastings|e|utme|xcoord|xcollar|mgae|mga94e|eastutm|collarx|collareast|xutm)$/,
   y: /^(y|north|northing|northings|n|utmn|ycoord|ycollar|mgan|mga94n|northutm|collary|collarnorth|yutm)$/,
@@ -112,11 +114,19 @@ export function autoMap(t: RawTable): TableMapping {
     if (/lith|geol|log|rock/.test(lname) || (catCols.some((i) => LITH_HEADER.test(norm(t.headers[i]))) && numCols.length <= catCols.length)) kind = 'lithology';
     else if (/assay|geochem|grade|sample|chem/.test(lname) || numCols.length >= 1) kind = 'assay';
     const name = kind === 'lithology' ? (/lith|geol/.test(lname) ? baseName : 'Lithology') : kind === 'assay' ? (/assay/.test(lname) ? baseName : baseName || 'Assays') : baseName;
+    if (t.curve) return { kind: 'interval', name: 'Geophysics', fields, dataColumns: numCols, kinds };
     return { kind, name, fields, dataColumns, kinds };
   }
 
   const x = take('x');
   const y = take('y');
+  if (x !== undefined && y !== undefined && isSurface(t, fields.holeId, used)) {
+    // The name of a sample is not a hole name.
+    used.delete(fields.holeId ?? -1);
+    delete fields.holeId;
+    fields.x = x; fields.y = y; fields.z = take('z'); fields.sample = take('sample');
+    return { kind: 'surface', name: baseName, fields, dataColumns: t.headers.map((_, i) => i).filter((i) => !used.has(i)), kinds };
+  }
   if (x !== undefined && y !== undefined) {
     fields.x = x;
     fields.y = y;
@@ -137,6 +147,39 @@ export function autoMap(t: RawTable): TableMapping {
     return { kind: 'survey', name: 'Surveys', fields, dataColumns: [], kinds };
   }
   return { kind: 'ignore', name: baseName, fields, dataColumns: [], kinds };
+}
+
+/** Readings with a hole and one depth each, and numbers beside them: geophysics curves. Gives the table with From and To. */
+export function asCurves(t: RawTable): RawTable | null {
+  const used = new Set<number>(), hole = guessField(t.headers, 'holeId', used);
+  if (hole === undefined || t.curve) return null;
+  used.add(hole);
+  const depth = guessField(t.headers, 'depth', used), from = guessField(t.headers, 'from', used), kinds = columnKinds(t);
+  if (depth === undefined || from !== undefined || kinds[depth] !== 'numeric') return null;
+  used.add(depth);
+  if ((['x', 'dip', 'azimuth'] as const).some((k) => { const i = guessField(t.headers, k, used); return i !== undefined && kinds[i] === 'numeric'; }) || t.headers.some((h) => /^(alpha|beta)/i.test(h.trim()))) return null;
+  // One row per hole is a list of holes, not a log.
+  const rows = new Set(t.rows.map((r) => r[hole])).size;
+  return t.rows.length >= rows * 5 && kinds.some((k, i) => k === 'numeric' && !used.has(i)) ? depthSteps(t, hole, depth) : null;
+}
+
+/** Places with values but nothing about a hole: no hole name, no depth, no direction. */
+function isSurface(t: RawTable, hole: number | undefined, used: Set<number>): boolean {
+  if (hole !== undefined && !/^(id|siteid)$/.test(norm(t.headers[hole]))) return false;
+  if ((['depth', 'azimuth', 'dip'] as const).some((k) => guessField(t.headers, k, used) !== undefined)) return false;
+  return hole === undefined || /soil|chip|trench|surface|stream|sediment|geochem|sampl|outcrop|grab/i.test(`${t.source} ${t.headers.join(' ')}`);
+}
+
+/** Surface samples: a place, a name and values. */
+export function buildSamples(t: RawTable, m: TableMapping): { columns: IntervalTable['columns']; rows: SurfaceSample[]; skipped: number } {
+  const f = m.fields, rows: SurfaceSample[] = [];
+  let skipped = 0;
+  for (const r of t.rows) {
+    const x = num(r[f.x!]), y = num(r[f.y!]);
+    if (x === null || y === null) { skipped++; continue; }
+    rows.push({ name: f.sample !== undefined ? str(r[f.sample]) : '', x, y, z: f.z !== undefined ? num(r[f.z]) : null, values: Object.fromEntries(m.dataColumns.map((i) => [t.headers[i], m.kinds[i] === 'numeric' ? num(r[i]) : r[i] === null ? null : String(r[i])])) });
+  }
+  return { columns: m.dataColumns.map((i) => ({ name: t.headers[i], kind: m.kinds[i], ...(m.kinds[i] === 'numeric' && unitFromHeader(t.headers[i]) ? { unit: unitFromHeader(t.headers[i]) } : {}) })), rows, skipped };
 }
 
 const str = (v: CellValue): string => (v === null ? '' : String(v).trim());
@@ -258,5 +301,6 @@ export function buildIntervalTable(t: RawTable, m: TableMapping, id: string): In
     role: m.kind === 'lithology' ? 'lithology' : m.kind === 'assay' ? 'assay' : 'other',
     columns: m.dataColumns.map((i) => ({ name: t.headers[i], kind: m.kinds[i], unit: m.kinds[i] === 'numeric' ? unitFromHeader(t.headers[i]) : undefined })),
     rows,
+    ...(t.curve ? { curve: true } : {}),
   };
 }

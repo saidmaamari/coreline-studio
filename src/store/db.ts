@@ -2,7 +2,7 @@
 import type { Project } from '../core/types';
 import { sanitiseProject } from './sanitise';
 import { slim } from '../models';
-import { deleteParts, getParts, putParts } from './parts';
+import { deleteParts, getParts, putParts, samplesApart, samplesBack } from './parts';
 import type { ModelEntry } from '../state';
 
 // Kept from the app's first name so projects saved earlier still open.
@@ -87,7 +87,7 @@ async function store(p: Project): Promise<void> {
   }
   try {
     const { record, tidy } = await putParts(p);
-    await tx('readwrite', (s) => s.put(record));
+    await tx('readwrite', (s) => s.put(samplesApart(record)));
     await tidy().catch((e: unknown) => console.error(e)); // the project itself is stored
   } catch (e) {
     memory.set(p.id, structuredClone(p));
@@ -100,7 +100,7 @@ export async function loadProject(id: string): Promise<Project | null> {
   const unsaved = memory.get(id);
   if (unsaved || !(await hasDatabase())) return unsaved ?? null;
   const p = await tx<Project | undefined>('readonly', (s) => s.get(id));
-  return p ? getParts(p) : null;
+  return p ? samplesBack(await getParts(p)) : null;
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -147,7 +147,7 @@ function fromB64(b64: string): ArrayBuffer {
 
 /** Project file (.coreline.json) for backup / moving between computers — data, styles and models. Stays a local file. */
 export function serialiseProject(p: Project): Blob {
-  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: { ...p, models: (p.models as ModelEntry[] | undefined)?.map(slim) } }, (_k, v: unknown) => {
+  const json = JSON.stringify({ format: 'coreline-studio', version: 2, project: { ...samplesApart(p), models: (p.models as ModelEntry[] | undefined)?.map(slim) } }, (_k, v: unknown) => {
     if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
       const ta = v as TA;
       return { __ta: ta.constructor.name, b64: toB64(new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength)) };
@@ -168,7 +168,8 @@ export async function deserialiseProject(file: File): Promise<Project> {
     return v;
   });
   if (!raw || typeof raw !== 'object' || !['coreline-studio', 'drillhole-studio'].includes(String((raw as { format?: unknown }).format))) throw new Error('Not a Coreline Studio project file');
-  const p = sanitiseProject((raw as { project?: unknown }).project);
+  const given = (raw as { project?: unknown }).project;
+  const p = sanitiseProject(given && typeof given === 'object' ? samplesBack(given as Project) : given);
   p.id = newId();
   return p;
 }

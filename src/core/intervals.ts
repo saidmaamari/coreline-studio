@@ -208,9 +208,10 @@ export function calcIntercepts(table: IntervalTable, column: string, params: Int
   return out.sort((a, b) => b.gramMetres - a.gramMetres);
 }
 
-export function fmtIntercept(it: Intercept, unit: string, decimals = 2): string {
+/** `wide`: the estimated true width, where the direction of the body is known. */
+export function fmtIntercept(it: Intercept, unit: string, decimals = 2, wide: number | null = null): string {
   const f = (n: number) => (Math.abs(n - Math.round(n)) < 1e-6 ? n.toFixed(0) : n.toFixed(1));
-  let s = `${f(it.length)}m @ ${it.grade.toFixed(decimals)}${unit ? ' ' + unit : ''} from ${f(it.from)}m`;
+  let s = `${f(it.length)}m${wide === null ? '' : ` (true width ${wide.toFixed(1)}m)`} @ ${it.grade.toFixed(decimals)}${unit ? ' ' + unit : ''} from ${f(it.from)}m`;
   for (const inc of it.includes) s += `, incl. ${f(inc.length)}m @ ${inc.grade.toFixed(decimals)}${unit ? ' ' + unit : ''} from ${f(inc.from)}m`;
   return s;
 }

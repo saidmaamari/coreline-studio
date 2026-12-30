@@ -1,5 +1,7 @@
 // Data & analysis > Structures: load oriented-core measurements, stereonet, set statistics.
-import { buildStructures, meanPlane, poleXY, type OrientedStructure } from '../core/structures';
+import { above, along, angleBetween, buildStructures, dipToNormal, meanPlane, netDensity, normalToDip, planeAt, poleXY, type OrientedStructure } from '../core/structures';
+import { look, type Row } from '../ui/look';
+import { keepUndo } from '../ui/undo';
 import { demoStructures } from '../demo/synth';
 import { parseFile, toCsv } from '../io/parse';
 import { state } from '../state';
@@ -43,10 +45,31 @@ async function importStructures(rerender: () => void) {
   i.click();
 }
 
-function stereonet(items: OrientedStructure[]): SVGSVGElement {
+/** The set picked on the net: everything within an angle of a plane. */
+let picked: { of: object; dip: number; dipDir: number; angle: number } | null = null;
+let contours = true;
+const NET = 49;
+const degrees = (p: { dip: number; dipDir: number }) => `${p.dip.toFixed(0)}° → ${p.dipDir.toFixed(0).padStart(3, '0')}°`;
+const inPick = (i: { dip: number; dipDir: number }) => !!picked && angleBetween(i, picked) <= picked.angle;
+
+/** Steps for the contours: about six, at round multiples of an even spread. */
+function levelsOf(v: Float64Array): number[] {
+  let max = 0;
+  for (const q of v) max = Math.max(max, q);
+  const st = [0.5, 1, 2, 3, 5, 10, 20, 50, 100].find((s) => max / s <= 7) ?? max / 6;
+  return Array.from({ length: Math.floor(max / st) }, (_, i) => (i + 1) * st).filter((l) => l > 1);
+}
+
+function stereonet(items: OrientedStructure[], levels: number[], dens: Float64Array | null, rerender: () => void): SVGSVGElement {
   const S = 300, R = 130, c = S / 2;
   const el = svg('svg', { viewBox: `0 0 ${S} ${S}`, class: 'stereonet', role: 'img', 'aria-label': 'Stereonet of poles to planes' });
   el.append(svg('circle', { cx: c, cy: c, r: R, class: 'sn-rim' }));
+  if (dens && levels.length) {
+    const clip = svg('clipPath', { id: 'sn-clip' }), g = svg('g', { 'clip-path': 'url(#sn-clip)' }), at = (q: [number, number]) => `${(c + ((2 * q[0]) / (NET - 1) - 1) * R).toFixed(1)},${(c - ((2 * q[1]) / (NET - 1) - 1) * R).toFixed(1)}`;
+    clip.append(svg('circle', { cx: c, cy: c, r: R }));
+    for (const l of levels) g.append(svg('path', { d: above(dens, NET, l).map((s) => `M${s.map(at).join('L')}Z`).join(''), class: 'sn-band' }));
+    el.append(clip, g);
+  }
   for (const a of [0, 90]) {
     const t = (a * Math.PI) / 180;
     el.append(svg('line', { x1: c - R * Math.sin(t), y1: c - R * Math.cos(t), x2: c + R * Math.sin(t), y2: c + R * Math.cos(t), class: 'sn-grid' }));
@@ -58,13 +81,69 @@ function stereonet(items: OrientedStructure[]): SVGSVGElement {
   }
   for (const it of items) {
     const [x, y] = poleXY(it.dip, it.dipDir);
-    const dot = svg('circle', { cx: c + x * R, cy: c - y * R, r: 3.2, fill: structureColor(it.row.type), class: 'sn-pole' });
+    const dot = svg('circle', { cx: c + x * R, cy: c - y * R, r: items.length > 500 ? 2 : 3.2, fill: structureColor(it.row.type), class: `sn-pole${picked && !inPick(it) ? ' off' : ''}` });
     const tt = svg('title', {});
-    tt.textContent = `${it.row.type} · ${it.row.holeId} @ ${it.row.depth} m · dip ${it.dip.toFixed(0)}° → ${it.dipDir.toFixed(0).padStart(3, '0')}°`;
+    tt.textContent = `${it.row.type} · ${it.row.holeId} @ ${it.row.depth} m · dip ${degrees(it)}. Click to see it in 3D.`;
     dot.append(tt);
+    dot.addEventListener('click', () => {
+      if (moved) return;
+      state.select(it.row.holeId);
+      if (!state.showStructures) { state.showStructures = true; state.emit('structures'); }
+      look.at(it.pos.x, it.pos.y, it.pos.z, it.row.holeId, `${it.row.type} at ${it.row.depth} m`, [['Dip', `${it.dip.toFixed(0)}°`], ['Dip direction', `${it.dipDir.toFixed(0)}°`], ...(it.row.alpha === null ? [] : [['Alpha', `${it.row.alpha}°`] as Row]), ...(it.row.beta === null ? [] : [['Beta', `${it.row.beta}°`] as Row])]);
+    });
     el.append(dot);
   }
+  if (dens) el.append(svg('path', { d: levels.map((l) => along(dens, NET, l).filter((s) => s.every(([i, j]) => Math.hypot((2 * i) / (NET - 1) - 1, (2 * j) / (NET - 1) - 1) <= 1.01)).map((s) => `M${s.map(([i, j]) => `${(c + ((2 * i) / (NET - 1) - 1) * R).toFixed(1)},${(c - ((2 * j) / (NET - 1) - 1) * R).toFixed(1)}`).join('L')}`).join('')).join(''), class: 'sn-line' }));
+  // A set: press in its middle and drag outwards. Near the rim it goes on at the other side, as planes do.
+  const ring = svg('path', { class: 'sn-ring' });
+  el.append(ring);
+  const draw = () => {
+    if (!picked) { ring.setAttribute('d', ''); return; }
+    const n = dipToNormal(picked.dip, picked.dipDir), side = Math.abs(n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], cr = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], one = (a: number[]) => { const l = Math.hypot(...a); return a.map((q) => q / l); };
+    const u = one(cr(n, side)), v = cr(n, u), t = (picked.angle * Math.PI) / 180;
+    let d = '', was: [number, number] | null = null;
+    for (let i = 0; i <= 120; i++) {
+      const f = (i / 120) * 2 * Math.PI, w = [0, 1, 2].map((k) => n[k] * Math.cos(t) + (u[k] * Math.cos(f) + v[k] * Math.sin(f)) * Math.sin(t)) as [number, number, number], q = normalToDip(w), [x, y] = poleXY(q.dip, q.dipDir), at: [number, number] = [c + x * R, c - y * R];
+      d += `${was && Math.hypot(at[0] - was[0], at[1] - was[1]) < R / 2 ? 'L' : 'M'}${at[0].toFixed(1)},${at[1].toFixed(1)}`;
+      was = at;
+    }
+    ring.setAttribute('d', d);
+  };
+  draw();
+  let from: { dip: number; dipDir: number } | null = null, moved = false, sx = 0, sy = 0;
+  const place = (e: PointerEvent) => { const b = el.getBoundingClientRect(), x = (((e.clientX - b.left) / b.width) * S - c) / R, y = (c - ((e.clientY - b.top) / b.height) * S) / R; return Math.hypot(x, y) <= 1.02 ? planeAt(x, y) : null; };
+  el.addEventListener('pointerdown', (e) => { if (e.button) return; from = place(e); moved = false; sx = e.clientX; sy = e.clientY; });
+  el.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 5) return;
+    if (!moved) { moved = true; el.setPointerCapture(e.pointerId); }
+    const to = place(e);
+    if (to) { picked = { of: state.project!, ...from, angle: Math.max(2, angleBetween(from, to)) }; draw(); }
+  });
+  const end = () => { if (from && moved) { from = null; rerender(); } from = null; };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
   return el;
+}
+
+/** What is in the picked set, and what can be done with it. */
+function pickedCard(items: OrientedStructure[], rerender: () => void): HTMLElement | null {
+  if (!picked) return null;
+  const set = items.filter(inPick), m = meanPlane(set), name = h('input', { type: 'text', placeholder: 'Set 1', style: 'width:110px', 'aria-label': 'Name of the set', maxlength: 40 }) as HTMLInputElement;
+  const save = () => {
+    const d = state.project?.structures, rows = new Set(set.map((i) => i.row)), to = name.value.trim() || name.placeholder;
+    if (!d) return;
+    picked = null;
+    state.setStructures({ ...d, rows: d.rows.map((r) => (rows.has(r) ? { ...r, type: to } : r)) });
+    keepUndo(`Set ${to}`);
+    toast(`${rows.size} measurements are now ${to}.`, 'ok', 5000);
+    rerender();
+  };
+  let k = 1;
+  while (state.structureTypes().includes(`Set ${k}`)) k++;
+  name.placeholder = `Set ${k}`;
+  return h('div', { class: 'struct-pick' }, h('div', { class: 'panel-head' }, 'Picked set', h('span', { class: 'spacer' }), h('button', { class: 'btn link', onclick: () => { picked = null; rerender(); } }, 'Clear')),
+    m ? h('div', { class: 'struct-mean' }, degrees(m)) : null, h('div', { class: 'hint' }, `${set.length} of ${items.length} planes, within ${picked.angle.toFixed(0)}° of the place you pressed.`),
+    set.length ? h('div', { class: 'row-actions' }, name, h('button', { class: 'btn small', onclick: save }, 'Make it a set'), m ? h('button', { class: 'btn small', title: 'Use this direction for the true width of intercepts', onclick: () => { state.setOrePlane(m); toast('Intercepts now show their true width across this plane.', 'ok', 5000); } }, 'Use for true width') : null) : null);
 }
 
 export function renderStructures(rerender: () => void): HTMLElement {
@@ -117,8 +196,13 @@ export function renderStructures(rerender: () => void): HTMLElement {
     ));
   }
   const visible = items.filter((i) => !state.hiddenStructureTypes.has(i.row.type));
+  if (picked?.of !== p) picked = null;
+  const dens = contours && visible.length > 9 ? netDensity(visible, NET) : null, levels = dens ? levelsOf(dens) : [], lines = h('input', { type: 'checkbox', checked: contours }) as HTMLInputElement;
+  lines.addEventListener('change', () => { contours = lines.checked; rerender(); });
   wrap.append(h('div', { class: 'struct-grid' },
-    h('div', { class: 'struct-net' }, h('div', { class: 'sub-head' }, 'Stereonet · poles to planes'), stereonet(visible), h('div', { class: 'hint' }, 'Lower hemisphere, equal area. Each dot is the pole of one plane; clusters are sets. Hover a dot for details.')),
+    h('div', { class: 'struct-net' }, h('div', { class: 'sub-head' }, 'Stereonet · poles to planes'), stereonet(visible, levels, dens, rerender), h('label', { class: 'inline' }, lines, 'Contours'),
+      levels.length ? h('div', { class: 'hint' }, `Shaded from ${levels[0]} to ${levels[levels.length - 1]} times as crowded as an even spread, in steps of ${levels.length > 1 ? levels[1] - levels[0] : levels[0]}.`) : null,
+      pickedCard(visible, rerender) ?? h('div', { class: 'hint' }, 'Press in the middle of a cluster and drag outwards to pick a set. Click a dot to see it in 3D.'), h('div', { class: 'hint' }, 'Lower hemisphere, equal area. Each dot is the pole of one plane.')),
     h('div', null, h('div', { class: 'sub-head' }, 'Sets'), cards,
       h('div', { class: 'explain-box' }, h('b', null, 'Reading this. '), 'The mean is the average plane of each set. A "tight set" means the planes are nearly parallel, which is typical of a vein or fault system; "scattered" usually means joints or mixed structures.')),
   ));

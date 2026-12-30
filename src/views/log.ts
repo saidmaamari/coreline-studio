@@ -1,13 +1,14 @@
 import { cssVar, onThemeChange } from '../ui/theme';
-import { rgbToHex, normalise } from '../core/color';
-import { calcIntercepts, fmtIntercept, toNumber } from '../core/intervals';
+import { calcIntercepts, fmtIntercept } from '../core/intervals';
 import { bindPointer } from '../ui/move';
 import { state } from '../state';
-import { h, fmt } from '../ui/dom';
+import { h, fmt, modal, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { areaFilter } from '../ui/areaFilter';
-import { niceStep } from './three3d';
-import { stepDecimals } from '../core/steps';
+import { drawLog, HEAD, tracksOf, usual, type Hit } from './logDraw';
+import { openLogPrint, Pictures } from '../ui/logPrint';
+import { pickPhotos, removePhotos, showPhoto } from '../ui/photoImport';
+import { photosOf } from '../core/photos';
 
 /** Downhole strip log for the selected hole. */
 export class LogView {
@@ -17,7 +18,7 @@ export class LogView {
   private d0 = 0; private d1 = 100;
   private dpr = 1;
   private tip: HTMLElement;
-  private hits: { x0: number; x1: number; y0: number; y1: number; text: string }[] = [];
+  private hits: Hit[] = [];
   private picker: HTMLSelectElement;
   private empty: HTMLElement;
   private none: HTMLElement;
@@ -46,7 +47,7 @@ export class LogView {
       h('div', null, 'Every column of the hole, drawn down its length. Choose one from the list above, or click a hole on the map, in 3D or on a section.'),
       h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', onclick: () => step(1) }, 'Open the first hole'))));
     this.el = h('div', { class: 'view log-view' },
-      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, icon('left', 12), 'Previous'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next', icon('right', 12)), h('span', { class: 'spacer' }), h('span', { class: 'hint mouse-hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
+      h('div', { class: 'view-toolbar' }, h('label', { class: 'inline' }, 'Hole', this.picker), h('button', { class: 'btn small', onclick: () => step(-1) }, icon('left', 12), 'Previous'), h('button', { class: 'btn small', onclick: () => step(1) }, 'Next', icon('right', 12)), h('button', { class: 'btn small', onclick: () => this.pickColumns() }, 'Columns'), h('button', { class: 'btn small', onclick: () => void pickPhotos(state.selectedHole) }, 'Add photos'), h('button', { class: 'btn small', onclick: () => this.print() }, icon('download', 12), 'Save or print'), h('span', { class: 'spacer' }), h('span', { class: 'hint mouse-hint' }, 'Scroll to zoom. Drag with the right button or the wheel to move.')),
       h('div', { class: 'log-main' }, h('div', { class: 'canvas-host' }, this.canvas, this.empty, this.none, this.tip), this.side));
     new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement!);
     state.on('selection', () => { this.resetDepth(); this.draw(); });
@@ -54,7 +55,9 @@ export class LogView {
     state.on('style', () => this.draw());
     state.on('scope', () => { this.keepInside(); this.draw(); });
     state.on('mine', () => { if (this.el.classList.contains('active')) this.draw(); });
+    state.on('photos', () => { if (this.el.offsetParent) this.draw(); });
     onThemeChange(() => this.draw());
+    this.canvas.addEventListener('click', (e) => { const p = this.at(e)?.photo; if (p) showPhoto(p); });
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       const rect = this.canvas.getBoundingClientRect();
@@ -125,98 +128,37 @@ export class LogView {
     this.noneText.textContent = any ? 'No hole fits your choice.' : 'The log of a hole shows here once this project has some.';
     this.noneRow.classList.toggle('hidden', !any);
     if (!id || !state.project) return;
-    const top = 46, bottom = H - 10;
-    const dy = (d: number) => top + ((d - this.d0) / (this.d1 - this.d0)) * (bottom - top);
-    // Only what was measured in this hole: datasets are not all assayed for the same things.
-    const fields = state.fields().filter((f) => state.rowsFor(f.ref, id).some((r) => { const v = r.values[f.column]; return v !== null && v !== undefined && v !== ''; }));
-    const cats = fields.filter((f) => f.kind === 'categorical').slice(0, 4);
-    const nums = fields.filter((f) => f.kind === 'numeric').slice(0, 8);
-    let x = 52;
-    // Depth axis
-    ctx.font = '10px system-ui';
-    ctx.fillStyle = cssVar('--c-text-2');
-    ctx.strokeStyle = cssVar('--c-grid');
-    const st = niceStep((this.d1 - this.d0) / 12);
-    ctx.beginPath();
-    for (let d = Math.ceil(this.d0 / st) * st; d <= this.d1; d += st) {
-      const y = Math.round(dy(d)) + 0.5;
-      ctx.moveTo(44, y); ctx.lineTo(W, y);
-      ctx.fillText(`${d.toFixed(stepDecimals(st))} m`, 4, y + 3);
-    }
-    ctx.stroke();
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, top, W, bottom - top);
-    ctx.clip();
+    const all = tracksOf(id), on = this.chosen ?? usual(all), box = { x: 0, y: 0, w: W, h: H - 10 };
+    this.hits = drawLog(ctx, id, all.filter((t) => on.has(t.key)), box, this.d0, this.d1, { text: cssVar('--c-text'), soft: cssVar('--c-text-2'), grid: cssVar('--c-grid'), frame: cssVar('--c-grid-2'), curve: cssVar('--accent-2') }, (p) => this.pictures.get(p, () => this.draw()));
     // The part of the hole inside the chosen area
+    const dy = (d: number) => HEAD + ((d - this.d0) / (this.d1 - this.d0)) * (H - 10 - HEAD);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, HEAD, W, H - 10 - HEAD); ctx.clip();
     for (const [a, b] of state.scope()?.runs.get(id) ?? []) { ctx.fillStyle = cssVar('--c-area'); ctx.fillRect(43, dy(a), 4, Math.max(2, dy(b) - dy(a))); this.hits.push({ x0: 40, x1: 50, y0: dy(a), y1: dy(b), text: `Inside ${state.scope()!.area.name}: ${a.toFixed(1)} to ${b.toFixed(1)} m` }); }
-    for (const f of cats) {
-      const w = 74;
-      // Merge consecutive intervals with the same value for a cleaner log
-      const merged: { from: number; to: number; v: string }[] = [];
-      for (const r of state.rowsFor(f.ref, id)) {
-        const v = r.values[f.column];
-        if (v === null || v === undefined || v === '') continue;
-        const last = merged[merged.length - 1];
-        if (last && last.v === String(v) && Math.abs(last.to - r.from) < 0.01) last.to = r.to;
-        else merged.push({ from: r.from, to: r.to, v: String(v) });
-      }
-      for (const r of merged) {
-        const v = r.v;
-        const rgb = state.colorOf(f.ref, v);
-        const y0 = dy(r.from), y1 = dy(r.to);
-        ctx.fillStyle = rgb ? rgbToHex(rgb) : '#555';
-        ctx.fillRect(x, y0, w, Math.max(1, y1 - y0));
-        if (y1 - y0 > 13) {
-          ctx.fillStyle = rgb && rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11 > 140 ? '#111' : '#fff';
-          ctx.font = '600 10px system-ui';
-          ctx.fillText(String(v).slice(0, 10), x + 4, (y0 + y1) / 2 + 3);
-        }
-        this.hits.push({ x0: x, x1: x + w, y0, y1, text: `${f.column}: ${v}  (${r.from}–${r.to} m)` });
-      }
-      x += w + 8;
-    }
-    const numW = Math.max(90, Math.min(160, (W - (52 + cats.length * 82) - 10) / Math.max(1, nums.length) - 8));
-    for (const f of nums) {
-      const w = numW;
-      const sty = state.numericStyle(f.ref);
-      ctx.strokeStyle = cssVar('--c-grid-2');
-      ctx.strokeRect(x + 0.5, top + 0.5, w, bottom - top);
-      for (const r of state.rowsFor(f.ref, id)) {
-        const v = toNumber(r.values[f.column]);
-        if (v === null) continue;
-        const t = Math.max(0.02, Math.min(1, normalise(v, sty.min * (sty.log ? 0.5 : 1), sty.max, sty.log)));
-        const rgb = state.colorOf(f.ref, v);
-        const y0 = dy(r.from), y1 = dy(r.to);
-        ctx.fillStyle = rgb ? rgbToHex(rgb) : '#777';
-        ctx.fillRect(x + 1, y0, t * (w - 2), Math.max(1, y1 - y0 - 0.3));
-        this.hits.push({ x0: x, x1: x + w, y0, y1, text: `${f.column}: ${v}${f.unit ? ' ' + f.unit : ''}  (${r.from}–${r.to} m)` });
-      }
-      x += w + 8;
-    }
     ctx.restore();
-    // Headers
-    ctx.fillStyle = cssVar('--c-text');
-    ctx.font = '600 11px system-ui';
-    x = 52;
-    for (const f of cats) { ctx.fillText(f.column.slice(0, 12), x, top - 22); x += 82; }
-    for (const f of nums) {
-      const w = numW;
-      const sty = state.numericStyle(f.ref);
-      ctx.fillStyle = cssVar('--c-text');
-      ctx.fillText(f.label.slice(0, 22), x, top - 22);
-      ctx.fillStyle = cssVar('--c-text-2');
-      ctx.font = '10px system-ui';
-      ctx.fillText(`${sty.log ? 'log ' : ''}${sty.min}–${sty.max}`, x, top - 8);
-      ctx.font = '600 11px system-ui';
-      x += w + 8;
-    }
+  }
+
+  /** Columns someone switched on; null shows the usual ones. */
+  private chosen: Set<string> | null = null;
+  private pictures = new Pictures();
+  private pickColumns() {
+    const id = state.selectedHole;
+    if (!id) { toast('Pick a hole first.', 'info'); return; }
+    const all = tracksOf(id), on = new Set(this.chosen ?? usual(all)), what = { codes: 'Codes', bars: 'Grades and other numbers', curve: 'Geophysics curves', photos: 'Pictures' };
+    const set = () => { this.chosen = on; this.draw(); };
+    modal('Columns of the log', h('div', { class: 'log-columns' }, ...(['codes', 'photos', 'bars', 'curve'] as const).flatMap((k) => { const l = all.filter((t) => t.kind === k); return l.length ? [h('div', { class: 'sub-head' }, what[k]), ...l.map((t) => { const cb = h('input', { type: 'checkbox', checked: on.has(t.key) }) as HTMLInputElement; cb.addEventListener('change', () => { if (cb.checked) on.add(t.key); else on.delete(t.key); set(); }); return h('label', { class: 'inline' }, cb, t.title, t.f ? h('span', { class: 'hint' }, t.f.table.name) : null); })] : []; })),
+      [{ label: 'Show the usual ones', onClick: () => { this.chosen = null; this.draw(); } }, { label: 'Done', primary: true, onClick: () => {} }]);
+  }
+  /** Set by the ribbon too. */
+  print() { openLogPrint(this.ids(), state.selectedHole, this.chosen); }
+
+  private at(e: MouseEvent): Hit | undefined {
+    const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+    return y < HEAD ? undefined : this.hits.find((q) => x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1);
   }
 
   private hover(e: PointerEvent) {
-    const r = this.canvas.getBoundingClientRect();
-    const px = e.clientX - r.left, py = e.clientY - r.top;
-    const hit = this.hits.find((hh) => px >= hh.x0 && px <= hh.x1 && py >= hh.y0 && py <= hh.y1);
+    const r = this.canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, hit = this.at(e);
+    this.canvas.style.cursor = hit?.photo ? 'pointer' : '';
     if (!hit) { this.tip.classList.add('hidden'); return; }
     this.tip.textContent = hit.text;
     this.tip.style.left = `${px + 14}px`;
@@ -256,6 +198,8 @@ export class LogView {
       state.emit('section');
       document.querySelector<HTMLButtonElement>('.tab[data-key="section"]')?.click();
     } }, 'Section through this hole'));
+    const shots = photosOf(state.project.photos, c.holeId);
+    if (shots.length) s.append(h('h4', null, 'Core photos'), h('div', { class: 'hint' }, `${shots.length} from ${shots[0].from} to ${shots.reduce((m, q) => Math.max(m, q.to), 0)} m. `, h('button', { class: 'btn link', onclick: () => void removePhotos(shots, `the photos of ${c.holeId}`) }, 'Remove')));
     const ip = state.intercept;
     const fi = state.field(ip.field);
     if (fi && fi.kind === 'numeric') {
@@ -263,7 +207,7 @@ export class LogView {
       const ints = calcIntercepts(table, fi.column, { cutoff: ip.cutoff, minLength: ip.minLength, maxDilution: ip.maxDilution, includeCutoff: ip.includeCutoff }).sort((a, b) => a.from - b.from);
       s.append(h('h4', null, `Intercepts: ${fi.column} ≥ ${ip.cutoff}`));
       if (!ints.length) s.append(h('div', { class: 'hint' }, 'No significant intercepts at the current cutoff.'));
-      for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit)));
+      for (const it of ints) s.append(h('div', { class: 'intercept-line' }, fmtIntercept(it, fi.unit, 2, state.trueWidth(it))));
     }
   }
 }

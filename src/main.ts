@@ -1,3 +1,5 @@
+import { lessonHost, openLessons } from './ui/lessons';
+import { look as look3d } from './ui/look';
 import './styles.css';
 import { initTheme, setThemePref, themePref, onThemeChange, type ThemePref } from './ui/theme';
 
@@ -15,7 +17,9 @@ import { groundOf } from './ui/edit';
 import { MOVE_KEY } from './ui/move';
 import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noCad, noModel, noSolids, saveDxf, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
-import { openFiles, openImport } from './ui/importer';
+import { fitAll, openFiles, openImport } from './ui/importer';
+import { openGisExport } from './ui/gisExport';
+import { GIS_ACCEPT } from './io/gis';
 import { pickLayerFiles, pickSolids } from './ui/layersPanel';
 import { filtersText } from './models';
 import { modelLegend, renderLegend } from './ui/legend';
@@ -26,7 +30,7 @@ import { LogView } from './views/log';
 import { PlanView } from './views/plan';
 import { SectionView } from './views/section';
 import { ThreeView } from './views/three3d';
-import type { Project, ToolKey } from './core/types';
+import { fieldRef, type Project, type ToolKey } from './core/types';
 import { openBlockImport } from './ui/blockImport';
 import { openCalcField } from './ui/calcField';
 import { cursor, type ViewKey } from './ui/cursor';
@@ -158,6 +162,7 @@ const showData = (p: DataPage) => { setView('data'); data.open(p); ribbon.sync()
 const dataTool = (id: DataPage, label: string, what: string, ico: IconName) => ({ id: `data-${id}`, label, what, icon: ico, run: () => showData(id), on: () => view() === 'data' && data.page_ === id, off: needHoles });
 const toggleTool = (t: ToolKey) => () => setTool(state.tool === t && toolOnScreen() ? null : t);
 const toolLit = (t: ToolKey) => () => state.tool === t && toolOnScreen();
+look3d.at = (...a) => { setView('3d'); requestAnimationFrame(() => three.showPlace(...a)); };
 const lookFrom = (id: Parameters<typeof three.viewPreset>[0]) => { setView('3d'); requestAnimationFrame(() => three.viewPreset(id)); };
 const look = (id: Parameters<typeof three.viewPreset>[0], label: string, what: string, ico: IconName) => ({ id: `cam-${id}`, label, what, icon: ico, run: () => lookFrom(id) });
 const KEY = MOVE_KEY === 'Cmd' ? '⌘' : 'Ctrl+';
@@ -191,12 +196,15 @@ const ribbon = new Ribbon([
       { id: 'table', label: 'Add data', what: 'Drill holes, block models or any other file. Shows what each kind needs, and what you will see before it is added.', icon: 'importData', run: () => addData() },
       { id: 'dxf-in', label: 'DUF, DXF, OBJ', what: 'Open lines, polylines, surfaces and solids from Deswik (.duf), .dxf or .obj files.', icon: 'fileDxf', run: () => void pickLayerFiles('.dxf,.obj,.duf,.dmx,.dm') },
       { id: 'tif', label: 'GeoTIFF', what: 'Open an elevation grid or an image from .tif files.', icon: 'fileTif', run: () => void pickLayerFiles('.tif,.tiff') },
+      { id: 'gis-in', label: 'QGIS, Google Earth', also: 'shapefile shp geopackage gpkg kml kmz arcgis gis', what: 'Open points, lines and areas from shapefiles, GeoPackage (.gpkg) or KML. For a shapefile, choose its .shp, .dbf and .prj together, or a .zip.', icon: 'fileShp', run: () => void pickLayerFiles(GIS_ACCEPT) },
     ] },
     { label: 'File', tools: [
       { id: 'save', label: 'Save to file', what: 'Everything in one file you can open on any computer. Your work is also saved in this browser as you go.', icon: 'save', run: () => exportProject() },
+      { id: 'gis-out', label: 'Save for GIS', also: 'export shapefile shp geopackage gpkg kml google earth qgis arcgis', what: 'Holes, samples, lines and areas as a file for Google Earth, QGIS or ArcGIS.', icon: 'fileKml', run: () => openGisExport(), off: needData },
       { id: 'projects', label: 'Projects', what: 'Open another project, or start again.', icon: 'folder', run: () => void showProjects() },
     ] },
     { label: 'Set up', tools: [{ id: 'settings', label: 'Settings', what: 'Coordinate system, benches and flitches, hole names, theme.', icon: 'settings', run: () => settings() }] },
+    { label: 'Learn', tools: [{ id: 'lessons', label: 'Lessons', also: 'help tutorial guide learn how to start', what: 'Short guided walks through the app, on a made-up deposit.', icon: 'lessons', run: openLessons }] },
   ] },
   { id: 'general', label: 'General', groups: [
     { label: 'Clipboard', tools: [
@@ -299,6 +307,7 @@ const ribbon = new Ribbon([
       { id: 'build', label: 'Build model', what: 'Estimate grades and rock types from drill holes, on one set of blocks.', icon: 'model', run: toggleTool('model'), on: toolLit('model'), off: needHoles },
       volumes,
       modelCheck,
+      { ...dataTool('methods', 'Methods', 'Every setting behind your models on one page, to save or print.', 'methods'), also: 'report settings variogram parameters table 1 audit' },
     ] },
     { label: 'By level', tools: [
       { id: 'averages', label: 'Bench averages', what: 'The weighted average of every grade, and the main material, on each flitch or bench. From drill holes or a block model.', icon: 'benches', run: toggleTool('averages'), on: toolLit('averages'), off: noAverages },
@@ -597,11 +606,16 @@ function renderTool() {
   toolBody.scrollTop = top;
 }
 
+let sampleLegends: { ref: string; title: string }[] = [];
 function renderLegendAll() {
+  sampleLegends = state.mapLayers.flatMap((l) => (l.kind === 'points' && l.visible && l.field ? [{ ref: fieldRef(l.id, l.field), title: `${l.name}, ${l.field}` }] : [])).slice(0, 3);
   const a = document.getElementById('plan-legend');
   const b = document.getElementById('three-legend');
   const b2 = document.getElementById('three-legend2');
-  for (const el of [a, b]) if (el) { if (state.model) modelLegend(el); else renderLegend(el, state.colorBy); }
+  for (const el of [a, b]) if (el) {
+    if (state.model) modelLegend(el); else renderLegend(el, state.holesVisible() || !sampleLegends.length ? state.colorBy : null);
+    for (const s of sampleLegends) { const q = h('div', { class: 'legend-more' }); renderLegend(q, s.ref, s.title); if (q.childElementCount) { el.classList.remove('hidden'); el.append(q); } }
+  }
   if (b2) {
     if (state.holesShowOther) renderLegend(b2, state.holeField, `Drill holes · ${state.field(state.holeField)?.label ?? ''}`);
     else { const sf = state.holesVisible() ? state.stripField : null; renderLegend(b2, sf, sf ? `Secondary · ${state.field(sf)?.label ?? ''}` : undefined); }
@@ -621,6 +635,7 @@ async function renderWelcome() {
           h('button', { class: 'btn primary', onclick: () => state.startEmpty() }, 'Open Coreline Studio'),
             h('button', { class: 'btn', onclick: () => openImport() }, 'Add my data'),
           h('button', { class: 'btn', onclick: () => void loadDemo() }, 'Explore the demo project'),
+          h('button', { class: 'btn', onclick: openLessons }, 'Take a guided lesson'),
           h('button', { class: 'btn', onclick: () => void openProjectFile() }, 'Open a project file'),
         ),
         h('p', { class: 'drop-hint' }, 'Or drop your files anywhere on this page.'),
@@ -654,6 +669,11 @@ function welcomeFooter(): HTMLElement {
   return h('div', { class: 'welcome-foot' }, gh, h('span', { class: 'dot' }, '·'), h('a', { class: 'foot-link', href: 'https://coreline-studio.uk/support', target: '_blank', rel: 'noopener' }, 'Buy me a coffee'));
 }
 
+lessonHost.demo = async () => {
+  if (state.project?.name.startsWith('Demo:') && state.models.some((m) => m.id === 'demo-reserve')) { layout.show(null); setView('map'); return; }
+  const old = (await savedProjects()).find((q) => q.name.startsWith('Demo:'));
+  if (old) await openProject(old.id); else await loadDemo();
+};
 async function loadDemo() {
   const p = await buildDemo();
   await state.save(p);
@@ -665,7 +685,7 @@ async function loadDemo() {
 async function renewDemo(old: Project): Promise<Project> {
   const p = await buildDemo(), had = new Set(p.collars.map((c) => c.holeId)), mine = (old.collars ?? []).filter((c) => !had.has(c.holeId) && !/^MZD\d+$/.test(c.holeId)), kept = new Set(mine.map((c) => c.holeId));
   p.id = old.id; p.created = old.created;
-  p.areas = old.areas; p.planned = old.planned; p.blasts = old.blasts; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.months = old.months; p.qc = old.qc;
+  p.areas = old.areas; p.planned = old.planned; p.blasts = old.blasts; p.benching = old.benching; p.settings = old.settings; p.layouts = old.layouts; p.sections = old.sections; p.months = old.months; p.qc = old.qc; p.photos = old.photos;
   // Holes the user added stay, with their data.
   p.collars.push(...mine); p.surveys.push(...old.surveys.filter((r) => kept.has(r.holeId)));
   for (const t of old.tables) { const home = p.tables.find((q) => q.id === t.id), rows = t.rows.filter((r) => kept.has(r.holeId)); if (home) home.rows.push(...rows); else p.tables.push(t); }
@@ -776,6 +796,8 @@ state.on('style', () => {
 });
 state.on('model', () => { renderLegendAll(); ribbon.sync(); if (state.tool !== 'model') renderTool(); });
 state.on('view', () => { renderLegendAll(); ribbon.sync(); });
+state.on('layers', () => renderLegendAll());
+fitAll.run = () => fitTo(null);
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 state.on('mine', () => { renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();

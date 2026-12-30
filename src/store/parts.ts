@@ -42,10 +42,22 @@ function change(m: ModelEntry, fn: (a: Float32Array) => Float32Array): ModelEntr
   return { ...m, density: m.density ? fn(m.density) : m.density, result: m.result && res(m.result), attrs: (m.attrs ?? []).map((a) => ({ ...a, result: res(a.result) })) };
 }
 
+/** As it is stored. Versions of the app from before surface samples stop at a map layer they do not know, so samples are kept beside the map layers. */
+export function samplesApart(p: Project): Project {
+  const all = p.mapLayers ?? [], points = all.filter((l) => l.kind === 'points');
+  return points.length ? { ...p, mapLayers: all.filter((l) => l.kind !== 'points'), sampleLayers: points } : p;
+}
+export function samplesBack(p: Project): Project {
+  const { sampleLayers, ...rest } = p;
+  if (!Array.isArray(sampleLayers)) return p;
+  const kept = Array.isArray(rest.mapLayers) ? rest.mapLayers : [], has = new Set(kept.map((l) => l?.id));
+  return { ...rest, mapLayers: [...kept, ...sampleLayers.filter((l) => l && !has.has(l.id))] };
+}
+
 /** Store the large models of a project apart when it is too large to store whole. Gives what to store as the project, and what to do after. */
 export async function putParts(p: Project): Promise<{ record: Project; tidy: () => Promise<void> }> {
   const models = (p.models ?? []) as ModelEntry[], layers = (p.mapLayers ?? []).flatMap((l) => Object.values(l).filter((v): v is ArrayBufferView => ArrayBuffer.isView(v)));
-  const far = bytes([...models.flatMap(arraysOf), ...layers]) > WHOLE ? models.filter((m) => bytes(arraysOf(m)) > LARGE_MODEL) : [];
+  const far = bytes([...models.flatMap(arraysOf), ...layers, ...(p.photos ?? []).map((q) => q.data)]) > WHOLE ? models.filter((m) => bytes(arraysOf(m)) > LARGE_MODEL) : [];
   const drop = async (used: Set<string>) => { for (const k of await run('readonly', (s) => s.getAllKeys(mine(p.id)))) if (!used.has(String(k))) await run('readwrite', (s) => s.delete(k)); };
   if (!far.length) return { record: p, tidy: async () => { if (split.delete(p.id)) await drop(new Set()); } };
   // Another tab may have tidied up, so what is there is looked at and not remembered.

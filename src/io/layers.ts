@@ -2,6 +2,7 @@
 // Everything happens in the browser; big rasters are downsampled so projects stay light.
 import { fromBlob, type GeoTIFFImage } from 'geotiff';
 import DxfParser from 'dxf-parser';
+import { GIS_ACCEPT, isGisFile, isShapePart } from './gis';
 import { readDuf } from './duf';
 import { linesFromObj } from './solids';
 import { transformer } from '../core/crs';
@@ -30,9 +31,9 @@ export interface LayerContext {
   colorOffset?: number;
 }
 
-export const LAYER_ACCEPT = '.tif,.tiff,.dxf,.obj,.duf,.dmx,.dm';
+export const LAYER_ACCEPT = `.tif,.tiff,.dxf,.obj,.duf,.dmx,.dm,${GIS_ACCEPT}`;
 export function isLayerFile(name: string): boolean {
-  return /\.(tif|tiff|dxf|obj|duf|dmx?)$/i.test(name);
+  return /\.(tif|tiff|dxf|obj|duf|dmx?)$/i.test(name) || isGisFile(name) || isShapePart(name);
 }
 
 /** Everything in a file. Only Deswik files hold more than one dataset. */
@@ -220,7 +221,7 @@ async function readOrtho(tiff: Awaited<ReturnType<typeof fromBlob>>, first: GeoT
 
 // ---------------------------------------------------------------- DXF
 
-const PALETTE = ['#ffb347', '#4fd1c5', '#f687b3', '#9ae66e', '#63b3ed', '#f6e05e', '#b794f4', '#fc8181'];
+export const PALETTE = ['#ffb347', '#4fd1c5', '#f687b3', '#9ae66e', '#63b3ed', '#f6e05e', '#b794f4', '#fc8181'];
 // Common AutoCAD colour index values; 7 (white/black) uses the palette instead.
 const ACI: Record<number, string> = { 1: '#ff4d4d', 2: '#ffe14d', 3: '#4dff6a', 4: '#4de8ff', 5: '#4d7bff', 6: '#ff4dff', 30: '#ff9f2e', 40: '#ffbf40', 140: '#40a0ff' };
 

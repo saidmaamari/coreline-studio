@@ -20,7 +20,7 @@ export function addIntervals(tables: IntervalTable[], t: IntervalTable): Merged 
     return out;
   };
   const score = (a: IntervalTable) => twins(a).size;
-  const same = tables.filter((a) => a.role === t.role), home = [...same].sort((a, b) => score(b) - score(a))[0];
+  const same = tables.filter((a) => a.role === t.role && !a.curve === !t.curve), home = [...same].sort((a, b) => score(b) - score(a))[0];
   if (!home) return alone();
   const rows = new Map(home.rows.map((r) => [keyOf(r), r])), holes = new Set(home.rows.map((r) => r.holeId));
   const again = t.rows.filter((r) => holes.has(r.holeId)), hit = again.filter((r) => rows.has(keyOf(r))).length;

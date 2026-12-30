@@ -37,6 +37,17 @@ function numericRange(s: unknown): boolean {
   return true;
 }
 
+function columns(v: unknown): Obj[] {
+  const out = objs(v).filter((c) => text(c.name));
+  for (const c of out) {
+    c.name = text(c.name);
+    if (c.kind !== 'numeric') c.kind = 'categorical';
+    if (c.unit !== undefined) c.unit = text(c.unit);
+    if (c.formula !== undefined) c.formula = text(c.formula);
+  }
+  return out;
+}
+
 function mapLayer(l: Obj): boolean {
   l.name = text(l.name, 'Layer');
   l.source = text(l.source);
@@ -48,6 +59,14 @@ function mapLayer(l: Obj): boolean {
     if (!(RAMP_NAMES as unknown[]).includes(l.ramp)) delete l.ramp;
     if (l.plain !== true) delete l.plain;
     return l.z instanceof Float32Array && [l.ox, l.oy, l.dx, l.dy, l.zmin, l.zmax].every(isNum) && isNum(l.nx) && isNum(l.ny) && l.nx * l.ny === l.z.length;
+  }
+  if (l.kind === 'points') {
+    l.columns = columns(l.columns);
+    l.rows = objs(l.rows).filter((r) => isNum(r.x) && isNum(r.y)).map((r) => ({ name: text(r.name), x: r.x, y: r.y, z: numOrNull(r.z), values: cells(r.values) }));
+    if (!(l.columns as Obj[]).some((c) => c.name === l.field)) delete l.field;
+    if (l.size !== undefined) l.size = Math.min(5, Math.max(0.2, num(l.size, 1)));
+    if (l.names !== true) delete l.names;
+    return !!text(l.id);
   }
   if (l.kind !== 'lines' || !(l.xyz instanceof Float64Array && l.starts instanceof Uint32Array && l.kinds instanceof Uint8Array && l.group instanceof Uint16Array)) return false;
   l.groupNames = texts(l.groupNames);
@@ -132,13 +151,7 @@ export function sanitiseProject(raw: unknown): Project {
   p.tables = objs(p.tables).filter((t) => text(t.id));
   for (const t of p.tables as Obj[]) {
     t.id = text(t.id); t.name = text(t.name, 'Table');
-    t.columns = objs(t.columns).filter((c) => text(c.name));
-    for (const c of t.columns as Obj[]) {
-      c.name = text(c.name);
-      if (c.kind !== 'numeric') c.kind = 'categorical';
-      if (c.unit !== undefined) c.unit = text(c.unit);
-      if (c.formula !== undefined) c.formula = text(c.formula);
-    }
+    t.columns = columns(t.columns);
     t.rows = objs(t.rows).filter((r) => numOrNull(r.from) !== null && numOrNull(r.to) !== null);
     for (const r of t.rows as Obj[]) { r.holeId = text(r.holeId); r.from = num(r.from, 0); r.to = num(r.to, 0); r.values = cells(r.values); }
   }
@@ -212,6 +225,10 @@ export function sanitiseProject(raw: unknown): Project {
   const b = p.benching;
   if (b !== undefined && !(isObj(b) && isNum(b.height) && b.height >= 0.1 && isNum(b.base) && Number.isInteger(b.flitches) && (b.flitches as number) >= 1 && (b.flitches as number) <= 100)) delete p.benching;
   if (p.settings !== undefined) p.settings = isObj(p.settings) ? Object.fromEntries(Object.entries(p.settings).filter(([, v]) => typeof v === 'string' || isNum(v))) : {};
+  if (p.photos !== undefined) {
+    p.photos = objs(p.photos).filter((q) => q.data instanceof Uint8Array && isNum(q.from) && isNum(q.to) && (q.to as number) > (q.from as number));
+    for (const q of p.photos as Obj[]) { q.id = text(q.id); q.holeId = text(q.holeId); q.name = text(q.name); q.w = num(q.w, 4); q.h = num(q.h, 1); }
+  }
   if (p.structures !== undefined) {
     if (!isObj(p.structures)) delete p.structures;
     else {

@@ -81,7 +81,7 @@ export function keepFocus(host: HTMLElement, draw: () => void) {
 
 /** A drawing made for the width it gets, so that its text keeps its size. */
 /** `tall`: height it will have, when it is known, so that the page does not jump. */
-export function fluid(draw: (width: number) => SVGElement, tall?: number): HTMLElement {
+export function fluid(draw: (width: number) => Element, tall?: number): HTMLElement {
   const host = h('div', { class: 'fluid', style: tall ? `min-height:${Math.round(tall)}px` : null });
   let w = 0;
   new ResizeObserver(() => { const n = host.clientWidth; if (n && Math.abs(n - w) > 1) { w = n; host.replaceChildren(draw(n)); } }).observe(host);

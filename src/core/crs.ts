@@ -33,6 +33,14 @@ export function findSystems(typed: string, most = 40): { best: System[]; more: n
   return find(typed, all.values(), most);
 }
 
+/** Names as files spell them: "GDA_1994_MGA_Zone_50" is GDA94 / MGA zone 50. */
+const spelled = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/^([a-z]+)19(\d\d)/, '$1$2');
+let names: Map<string, string> | null = null;
+export function systemNamed(name: string): string | null {
+  if (!names) { names = new Map(); for (const s of systems().values()) if (!names.has(spelled(s.name))) names.set(spelled(s.name), s.key); }
+  return names.get(spelled(name)) ?? null;
+}
+
 export function defFor(crs: string): string | null {
   if (crs === 'EPSG:4326') return '+proj=longlat +datum=WGS84 +no_defs';
   const m = /^EPSG:(32[67])(\d\d)$/.exec(crs);

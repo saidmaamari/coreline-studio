@@ -1,6 +1,7 @@
 // The side panel: the user's own layers, each holding any datasets they like, with the settings of the selected one below.
 // It starts empty. Every name in it is the user's, and nothing is put in a layer unless they put it there.
 import { areaKey, mapKey, modelKey, setKey, type DataKey } from '../core/arrange';
+import { samplesProps } from './samplesPanel';
 import type { DemLayer, HoleSet, Layer, LinesLayer, MapLayer, RampName } from '../core/types';
 import { RAMP_NAMES, rampCss } from '../core/color';
 import { GROUND, projectDem } from '../core/layers';
@@ -65,7 +66,7 @@ export class LayerTree {
   constructor(private host: TreeHost) {
     const add = tip(h('button', { class: 'icon-btn add', onclick: () => menu(add, [
       { label: 'New layer', hint: 'Name it anything, then put your data in it', icon: 'folder', run: () => this.newLayer() },
-      { label: 'Add files', hint: 'CSV, Excel, DUF, DXF, OBJ, GeoTIFF', icon: 'importData', run: () => host.addFiles(null) },
+      { label: 'Add files', hint: 'CSV, Excel, DXF, shapefile, KML and more', icon: 'importData', run: () => host.addFiles(null) },
     ]) }, icon('plus', 18)), 'Add', 'A layer or your files. You choose the names.');
     this.el.append(h('div', { class: 'tree-head' }, h('h2', null, 'Layers'), add), this.tree, this.props);
     for (const e of ['project', 'view', 'style', 'model', 'mine', 'structures', 'layers', 'section', 'selection', 'target', 'arrange'] as const) state.on(e, () => this.later());
@@ -272,12 +273,13 @@ export class LayerTree {
   private layerNode(l: MapLayer): Node_ {
     const kids: Node_[] = l.kind === 'lines' && l.groupNames.length > 1 ? l.groupNames.map((g, i) => ({ id: `${l.id}:${i}`, name: g, on: l.visible && !l.hiddenGroups?.includes(i), colour: this.lineColour(l, i),
       set: (v: boolean) => { const off = new Set(l.hiddenGroups ?? (l.visible ? [] : l.groupNames.map((_, k) => k))); if (v) off.delete(i); else off.add(i); state.updateMapLayer(l.id, { hiddenGroups: [...off], ...(v ? { visible: true } : {}) }); } })) : [];
-    return { id: mapKey(l.id), key: mapKey(l.id), name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : closedIn(l).length ? 'solid' : 'lines', on: l.visible, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
+    return { id: mapKey(l.id), key: mapKey(l.id), name: l.name, icon: l.kind === 'dem' ? 'dem' : l.kind === 'image' ? 'photo' : l.kind === 'points' ? 'samples' : closedIn(l).length ? 'solid' : 'lines', on: l.visible, count: l.kind === 'points' ? String(l.rows.length) : undefined, dim: !l.visible, set: (v) => state.updateMapLayer(l.id, { visible: v }), kids, what: l.source,
       colour: l.kind === 'lines' && l.groupNames.length === 1 ? this.lineColour(l, 0) : l.kind === 'dem' && l.plain ? this.demColour(l) : undefined,
       rename: (n) => state.updateMapLayer(l.id, { name: n }), target: { kind: 'layer', id: l.id }, remove: () => removeTarget({ kind: 'layer', id: l.id }),
       props: () => {
         const op = h('input', { type: 'range', min: '0.1', max: '1', step: '0.05', value: String(l.opacity) });
         op.addEventListener('change', () => state.updateMapLayer(l.id, { opacity: parseFloat(op.value) }));
+        if (l.kind === 'points') return h('div', null, samplesProps(l, () => this.renderProps()), field('Opacity', op), l.note ? h('div', { class: 'hint' }, l.note) : null, this.inLayer(mapKey(l.id)));
         const d = l.kind === 'dem' ? `Elevation, ${l.zmin.toFixed(0)} to ${l.zmax.toFixed(0)} RL, ${Math.round(l.dx * 10) / 10} m cells` : l.kind === 'image' ? `Photo, ${l.width} × ${l.height} px` : closedIn(l).length ? `${closedIn(l).length === 1 ? 'Closed solid' : `${closedIn(l).length} closed solids`}, ${int(closedIn(l).reduce((s, q) => s + q.volume, 0))} m³` : l.pit ? `Pit design, floor at ${l.pit.floor} m, benches of ${l.pit.bench} m` : l.heights ? `Contours, ${int(l.starts.length - 1)} lines` : l.kinds.every((k) => k === 2) ? `Surface, ${int(l.starts.length - 1)} triangles` : `CAD lines, ${int(l.starts.length - 1)} items`;
         return h('div', null, l.kind === 'dem' ? this.demColours(l) : null, field('Opacity', op), h('div', { class: 'hint' }, d), l.note ? h('div', { class: `hint ${/overlap/.test(l.note) ? 'warn-text' : ''}` }, l.note) : null, this.inLayer(mapKey(l.id)));
       } };

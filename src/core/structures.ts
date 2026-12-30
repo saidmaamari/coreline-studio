@@ -150,3 +150,56 @@ export function meanPlane(items: { normal: V }[]): { dip: number; dipDir: number
   const len = Math.hypot(sx, sy, sz);
   return { ...normalToDip([sx / len, sy / len, sz / len]), rbar: len / items.length };
 }
+
+/** The plane whose pole is drawn at this place on the net. */
+export function planeAt(x: number, y: number): { dip: number; dipDir: number } {
+  const r = Math.min(Math.SQRT2, Math.hypot(x, y));
+  return { dip: 2 * Math.asin(r / Math.SQRT2) * R2D, dipDir: r < 1e-9 ? 0 : (Math.atan2(-x, -y) * R2D + 360) % 360 };
+}
+
+/** The angle between two planes, 0 to 90 degrees. */
+export function angleBetween(a: { dip: number; dipDir: number }, b: { dip: number; dipDir: number }): number {
+  return Math.acos(Math.min(1, Math.abs(dot(dipToNormal(a.dip, a.dipDir), dipToNormal(b.dip, b.dipDir))))) * R2D;
+}
+
+/**
+ * How crowded the poles are over the net, as multiples of an even spread, on n x n points from -1 to 1.
+ * Each pole is spread over the sphere by exp(k(cos - 1)); k = 100 is about as wide as the usual 1 % circle.
+ */
+export function netDensity(items: { dip: number; dipDir: number }[], n = 49): Float64Array {
+  const out = new Float64Array(n * n), N = items.length;
+  if (!N) return out;
+  const k = Math.min(100, 2 * (1 + N / 9)), even = (1 - Math.exp(-k)) / k, poles = items.map((i) => dipToNormal(i.dip, i.dipDir));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (2 * i) / (n - 1) - 1, y = (2 * j) / (n - 1) - 1;
+    if (Math.hypot(x, y) > 1.1) continue;
+    const g = planeAt(x, y), d = dipToNormal(g.dip, g.dipDir);
+    let s = 0;
+    for (const p of poles) { const e = k * (Math.abs(dot(d, p)) - 1); if (e > -14) s += Math.exp(e); }
+    out[j * n + i] = s / N / even;
+  }
+  return out;
+}
+
+/** The line along a value, as pieces in grid steps. */
+export function along(v: Float64Array, n: number, level: number): [[number, number], [number, number]][] {
+  const out: [[number, number], [number, number]][] = [];
+  for (const s of above(v, n, level)) s.forEach((a, i) => { const b = s[(i + 1) % s.length], cut = (q: [number, number]) => !Number.isInteger(q[0]) || !Number.isInteger(q[1]); if (cut(a) && cut(b) && !(a[0] === b[0] && Number.isInteger(a[0])) && !(a[1] === b[1] && Number.isInteger(a[1]))) out.push([a, b]); });
+  return out;
+}
+
+/** The part of a grid above a value, as closed shapes in grid steps. */
+export function above(v: Float64Array, n: number, level: number): [number, number][][] {
+  const out: [number, number][][] = [];
+  for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+    const c: [number, number, number][] = [[i, j, v[j * n + i]], [i + 1, j, v[j * n + i + 1]], [i + 1, j + 1, v[(j + 1) * n + i + 1]], [i, j + 1, v[(j + 1) * n + i]]];
+    const shape: [number, number][] = [];
+    c.forEach((a, q) => {
+      const b = c[(q + 1) % 4];
+      if (a[2] >= level) shape.push([a[0], a[1]]);
+      if (a[2] >= level !== b[2] >= level) { const t = (level - a[2]) / (b[2] - a[2]); shape.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }
+    });
+    if (shape.length > 2) out.push(shape);
+  }
+  return out;
+}

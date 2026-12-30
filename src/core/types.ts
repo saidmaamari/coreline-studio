@@ -47,7 +47,11 @@ export interface IntervalTable {
   role: 'assay' | 'lithology' | 'other';
   columns: { name: string; kind: ColumnKind; unit?: string; /** Calculated field: formula over other columns of this table. */ formula?: string }[];
   rows: IntervalRow[];
+  /** Readings every few centimetres, drawn as a line on the log. */
+  curve?: boolean;
 }
+/** A picture of the core between two depths. `data` is a JPEG. */
+export interface CorePhoto { id: string; holeId: string; from: number; to: number; name: string; w: number; h: number; data: Uint8Array }
 
 export interface ProjectStyle {
   categoryColors: Record<string, Record<string, string>>; // column -> value -> #hex
@@ -129,6 +133,9 @@ export interface ProjectSettings {
   density?: number;
   /** Degrees added to every azimuth of the drill holes, such as the magnetic declination. */
   magnetic?: number;
+  /** How the orebody lies, for the true width of intercepts. */
+  oreDip?: number;
+  oreDipDir?: number;
 }
 /** Points known both in the mine grid (x, y) and in a map system (e, n). `base` is that system. */
 export interface MineGrid { base: string; points: { name: string; x: number; y: number; e: number; n: number }[] }
@@ -288,7 +295,20 @@ export interface LinesLayer extends MapLayerBase {
   heights?: boolean;
 }
 
-export type MapLayer = DemLayer | ImageLayer | LinesLayer;
+export interface SurfaceSample { name: string; x: number; y: number; /** null: it lies on the ground. */ z: number | null; values: Record<string, CellValue> }
+/** Samples taken at the surface, such as soil, rock chips or a trench. Style refs use the layer's id as the table. */
+export interface PointsLayer extends MapLayerBase {
+  kind: 'points';
+  columns: IntervalTable['columns'];
+  rows: SurfaceSample[];
+  /** Column that colours them; missing = one plain colour. */
+  field?: string;
+  /** Drawn larger or smaller than usual; missing = 1. */
+  size?: number;
+  names?: boolean;
+}
+
+export type MapLayer = DemLayer | ImageLayer | LinesLayer | PointsLayer;
 
 /** What the best pit limit is worked out with. */
 export interface PitPlan {
@@ -348,8 +368,11 @@ export interface Project {
   qc?: QcData;
   /** Oriented-core structural measurements (veins, faults, bedding...). */
   structures?: StructureData;
+  photos?: CorePhoto[];
   /** Map layers the user added: drone DEM, orthophoto, DXF lines. */
   mapLayers?: MapLayer[];
+  /** Only in a stored project: its surface samples, which join the map layers when it opens. */
+  sampleLayers?: PointsLayer[];
   /** The user's own layers, in order. Missing = saved before there were any. */
   layers?: Layer[];
   holeSets?: HoleSet[];

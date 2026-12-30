@@ -6,6 +6,8 @@ export interface RawTable {
   source: string; // file name (+ sheet)
   headers: string[];
   rows: CellValue[][];
+  /** Came with one depth per row: geophysics curves. */
+  curve?: boolean;
 }
 
 const MISSING = new Set([-99, -999, -9999]);
