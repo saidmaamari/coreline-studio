@@ -1,144 +1,68 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Project } from '../src/core/types';
-import type { Pt } from '../src/core/mine';
+import { boxAt, cad } from './help/cad';
+import type { LinesLayer, PointsLayer } from '../src/core/types';
 
-vi.useFakeTimers();
-vi.stubGlobal('window', globalThis);
+vi.stubGlobal('window', { setTimeout: () => 0 });
 const { state } = await import('../src/state');
-const { classesOf, countAreas } = await import('../src/measure');
-const { adopt, packed, through } = await import('../src/models');
-const { areaRange, lineInside, volumeByClass } = await import('../src/core/mine');
-const { autoBlockMap, openBlockCsv, plainName, readBlocks, unitFactor, unitIn } = await import('../src/io/blockModel');
-const { entryFromBlocks, matchField } = await import('../src/ui/blockImport');
-const { makeLayout } = await import('../src/layout/make');
-const { fillFields, pagePick, tableOf } = await import('../src/layout/draw');
-const { buildDemo } = await import('../src/demo/load');
-type Entry = ReturnType<typeof adopt>;
+const { emptyProject } = await import('../src/store/db');
+const { arrangeLines, hasTable, tableOf } = await import('../src/attributes');
+const { traceLines } = await import('../src/core/layers');
+const edit = await import('../src/ui/edit');
 
-const CU = 'assays::Cu_pct', LITH = 'lithology::Lith', RQD = 'model::RQD';
-let p: Project;
-const reserve = () => state.models.find((m) => m.id === 'demo-reserve')!;
-const sum = (r: { classes: { volume: number }[] }) => r.classes.reduce((s, c) => s + c.volume, 0);
-
-beforeEach(async () => {
-  if (!p) {
-    p = await buildDemo();
-    const m = (p.models as Entry[])[0], cu = m.attrs[0];
-    m.attrs.push({ ...cu, meta: { ...cu.meta, field: RQD, label: 'RQD (%)' }, result: { ...cu.result, values: cu.result.values.map((v) => v * 50) } }); // a column no hole has
-    p.models = [m];
-    p.collars = p.collars.filter((c) => c.team !== 'gc');
-  }
-  p.layouts = [];
-  p.areas = [{ id: 'A', name: 'Area 1', outline: [[431900, 2620900], [432000, 2620900], [432000, 2621000], [431900, 2621000]], lo: 352, hi: 367 }, { id: 'B', name: 'Area 2', outline: [[432010, 2620900], [432040, 2620900], [432040, 2620940]] }];
-  p.ui = {};
+const file = () => cad([...boxAt([0, 0, 400], [10, 20, 5]), ...boxAt([50, 0, 420], [2, 2, 2], 1), [1, 2, [[0, 0, 7], [30, 0, 7], [30, 40, 7]]]], { name: 'Ore.dxf' });
+const layer = () => state.mapLayers[0] as LinesLayer;
+beforeEach(() => {
+  const p = emptyProject('T');
+  p.collars.push({ holeId: 'H10', x: 1, y: 2, z: 500, depth: 100, azimuth: 0, dip: -90, extra: { Rig: 'R7' } }, { holeId: 'H2', x: 6, y: 2, z: 510, depth: 50, azimuth: 90, dip: -60, extra: {} });
   state.setProject(p);
-  state.clearSlice();
+  state.addMapLayer(file());
 });
 
-describe('models with several columns', () => {
-  it('shows one column at a time and keeps the rest', () => {
-    const m = reserve();
-    expect(m.attrs.map((a) => a.meta.field)).toEqual([CU, 'assays::Au_ppm', LITH, 'lithology::Weathering', RQD]);
-    state.setAttr(m.id, LITH);
-    expect([m.kind, m.meta!.label]).toEqual(['geology', 'Lith']);
-    expect(through(m, CU)!.kind).toBe('grade');
-    expect(m.kind).toBe('geology');
-    expect(state.field(RQD)).toMatchObject({ column: 'RQD', kind: 'numeric', unit: '%' });
+describe('attribute table', () => {
+  it('has a line for each feature of a CAD file, and a click on it means that feature', () => {
+    const t = tableOf({ kind: 'layer', id: 'L' })!, col = (n: string) => t.heads.findIndex((q) => q.name === n);
+    expect(t.lines).toHaveLength(3);
+    expect(t.lines.map((l) => l.cells[col('Volume')])).toEqual([expect.closeTo(1000, 6), expect.closeTo(8, 6), null]);
+    expect(t.lines.map((l) => l.cells[col('CAD layer')])).toEqual(['G0', 'G1', 'G2']);
+    expect(t.lines[1].cells[col('Highest')]).toBe(422);
+    state.pick(t.lines[1].target!, false, t.lines[1].piece);
+    expect(state.partsOf('L')[0].group).toBe(1);
   });
-  it('is saved once per column and comes back as it was; older one-column models still open', () => {
-    state.setAttr('demo-reserve', LITH);
-    const back = adopt(structuredClone(packed(reserve())));
-    expect([back.meta!.field, back.attrs.length]).toEqual([LITH, 5]);
-    expect(packed(reserve()).result === reserve().result).toBe(true); // the same blocks, not a copy; for the version that knew one column
-    const a = reserve().attrs[0], old = adopt({ id: 'x', kind: 'grade', name: 'Old', visible: true, result: a.result, meta: a.meta, settings: null, summary: '' } as unknown as Entry);
-    expect(old.attrs).toHaveLength(1);
-    expect(old.meta!.field).toBe(CU);
+  it('lists samples with what they hold, and leaves out empty columns', () => {
+    state.addMapLayer({ id: 'S', kind: 'points', name: 'Soil', source: 'soil.csv', visible: true, opacity: 1, columns: [{ name: 'Cu', kind: 'numeric', unit: 'ppm' }, { name: 'Note', kind: 'categorical' }], rows: [{ name: 'A', x: 1, y: 1, z: null, values: { Cu: 5, Note: null } }] } as PointsLayer);
+    const t = tableOf({ kind: 'layer', id: 'S' })!;
+    expect(t.heads.map((q) => q.name)).toEqual(['Name', 'X', 'Y', 'Cu']);
+    expect(t.lines[0].piece).toEqual({ id: 'S', row: 0 });
   });
+  it('finds words, sorts names by their numbers and keeps empty cells last', () => {
+    const t = tableOf({ kind: 'hole', id: 'H2' })!, rig = t.heads.findIndex((q) => q.name === 'Rig'), names = (l: ReturnType<typeof arrangeLines>) => l.map((q) => q.cells[0]);
+    expect(names(arrangeLines(t, '', 0, false))).toEqual(['H2', 'H10']);
+    expect(names(arrangeLines(t, 'r7', null, false))).toEqual(['H10']);
+    for (const down of [false, true]) expect(names(arrangeLines(t, '', rig, down))).toEqual(['H10', 'H2']);
+  });
+  it('knows what has no table', () => { expect(hasTable({ kind: 'section' })).toBe(false); expect(tableOf({ kind: 'layer', id: 'gone' })).toBeNull(); });
 });
 
-describe('areas with a top and a bottom', () => {
-  it('counts only between them, and only inside the picked level', () => {
-    const m = reserve(), k = classesOf(m), full = state.fullRange(), a = state.areas[0];
-    expect(sum(countAreas(m, [a], full, k)!)).toBeCloseTo(100 * 100 * 15, 1);
-    expect(sum(countAreas(m, [a], { lo: 360, hi: 370 }, k)!)).toBeCloseTo(100 * 100 * 7, 1);
-    expect(countAreas(m, [a], { lo: 370, hi: 380 }, k)).toBeNull();
-    expect(sum(countAreas(m, [a], full, k)!)).toBeCloseTo(sum(volumeByClass(k.source(m), a.outline as Pt[], 352, 367, k.breaks)), 6);
-    expect(areaRange({}, { lo: 1, hi: 2 })).toEqual({ lo: 1, hi: 2 });
+describe('hide and isolate one layer of a CAD file', () => {
+  it('hides only the CAD layer that was clicked, and Show all brings it back', () => {
+    state.pick({ kind: 'layer', id: 'L' }, false, { id: 'L', group: 1 });
+    edit.hide();
+    expect(layer().visible).toBe(true); expect(layer().hiddenGroups).toEqual([1]); expect(edit.anyHidden()).toBe(true);
+    edit.showAll();
+    expect(layer().hiddenGroups ?? []).toEqual([]);
   });
-  it('hides one area without the other', () => {
-    state.setAreasShown(false, 'A');
-    expect(state.shownAreas.map((a) => a.id)).toEqual(['B']);
-    state.setAreasShown(true);
-    expect(state.shownAreas).toHaveLength(2);
+  it('isolates it', () => {
+    state.pick({ kind: 'layer', id: 'L' }, false, { id: 'L', group: 1 });
+    edit.isolate();
+    expect(layer().visible).toBe(true); expect([...layer().hiddenGroups!].sort()).toEqual([0, 2]);
   });
-  it('finds where a section line crosses, also twice through a U shape', () => {
-    const U: Pt[] = [[0, 0], [30, 0], [30, 30], [20, 30], [20, 10], [10, 10], [10, 30], [0, 30]];
-    expect(lineInside(U, [15, 20], 90, 100).map((q) => q.map((v) => Math.round(v)))).toEqual([[-15, -5], [5, 15]]);
-    expect(lineInside(U, [15, 5], 90, 10).map((q) => q.map((v) => Math.round(v)))).toEqual([[-10, 10]]);
-  });
-  it('knows which holes and samples are inside', () => {
-    state.setInArea('A');
-    const s = state.scope()!;
-    expect(s.holes.size).toBeGreaterThan(0);
-    expect(s.holes.size).toBeLessThan(p.collars.length);
-    const rows = p.tables[0].rows.filter((r) => s.has(r.holeId, r.from, r.to));
-    expect(rows.length).toBeGreaterThan(0);
-    for (const r of rows) { const q = state.positionAt(r.holeId, (r.from + r.to) / 2)!; expect(q.z).toBeGreaterThanOrEqual(352); expect(q.z).toBeLessThanOrEqual(367); expect(q.x).toBeGreaterThanOrEqual(431900); expect(q.x).toBeLessThanOrEqual(432000); }
-    state.areas[0].hi = 353;
-    expect(state.scope()!.holes.size).toBeLessThanOrEqual(s.holes.size); // follows the new depth
-    state.setInArea(null);
-    expect(state.scope()).toBeNull();
+  it('hides the whole file when the whole file is selected', () => {
+    state.setTarget({ kind: 'layer', id: 'L' }); edit.hide();
+    expect(layer().visible).toBe(false);
   });
 });
 
-describe('importing every column', () => {
-  const csv = ['X,Y,Z,DX,DY,DZ,CU_PPM,Rock,Zone,Density,Tonnes', ...[0, 1, 2, 3].map((i) => [i * 5, 0, 0, 5, 5, 5, i ? i * 1000 : -99, i === 3 ? '' : i ? 'dio' : 'AND', i + 1, 2.7, 9].join(','))].join('\n');
-  it('reads names whatever the unit, and changes units to match the holes', () => {
-    expect([plainName('CU_PPM'), plainName('Copper %'), plainName('Cu_pct'), plainName('Lithology'), plainName('Au g/t')]).toEqual(['cu', 'cu', 'cu', 'lith', 'au']);
-    expect([unitIn('CU_PPM'), unitIn('Cu_pct'), unitIn('Au_gpt'), unitIn('RQD')]).toEqual(['ppm', '%', 'g/t', null]);
-    expect(unitFactor('ppm', '%')).toBeCloseTo(1e-4, 10);
-    expect(unitFactor('ppm', 'g/t')).toBe(1);
-    expect(unitFactor(null, '%')).toBeNull();
-  });
-  it('sorts numbers from codes and keeps them on the same blocks', () => {
-    const f = openBlockCsv(csv)!, m = autoBlockMap(f);
-    expect(m.attrs.map((a) => [f.headers[a.col], a.kind])).toEqual([['CU_PPM', 'numeric'], ['Rock', 'categorical'], ['Zone', 'categorical']]);
-    const cols = m.attrs.map((a) => { const name = f.headers[a.col], q = matchField(name, a.kind, state.fields()); return { ...a, name, on: true, ref: q?.ref ?? '', factor: name === 'CU_PPM' ? 1e-4 : undefined }; });
-    const e = entryFromBlocks(readBlocks(f, { ...m, attrs: cols }), 'R', cols, 'r.csv');
-    expect(e.attrs.map((a) => a.meta.field)).toEqual([CU, LITH, 'model::Zone']);
-    expect(e.attrs[0].result.values[0]).toBeNaN();
-    expect(e.attrs[0].result.values[2]).toBeCloseTo(0.2, 6);
-    expect(Array.from(e.attrs[1].result.values, (v) => e.attrs[1].result.categories[v] ?? null)).toEqual(['AND', 'DIO', 'DIO', null]);
-  });
-});
-
-describe('layouts from the model window', () => {
-  const view: [number, number, number, number] = [431950, 2620950, 432050, 2621010];
-  it('opens on what the model window shows, and counts the ground on the map', () => {
-    state.showModel('demo-reserve');
-    const l = makeLayout('one', view), t = l.items.find((i) => i.type === 'table')!, pick = pagePick(l, reserve())!;
-    expect(l.area).toBe('*');
-    const [x, y] = [pick.areas[0].outline.map((q) => q[0]), pick.areas[0].outline.map((q) => q[1])];
-    expect(Math.min(...x)).toBeLessThanOrEqual(view[0]); expect(Math.max(...x)).toBeGreaterThanOrEqual(view[2]);
-    expect(Math.min(...y)).toBeLessThanOrEqual(view[1]); expect(Math.max(...y)).toBeGreaterThanOrEqual(view[3]);
-    expect(Math.max(...x) - Math.min(...x)).toBeLessThan(440); // not the whole model
-    if (t.type !== 'table' || typeof tableOf(l, t) === 'string') throw new Error();
-    expect(fillFields(l, '{map1}, {level}')).toBe('Reserve model, Cu_pct (%), all levels');
-  });
-  it('opens on the area that is selected, with its own depth', () => {
-    state.setTargets([{ kind: 'area', id: 'A' }]);
-    const l = makeLayout('one', view);
-    expect(l.area).toBe('A');
-    expect(fillFields(l, '{level}')).toMatch(/^352 to 3\d\d m$/);
-  });
-  it('shows rock types in the table and legend when the map does', () => {
-    state.setAttr('demo-reserve', LITH);
-    state.showModel('demo-reserve');
-    const l = makeLayout('one', view), t = l.items.find((i) => i.type === 'table')!;
-    if (t.type !== 'table') throw new Error();
-    const g = tableOf(l, t);
-    if (typeof g === 'string') throw new Error(g);
-    expect(g.head).toEqual(['Reserve model', 'Volume, m³', 'Share']);
-    expect(g.rows.map((r) => r.c[0])).toContain('DIO');
-  });
+it('a section knows which line or face each piece of a trace comes from', () => {
+  const tr = traceLines(cad([[0, 0, [[-1, 5, 0], [1, 5, 0]]], [2, 0, [[-1, 0, 0], [1, 0, 0], [1, 0, 4]]], [0, 0, [[0, 1, 0], [0, 2, 0]]]]), (x) => x, 0.5, (_x, y, z) => [y, z], (_x, _y, z) => z);
+  expect(tr.ptItems).toEqual([0]); expect(tr.segItems).toEqual([1, 2]); expect(tr.segs).toHaveLength(10);
 });

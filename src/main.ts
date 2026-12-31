@@ -13,7 +13,7 @@ import { mapKey, modelKey, setKey } from './core/arrange';
 import { bindDeleteKeys, removeTargets } from './ui/remove';
 import { canRedo, canUndo, redoLast, undoLast } from './ui/undo';
 import * as edit from './ui/edit';
-import { groundOf } from './ui/edit';
+import { groundOf } from './ground';
 import { MOVE_KEY } from './ui/move';
 import { askAbout, cannotAsk, followTarget, queryPanel } from './ui/queryPanel';
 import { fromModel, fromOutline, linkOutlines, noCad, noModel, noSolids, saveDxf, solidLayers, toBlocks, type SolidHost } from './ui/solidTools';
@@ -63,6 +63,8 @@ import { looks, openSettings } from './ui/settings';
 import { tip } from './ui/tip';
 import { exportPlanned, fillArea, placeHole, planDefaults, planPanel, type ToolHost } from './ui/toolPanels';
 import { openViewMenu } from './ui/viewMenu';
+import { propertiesPanel } from './ui/propertiesPanel';
+import type { FeatureHost } from './ui/featureMenu';
 import { LayoutView } from './layout/view';
 
 const plan = new PlanView();
@@ -188,7 +190,7 @@ const queryTool = { id: 'query', label: 'Query', what: 'Volume, tonnes and grade
 const inModel = (why: () => string | null) => () => (layout.shown ? 'Go back to Model first: the tabs are at the bottom.' : why());
 const small = true;
 const noSurface = () => (surfaces().length ? null : 'Make a surface first, or open an elevation file or a surface.');
-const solidHost: SolidHost = { drawOutline: (under) => host.drawOutline(under), here: () => tree.here, show: () => { setView('3d'); requestAnimationFrame(() => three.fit(groundOf(state.targets))); } };
+const solidHost: SolidHost = { drawOutline: (under) => host.drawOutline(under), here: () => tree.here, show: () => { setView('3d'); requestAnimationFrame(() => three.fit(groundOf(state.targets, true))); } };
 const fitTo = (only: ReturnType<typeof groundOf>) => { if (view() === '3d') three.fit(only); else if (view() === 'section' && !only) section.fit(); else { setView('map'); setTimeout(() => plan.fit(only ?? undefined), 60); } };
 const modelLook = (p: Parameters<typeof three.modelLook>[0]) => { three.modelLook(p); setView('3d'); tree.render(); };
 
@@ -242,6 +244,7 @@ const ribbon = new Ribbon([
     { label: 'Measure', tools: [
       { id: 'measure', label: 'Distance', also: 'measure ruler length slope angle', what: 'Click points in the view you are in: map, 3D or section. Gives the length, height difference, slope and angles.', icon: 'measure', run: () => measure(), on: () => plan.measuring || three.ruler.on || section.ruler.on },
       queryTool,
+      { id: 'properties', label: 'Properties', also: 'attributes information volume level elevation size length area select', what: 'The volume, highest and lowest level, size and data of whatever you click, on the right.', icon: 'properties', run: () => showProps(!propsOnScreen()), on: () => propsOnScreen(), off: inModel(() => (wide(view()) ? 'Open the map, 3D or a section first.' : null)) },
     ] },
   ] },
   { id: 'view', label: 'View', groups: [
@@ -257,7 +260,7 @@ const ribbon = new Ribbon([
     ] },
     { label: 'Zoom', tools: [
       { id: 'fit', label: 'Fit all', what: 'Bring everything back into view.', icon: 'fit', run: () => fitTo(null) },
-      { id: 'fit-sel', label: 'Selection', what: 'Fill the view with what is selected.', icon: 'fitSel', run: () => fitTo(groundOf(state.targets)), off: edit.nothingChosen },
+      { id: 'fit-sel', label: 'Selection', what: 'Fill the view with what is selected.', icon: 'fitSel', run: () => fitTo(groundOf(state.targets, true)), off: edit.nothingChosen },
     ] },
     { label: 'Cut through', tools: [
       { id: 'draw', label: 'Draw section', what: 'Drag a line across the map to cut a cross-section.', icon: 'section', run: () => { setView('map'); setTimeout(() => { plan.startDraw(); ribbon.sync(); }, 60); }, on: () => plan.drawing, off: needData },
@@ -375,7 +378,7 @@ ribbon.strip.classList.add('project-only');
 const search = () => {
   if (!state.project) return;
   const there = () => { if (layout.shown || wide(view())) setView('map'); };
-  const zoom = () => { there(); requestAnimationFrame(() => fitTo(groundOf(state.targets))); };
+  const zoom = () => { there(); requestAnimationFrame(() => fitTo(groundOf(state.targets, true))); };
   openFinder([
     { label: 'Tools', first: true, list: () => ribbon.all.map(({ tab, tool }) => ({ name: tool.label, where: `${tab.label} tab`, also: `${tool.what} ${tool.also ?? ''}`, icon: tool.icon, off: tool.off, run: () => ribbon.use(tab, tool) })) },
     { label: 'Views', list: () => VIEWS.filter((v) => !wide(v.key)).map((v) => ({ name: v.label, where: 'View', icon: v.icon, run: () => setView(v.key) })) },
@@ -411,6 +414,7 @@ const tree = new LayerTree({
   buildModel: (id) => { const m = state.models.find((q) => q.id === id); if (m && openSetup(m)) { setTool('events'); return; } modelPanel.edit(id); setTool('model'); }, report: (id) => { reportOn(id); showData('models'); },
   modelLook: (p, id) => three.modelLook(p, id),
   dig: () => setTool('dig'),
+  feature: () => featureHost,
   section: (id) => { openSection(id); setView(view() === 'map' && !layout.shown ? 'map' : 'section'); if (view() === 'section') section.show('section'); },
   topo: (v) => { if (v !== undefined) three.setTopo(v); return three.topoShown; },
 });
@@ -418,7 +422,10 @@ const toolBody = h('div', { class: 'tool-scroll' });
 const toolTitle = h('b');
 const toolPanel = h('aside', { class: 'tool-panel', 'aria-label': 'Tool settings' },
   h('div', { class: 'tool-bar' }, toolTitle, h('button', { class: 'icon-btn', title: 'Close', 'aria-label': 'Close this tool', onclick: () => setTool(null) }, icon('close', 16))), toolBody);
-const main = h('main', { class: 'main' }, tabBar, h('div', { class: 'stage' }, viewHost, toolPanel));
+const propsBody = h('div', { class: 'tool-scroll' });
+const propsPanel = h('aside', { class: 'tool-panel hidden', 'aria-label': 'Properties' },
+  h('div', { class: 'tool-bar' }, h('b', null, 'Properties'), h('button', { class: 'icon-btn', title: 'Close', 'aria-label': 'Close properties', onclick: () => showProps(false) }, icon('close', 16))), propsBody);
+const main = h('main', { class: 'main' }, tabBar, h('div', { class: 'stage' }, viewHost, toolPanel, propsPanel));
 app.append(header, ribbon.strip, // The left panel owns its full height; the tabs and the bottom bar sit beside it, under the views.
   h('div', { class: 'body' }, tree.el, h('div', { class: 'work' }, main, layout.el, layout.tabs, levelBar.el), welcome));
 layout.tabs.classList.add('project-only');
@@ -515,6 +522,8 @@ function syncModes() {
     if (gone.length) out.push({ label: gone.length === 1 ? `${gone[0].name} hidden` : `${gone.length} ${gone.every((a) => a.dig) ? 'dig blocks' : 'areas'} hidden`, action: 'Show', out: 'Show them again', leave: () => state.setAreasShown(true) });
     const off = state.mapLayers.filter((l) => !l.visible);
     if (off.length) out.push({ label: off.length === 1 ? `${off[0].name} hidden` : `${off.length} layers hidden`, action: 'Show', out: 'Show these layers', leave: () => off.forEach((l) => state.updateMapLayer(l.id, { visible: true })) });
+    const cut = state.mapLayers.filter((l) => l.visible && l.kind === 'lines' && !!l.hiddenGroups?.length);
+    if (cut.length) out.push({ label: cut.length === 1 ? `Part of ${cut[0].name} hidden` : `Parts of ${cut.length} files hidden`, action: 'Show', out: 'Show every CAD layer', leave: () => cut.forEach((l) => state.updateMapLayer(l.id, { hiddenGroups: [] })) });
     if (m?.visible && state.shownModels.some((q) => [...state.hiddenClasses].some((k) => k.startsWith(`${q.meta?.field}|`)))) out.push({ label: 'Some materials hidden', action: 'Show', out: 'Show every material', leave: () => { state.hiddenClasses.clear(); state.touch(); state.emit('style'); } });
     showModes(modes, out, () => { setTool(null); three.setCorridor(false); state.resetView(); if (state.activeView === '3d') three.viewPreset('iso'); else if (state.activeView === 'map') plan.fit(); });
   });
@@ -538,6 +547,40 @@ setViewHost({
 });
 const toolOnScreen = () => state.tool !== null && !wide(state.activeView);
 
+// ---------- Properties of what was clicked ----------
+/** Opens with the first click on something, and stays until it is closed. Closing it is remembered on this device. */
+let propsOn = false, propsWanted = !narrow(), propsDue = 0, propsOf: Project | null = null;
+try { if (localStorage.getItem('cs.props') === 'off') propsWanted = false; } catch { /* storage may be blocked */ }
+const propsOnScreen = () => propsOn && !toolOnScreen() && !wide(state.activeView);
+const featureHost: FeatureHost = {
+  zoom: (all) => fitTo(all ? null : groundOf(state.targets, true)),
+  properties: () => { if (layout.shown) layout.show(null); if (wide(view())) setView('map'); if (toolOnScreen()) setTool(null); showProps(true); },
+  reveal: (key) => revealRow(key), log: () => setView('log'),
+  volume: (of) => { askAbout(of); setTool('query'); },
+  planned: () => { setTool('plan'); host.setPlacing(false); },
+};
+function showProps(on: boolean) {
+  if (on && toolOnScreen()) setTool(null);
+  if (on && narrow()) showLayers(false, false);
+  propsOn = on;
+  propsWanted = on && !narrow();
+  if (!narrow()) try { localStorage.setItem('cs.props', on ? 'on' : 'off'); } catch { /* storage may be blocked */ }
+  syncProps(); ribbon.sync();
+}
+/** Show or hide the panel; the views take the room that is left. */
+function syncProps() {
+  const was = !propsPanel.classList.contains('hidden'), now = propsOnScreen();
+  propsPanel.classList.toggle('hidden', !now);
+  if (now) { const top = propsBody.scrollTop; keepFocus(propsBody, () => propsBody.replaceChildren(propertiesPanel(featureHost))); propsBody.scrollTop = top; }
+  if (was !== now && state.project && !layout.shown) requestAnimationFrame(activate);
+}
+for (const e of ['target', 'layers', 'style', 'model', 'mine', 'arrange', 'structures', 'section', 'project'] as const) state.on(e, () => {
+  if (state.project !== propsOf) { propsOf = state.project; propsOn = false; } // another project starts without it
+  if (e === 'target' && !propsOn && propsWanted && !narrow() && state.targets.length && !toolOnScreen()) { propsOn = true; ribbon.sync(); }
+  cancelAnimationFrame(propsDue);
+  propsDue = requestAnimationFrame(syncProps);
+});
+
 function setView(key: string) {
   const v = VIEWS.find((x) => x.key === key) ?? VIEWS[0];
   if (layout.shown) layout.show(null);
@@ -555,7 +598,7 @@ function setView(key: string) {
 
 function syncShell() {
   syncPage();
-  toolPanel.classList.toggle('hidden', !toolOnScreen());
+  toolPanel.classList.toggle('hidden', !toolOnScreen()); syncProps();
   levelBar.setLevels(!wide(state.activeView) || (state.activeView === 'data' && data.page_ === 'models'));
   ribbon.sync();
 }
@@ -845,12 +888,10 @@ fitAll.run = () => fitTo(null);
 /** Open the settings of a row in the layer list. */
 const revealRow = (key: string) => { if (layout.shown) layout.show(null); if (!narrow()) showLayers(true); tree.reveal(key); };
 for (const [v, key] of [[plan, 'map'], [three, '3d'], [section, 'section']] as const) v.onMenu = (spot) => openViewMenu(spot, {
+  ...featureHost,
   measure: (p) => { if (key === 'map') plan.measureFrom(p[0], p[1]); else { v.ruler.start(); v.ruler.add(p); } },
-  zoom: (all) => fitTo(all ? null : groundOf(state.targets)),
   across: () => key === 'section' && section.shown === 'section',
   section: () => { setView('section'); section.show('section'); },
-  reveal: revealRow, log: () => setView('log'),
-  planned: () => { setTool('plan'); host.setPlacing(false); },
 });
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
 // A click or Tab that leaves a changed box saves it first. Place holes draws its panel again after that click or Tab has arrived, or the button or box it went to would be gone.

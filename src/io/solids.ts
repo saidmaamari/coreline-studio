@@ -4,7 +4,7 @@ import { toGrid } from '../core/grid';
 import { classOf, type BlockSource, type VolumeReport } from '../core/mine';
 import type { GridDef } from '../model/engine';
 
-export interface Solid { name: string; color: string; /** Three corners per triangle, x y z each. */ tris: Float64Array; /** Every edge joins exactly two triangles, so inside and outside are certain. */ closed: boolean; volume: number; box: [number, number, number, number, number, number] }
+export interface Solid { name: string; color: string; /** Three corners per triangle, x y z each. */ tris: Float64Array; /** Every edge joins exactly two triangles, so inside and outside are certain. */ closed: boolean; volume: number; box: [number, number, number, number, number, number]; /** Edges that do not join exactly two triangles: where it is open. */ gaps: number }
 
 const MM = 1000;
 
@@ -16,10 +16,11 @@ export function solidsOf(l: LinesLayer): Solid[] {
     const a = l.starts[k], out = by[l.group[k]];
     for (let i = a + 1; i + 1 < l.starts[k + 1]; i++) for (const q of [a, i, i + 1]) out.push(l.xyz[3 * q], l.xyz[3 * q + 1], l.xyz[3 * q + 2]);
   }
-  return by.flatMap((t, g) => (t.length ? [describe(l.groupNames[g], l.groupColors[g], Float64Array.from(t))] : []));
+  return by.flatMap((t, g) => (t.length ? [solidFrom(l.groupNames[g], l.groupColors[g], Float64Array.from(t))] : []));
 }
 
-function describe(name: string, color: string, t: Float64Array): Solid {
+/** What some triangles make together: whether they close around ground, and how much of it. */
+export function solidFrom(name: string, color: string, t: Float64Array): Solid {
   const ids = new Map<string, number>(), box: Solid['box'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   const at = (i: number, p = t) => { const k = `${Math.round(p[i] * MM)},${Math.round(p[i + 1] * MM)},${Math.round(p[i + 2] * MM)}`; let v = ids.get(k); if (v === undefined) ids.set(k, (v = ids.size)); return v; };
   const edges = new Map<string, number>(), keep: number[] = [];
@@ -32,9 +33,10 @@ function describe(name: string, color: string, t: Float64Array): Solid {
   const tris = new Float64Array(keep.length * 9);
   keep.forEach((i, n) => tris.set(t.subarray(i, i + 9), n * 9));
   for (let i = 0; i < tris.length; i++) { const d = i % 3; box[d] = Math.min(box[d], tris[i]); box[d + 3] = Math.max(box[d + 3], tris[i]); }
-  let closed = keep.length > 3;
-  for (const n of edges.values()) if (n % 2) { closed = false; break; }
-  return { name, color, tris, closed, volume: closed ? exact(tris, at) ?? enclosed(tris) : 0, box };
+  let gaps = 0;
+  for (const n of edges.values()) if (n % 2) gaps++;
+  const closed = keep.length > 3 && !gaps;
+  return { name, color, tris, closed, gaps, volume: closed ? exact(tris, at) ?? enclosed(tris) : 0, box };
 }
 
 /** Exact volume of closed bodies whose faces all look the same way; null when they do not, or when one body may lie inside another. */

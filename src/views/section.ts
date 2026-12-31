@@ -3,6 +3,8 @@ import { cutMesh } from './shells';
 import { demSample, demTint, projectDem, traceLines } from '../core/layers';
 import { PLAIN } from '../ui/samplesPanel';
 import type { LinesLayer } from '../core/types';
+import { itemsOfAll, pieceAt, type Piece } from '../io/parts';
+import { offLine } from './plan';
 import { cssVar, onThemeChange } from '../ui/theme';
 import { gridBox } from '../core/grid';
 import { positionAt } from '../core/desurvey';
@@ -21,7 +23,7 @@ import type { P3 } from '../core/ruler';
 import { pen } from '../ui/pen';
 import { Ruler } from '../ui/ruler';
 import { tip } from '../ui/tip';
-import { areaRange, lineInside, plannedToe, type Pt } from '../core/mine';
+import { areaRange, lineInside, plannedToe, pointInPoly, polyArea, type Pt } from '../core/mine';
 import { calcIntercepts, toNumber } from '../core/intervals';
 import type { HolePath, Intercept, IntervalRow } from '../core/types';
 import { state, type ModelEntry, type Target } from '../state';
@@ -51,6 +53,8 @@ export class SectionView {
   private showModel = true;
   private showIntercepts = true;
   private drawn: DrawnInterval[] = [];
+  /** Lines, faces, samples, planned holes, areas and the ground as they were last drawn, in pixels, for a click. */
+  private marks: { at: Target; line: Pt[]; item?: number; row?: number; dot?: boolean; inside?: boolean; ground?: boolean }[] = [];
   /** Names and intercepts written so far, which values must not cover. */
   private taken: Taken[] = [];
   /** Intercepts and planned holes whose label has no room yet. */
@@ -291,7 +295,7 @@ export class SectionView {
     if (!W) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    this.drawn = [];
+    this.drawn = []; this.marks = [];
     this.taken = [];
     this.valueNote.classList.add('hidden');
     const s = state.section;
@@ -361,8 +365,12 @@ export class SectionView {
   private drawTopo() {
     const s = state.section!;
     const ctx = this.ctx;
-    const a = (s.azimuth * Math.PI) / 180;
-    const dem = projectDem(state.mapLayers), tint = dem && demTint(dem), own = (!dem && state.project!.style.ground) || cssVar('--c-topo');
+    const a = (s.azimuth * Math.PI) / 180, trace: Pt[] = [];
+    for (let i = 0; i <= 120; i++) { const u = (i / 60 - 1) * s.halfLength; trace.push([this.sx(u), this.sy(state.topoAt(s.cx + u * Math.sin(a), s.cy + u * Math.cos(a)))]); }
+    const top = projectDem(state.mapLayers);
+    if (top?.visible) this.marks.push({ at: { kind: 'layer', id: top.id }, line: trace, ground: true });
+    if (top && state.isTarget('layer', top.id)) this.stroke(trace, 6, 0.6);
+    const dem = top, tint = dem && demTint(dem), own = (!dem && state.project!.style.ground) || cssVar('--c-topo');
     ctx.strokeStyle = own;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -382,6 +390,15 @@ export class SectionView {
       if (i === 0) ctx.moveTo(this.sx(u), this.sy(z)); else ctx.lineTo(this.sx(u), this.sy(z));
     }
     ctx.stroke();
+  }
+
+  /** A line in the colour of what is selected. */
+  private stroke(line: Pt[], width: number, alpha = 1) {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = alpha; ctx.strokeStyle = cssVar('--c-hl'); ctx.lineWidth = width; ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath(); line.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+    ctx.restore();
   }
 
   /** The picked level as a band across the section. */
@@ -425,6 +442,7 @@ export class SectionView {
         if (z) for (const [u0, u1] of lineInside(o, [s.cx, s.cy], s.azimuth, s.halfLength)) shapes.push([[u0, z.lo], [u1, z.lo], [u1, z.hi], [u0, z.hi]]);
       }
       for (const p of shapes) {
+        this.marks.push({ at: { kind: 'area', id: a.id }, line: [...p, p[0]].map(([u, v]): Pt => [this.sx(u), this.sy(v)]), inside: true });
         ctx.beginPath(); p.forEach(([u, v], i) => (i ? ctx.lineTo(this.sx(u), this.sy(v)) : ctx.moveTo(this.sx(u), this.sy(v)))); ctx.closePath();
         ctx.fillStyle = col; ctx.globalAlpha = 0.08; ctx.fill();
         ctx.globalAlpha = 1;
@@ -458,6 +476,9 @@ export class SectionView {
       const run = this.runs(whole)[0];
       if (!run) continue;
       const [a, b] = (this.mode === 'section' ? run : [0, p.depth]).map((d) => { const q = positionAt(whole, d); return this.project(q.x, q.y, q.z); });
+      const seen: Pt[] = [[this.sx(a[0]), this.sy(a[1])], [this.sx(b[0]), this.sy(b[1])]];
+      this.marks.push({ at: { kind: 'planned', id: p.id }, line: seen });
+      if (state.isTarget('planned', p.id)) this.stroke(seen, 7, 0.7);
       ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.setLineDash([5, 3]);
       ctx.beginPath(); ctx.moveTo(this.sx(a[0]), this.sy(a[1])); ctx.lineTo(this.sx(b[0]), this.sy(b[1])); ctx.stroke();
       ctx.setLineDash([]);
@@ -550,6 +571,17 @@ export class SectionView {
         const rl = this.slab().mid;
         tr = traceLines(L, (_x, _y, z) => z - rl, this.slab().half, (x, y) => [x, y], (_x, _y, z) => (L.draped || !Number.isFinite(z) ? rl : z));
       } else continue;
+      const chosen = state.isTarget('layer', L.id) ? new Set(itemsOfAll(L, state.partsOf(L.id))) : null, at: Target = { kind: 'layer', id: L.id };
+      tr.segItems.forEach((item, i) => {
+        const o = 5 * i, line: Pt[] = [[this.sx(tr.segs[o]), this.sy(tr.segs[o + 1])], [this.sx(tr.segs[o + 2]), this.sy(tr.segs[o + 3])]];
+        this.marks.push({ at, line, item });
+        if (chosen?.has(item)) this.stroke(line, 6);
+      });
+      tr.ptItems.forEach((item, i) => {
+        const x = this.sx(tr.pts[3 * i]), y = this.sy(tr.pts[3 * i + 1]);
+        this.marks.push({ at, line: [[x, y]], item, dot: true });
+        if (chosen?.has(item)) this.stroke([[x, y], [x, y]], 11);
+      });
       ctx.globalAlpha = L.opacity;
       ctx.lineWidth = 2;
       ctx.lineCap = 'round';
@@ -578,10 +610,14 @@ export class SectionView {
       if (l.kind !== 'points' || !l.visible) continue;
       const colour = state.sampleColour(l), r = 3.5 * (l.size ?? 1);
       ctx.globalAlpha = l.opacity; ctx.lineWidth = 0.8; ctx.strokeStyle = cssVar('--c-collar-edge');
-      for (const q of l.rows) {
+      const all = state.isTarget('layer', l.id), picked = new Set(state.partsOf(l.id).map((p) => p.row));
+      for (const [row, q] of l.rows.entries()) {
         let [u, v, off] = this.project(q.x, q.y, q.z ?? 0);
         if (this.mode === 'section' && s) { if (Math.abs(off) > half || Math.abs(u) > s.halfLength) continue; if (q.z === null) v = state.topoAt(q.x, q.y); } else { if (q.z === null) off = state.topoAt(q.x, q.y) - this.slab().mid; if (Math.abs(off) > half) continue; }
-        ctx.beginPath(); ctx.arc(this.sx(u), this.sy(v), r, 0, 7); ctx.fillStyle = colour(q) ?? PLAIN; ctx.fill(); ctx.stroke();
+        const x = this.sx(u), y = this.sy(v);
+        this.marks.push({ at: { kind: 'layer', id: l.id }, line: [[x, y]], row, dot: true });
+        if (all && (!picked.size || picked.has(row))) this.stroke([[x, y], [x, y]], 2 * r + 6);
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = colour(q) ?? PLAIN; ctx.fill(); ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
@@ -752,13 +788,13 @@ export class SectionView {
   private bindPanZoom() {
     bindPointer(this.canvas, {
       busy: () => this.ruler.on || pen.on,
-      menu: (e) => { const p = this.measurable ? this.groundAt(e) : null; if (p) this.onMenu({ x: e.clientX, y: e.clientY, hit: this.under(e, p), p }); },
+      menu: (e) => { const p = this.measurable ? this.groundAt(e) : null; if (p) this.onMenu({ x: e.clientX, y: e.clientY, ...this.under(e, p), p }); },
       move: (dx, dy) => { this.u0 -= dx / this.scale; this.v0 += dy / this.scale; this.draw(); },
       box: (b) => {
         const by = new Map<string, [number, number][][]>();
         for (const d of this.drawn) { const l = by.get(d.holeId) ?? []; l.push([[d.ax, d.ay], [d.bx, d.by]]); by.set(d.holeId, l); }
         const ids = [...by].filter(([, l]) => (b.touch ? l.some((q) => boxTakes(b, q)) : l.every((q) => boxTakes(b, q)))).map(([id]) => ({ kind: 'hole' as const, id }));
-        state.setTargets(b.add ? [...state.targets, ...ids.filter((t) => !state.isTarget('hole', t.id))] : ids);
+        if (b.add) state.setTargets([...state.targets, ...ids.filter((t) => !state.isTarget('hole', t.id))], state.parts); else state.setTargets(ids);
       },
     });
     this.canvas.addEventListener('wheel', (e) => {
@@ -789,7 +825,7 @@ export class SectionView {
       else if (this.ruler.on) { const r = this.canvas.getBoundingClientRect(); this.tip.classList.add('hidden'); this.ruler.follow(e.clientX - r.left, e.clientY - r.top); } else this.hover(e);
       this.track(e);
     });
-    this.canvas.addEventListener('click', (e) => { if (pen.on) { const p = this.snapAt(e)?.p ?? this.groundAt(e); if (pen.drawing && p) pen.add(p); return; } if (this.ruler.on) { const p = this.groundAt(e); if (p) this.ruler.add(p); return; } const q = this.hitTest(e); state.pick(q ? { kind: 'hole', id: q.holeId } : null, e.shiftKey); });
+    this.canvas.addEventListener('click', (e) => { if (pen.on) { const p = this.snapAt(e)?.p ?? this.groundAt(e); if (pen.drawing && p) pen.add(p); return; } if (this.ruler.on) { const p = this.groundAt(e); if (p) this.ruler.add(p); return; } this.choose(e); });
     this.canvas.addEventListener('pointerleave', () => { this.tip.classList.add('hidden'); cursor.set(null); pen.leave(); });
   }
 
@@ -834,13 +870,53 @@ export class SectionView {
     return out;
   }
 
+  /** A click: select what is there, or nothing. */
+  private choose(e: MouseEvent) {
+    const p = this.measurable ? this.groundAt(e) : null, t = p && this.under(e, p, e.shiftKey);
+    const again = t?.ground && t.hit && 'id' in t.hit && state.isTarget(t.hit.kind, t.hit.id);
+    state.pick(again ? null : t?.hit ?? null, e.shiftKey, t?.piece);
+  }
+
   /** Set by the shell: a right-click that did not move. */
   onMenu: (s: Spot) => void = () => {};
-  private under(e: MouseEvent, [x, y, z]: P3): Target | null {
+  /** What is meant by a click here: a hole, then the nearest sample, line or face, then what lies under the pointer. `only`: leave out blocks and the ground, as with Shift. */
+  private under(e: MouseEvent, [x, y, z]: P3, only = false): { hit: Target | null; piece?: Piece; ground?: boolean } {
     const hole = this.hitTest(e);
-    if (hole) return { kind: 'hole', id: hole.holeId };
-    if (this.showModel) for (const m of [...state.shownModels].reverse()) { const colour = blockColour(drawn(m)); if (gradeAt(drawn(m), x, y, z, (v) => colour(v) !== null) !== null) return { kind: 'model', id: m.id }; }
-    return null;
+    if (hole) return { hit: { kind: 'hole', id: hole.holeId } };
+    const r = this.canvas.getBoundingClientRect(), px: Pt = [e.clientX - r.left, e.clientY - r.top], s = state.section;
+    const past = this.mode === 'section' && !!s && Math.abs(this.iu(px[0])) > s.halfLength; // nothing is drawn beyond A and A'
+    const nearest = (reach: number, fits: (m: SectionView['marks'][number]) => boolean) => {
+      let best: SectionView['marks'][number] | null = null;
+      for (const m of past ? [] : this.marks) {
+        if (!fits(m)) continue;
+        const [a, b] = [m.line[0], m.line[1] ?? m.line[0]];
+        if (m.line.length < 3 && (Math.min(a[0], b[0]) > px[0] + reach || Math.max(a[0], b[0]) < px[0] - reach || Math.min(a[1], b[1]) > px[1] + reach || Math.max(a[1], b[1]) < px[1] - reach)) continue;
+        const d = m.line.length > 1 ? offLine(px, m.line) : Math.hypot(a[0] - px[0], a[1] - px[1]);
+        if (d < reach) { reach = d; best = m; }
+      }
+      return best;
+    };
+    const m = nearest(9, (q) => q.row !== undefined) ?? nearest(7, (q) => !q.ground);
+    if (m) {
+      const l = m.at.kind === 'layer' ? state.mapLayers.find((q) => 'id' in m.at && q.id === m.at.id) : undefined;
+      return { hit: m.at, piece: l?.kind === 'points' ? { id: l.id, row: m.row } : l?.kind === 'lines' && m.item !== undefined ? pieceAt(l, m.item) : undefined };
+    }
+    const area = past ? undefined : [...this.marks].reverse().find((q) => q.inside && pointInPoly(px[0], px[1], q.line)), dig = area && state.areas.some((a) => a.dig && 'id' in area.at && a.id === area.at.id);
+    if (area && dig) return { hit: area.at };
+    const ground = only ? null : nearest(6, (q) => !!q.ground);
+    if (ground) return { hit: ground.at, ground: true };
+    if (this.showModel && !only) for (const m of [...state.shownModels].reverse()) { const colour = blockColour(drawn(m)); if (gradeAt(drawn(m), x, y, z, (v) => colour(v) !== null) !== null) return { hit: { kind: 'model', id: m.id }, piece: { id: m.id, at: [x, y, z] } }; }
+    if (area) return { hit: area.at };
+    let small = Infinity, hit: Target | null = null, piece: Piece | undefined;
+    if (this.mode === 'level') for (const l of state.mapLayers) { // inside a closed line that is drawn on this level: the smallest one
+      if (l.kind !== 'lines' || !l.visible || x < l.bbox[0] || x > l.bbox[3] || y < l.bbox[1] || y > l.bbox[4]) continue;
+      for (const k of new Set(this.marks.flatMap((q) => ('id' in q.at && q.at.id === l.id && !q.dot && q.item !== undefined && l.kinds[q.item] === 1 ? [q.item] : [])))) {
+        const pts: Pt[] = [];
+        for (let i = l.starts[k]; i < l.starts[k + 1]; i++) pts.push([l.xyz[3 * i], l.xyz[3 * i + 1]]);
+        if (pointInPoly(x, y, pts) && polyArea(pts) < small) { small = polyArea(pts); hit = { kind: 'layer', id: l.id }; piece = pieceAt(l, k); }
+      }
+    }
+    return { hit, piece };
   }
 
   private hitTest(e: MouseEvent): DrawnInterval | null {

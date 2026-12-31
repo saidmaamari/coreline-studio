@@ -10,14 +10,16 @@ import { h, toast } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { tip } from '../ui/tip';
 import { bindPointer, boxTakes, type Box } from '../ui/move';
-import { hillshadeRGBA } from '../core/layers';
+import { demSample, hillshadeRGBA } from '../core/layers';
+import { fromGrid, toGrid } from '../core/grid';
+import { itemsOfAll, pieceAt, type Piece } from '../io/parts';
 import { isLight } from '../ui/theme';
 import { PLAIN, sampleRows } from '../ui/samplesPanel';
 import type { Collar, DemLayer, LinesLayer, PointsLayer } from '../core/types';
 import { r2 } from '../measure';
 import { openSection } from '../ui/sections';
 import { leg, type P3 } from '../core/ruler';
-import { areaRange, labelPoint, plannedToe, selfIntersects, type Pt } from '../core/mine';
+import { areaRange, labelPoint, plannedToe, pointInPoly, polyArea, selfIntersects, type Pt } from '../core/mine';
 import { cursor } from '../ui/cursor';
 import { handles } from '../ui/handles';
 import { snapTo } from '../core/digBlocks';
@@ -85,14 +87,14 @@ export class PlanView {
     state.on('project', () => { this.summaryCache.clear(); this.fitted = false; this.build(); });
     state.on('style', () => { this.summaryCache.clear(); this.draw(); this.drawBlocks(); if (state.mapLayers.some((l) => l.kind === 'points')) this.drawUserLayers(); });
     state.on('selection', () => this.draw());
-    state.on('target', () => { if (state.mapLayers.some((l) => l.kind === 'points')) this.drawUserLayers(); this.drawSection(); this.drawAreas(); this.drawPlanned(); });
+    state.on('target', () => { if (state.mapLayers.some((l) => l.kind === 'points')) this.drawUserLayers(); this.drawSection(); this.drawAreas(); this.drawPlanned(); this.drawMarks(); });
     state.on('focus', () => {
       const c = state.project?.collars.find((x) => x.holeId === state.selectedHole);
       if (c && this.map && this.mapEl.clientWidth) this.map.panTo(this.toLL(c.x, c.y), { animate: true });
     });
     state.on('section', () => this.drawSection());
-    state.on('layers', () => this.drawUserLayers());
-    state.on('model', () => this.drawBlocks());
+    state.on('layers', () => { this.drawUserLayers(); this.drawMarks(); });
+    state.on('model', () => { this.drawBlocks(); this.drawMarks(); });
     state.on('level', () => { this.drawBlocks(); this.drawAreas(); });
     state.on('mine', () => { this.drawAreas(); this.drawPlanned(); });
     state.on('tool', () => { this.drawAreas(); this.drawPlanned(); this.syncCursor(); });
@@ -138,6 +140,7 @@ export class PlanView {
       this.sectionLayer.addTo(this.map);
       this.handleLayer.addTo(this.map);
       this.heightLayer.addTo(this.map);
+      this.markLayer.addTo(this.map);
       this.map.on('mousemove', (e: L.LeafletMouseEvent) => {
         const [x, y] = this.toXY(e.latlng);
         cursor.set({ x, y, z: state.picked ? state.picked.lo : state.topoAt(x, y) }, 'map');
@@ -195,15 +198,44 @@ export class PlanView {
   }
 
   private drawSamples(l: PointsLayer) {
-    const colour = state.sampleColour(l), edge = cssVar('--c-collar-edge'), sel = state.isTarget('layer', l.id), radius = 4 * (l.size ?? 1), named = l.names && l.rows.length <= 2000;
-    for (const r of l.rows) {
+    const colour = state.sampleColour(l), edge = cssVar('--c-collar-edge'), sel = state.isTarget('layer', l.id) && !state.partsOf(l.id).length, radius = 4 * (l.size ?? 1), named = l.names && l.rows.length <= 2000;
+    for (const [row, r] of l.rows.entries()) {
       const m = L.circleMarker(this.toLL(r.x, r.y), { renderer: this.renderer, radius, color: sel ? cssVar('--c-hl') : edge, weight: sel ? 1.8 : 0.7, opacity: l.opacity, fillColor: colour(r) ?? PLAIN, fillOpacity: l.opacity });
       m.bindTooltip(() => `<b>${esc(r.name || l.name)}</b>${sampleRows(l, r).slice(0, 12).map(([k, v]) => `<br>${esc(k)}: ${esc(v)}`).join('')}`, { direction: 'top', offset: [0, -5] });
-      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'layer', id: l.id }, e.originalEvent.shiftKey); });
+      m.on('click', (e) => { if (this.isDrawing || this.poly) return; L.DomEvent.stop(e); state.pick({ kind: 'layer', id: l.id }, e.originalEvent.shiftKey, { id: l.id, row }); });
       m.addTo(this.userLayers);
       if (named && r.name) L.marker(this.toLL(r.x, r.y), { icon: L.divIcon({ className: 'hole-label', html: esc(r.name), iconSize: [0, 0], iconAnchor: [-6, 6] }), interactive: false, keyboard: false }).addTo(this.userLayers);
     }
     this.drawHeights();
+  }
+
+  private markLayer = L.layerGroup();
+  /** Marks over what is selected in CAD files, samples and block models. */
+  private drawMarks() {
+    this.markLayer.clearLayers();
+    if (!this.map) return;
+    const color = cssVar('--c-hl'), base = { pane: 'areas', color, interactive: false };
+    for (const t of state.targets) {
+      if (t.kind === 'model') {
+        const g = state.models.find((m) => m.id === t.id && m.visible)?.result?.grid, at = state.partsOf(t.id)[0]?.at;
+        if (!g || !at) continue;
+        const [u, v] = toGrid(g, at[0], at[1]), i = Math.floor((u - g.ox) / g.dx + 0.5), j = Math.floor((v - g.oy) / g.dy + 0.5);
+        L.polygon([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([a, b]) => { const [x, y] = fromGrid(g, g.ox + (i + a) * g.dx, g.oy + (j + b) * g.dy); return this.toLL(x, y); }), { ...base, weight: 3, fill: false }).addTo(this.markLayer);
+      }
+      const l = t.kind === 'layer' ? state.mapLayers.find((q) => q.id === t.id && q.visible) : undefined, parts = l ? state.partsOf(l.id) : [];
+      if (l?.kind === 'points') for (const p of parts) { const q = l.rows[p.row ?? -1]; if (q) L.circleMarker(this.toLL(q.x, q.y), { ...base, radius: 4 * (l.size ?? 1) + 4, weight: 3, fill: false }).addTo(this.markLayer); }
+      if (l?.kind !== 'lines') continue;
+      const items = itemsOfAll(l, parts).filter((k) => !l.hiddenGroups?.includes(l.group[k])), lines: L.LatLng[][] = [], faces: L.LatLng[][] = [];
+      if (items.length > 20000) continue; // the whole of a large file: its row in the list says it is selected
+      for (const k of items) {
+        const pts: Pt[] = [];
+        for (let i = l.starts[k]; i < l.starts[k + 1]; i++) pts.push([l.xyz[3 * i], l.xyz[3 * i + 1]]);
+        if (l.kinds[k] === 2) { if (pts.reduce((s, q, i) => { const n = pts[(i + 1) % pts.length]; return s + (q[0] - pts[0][0]) * (n[1] - pts[0][1]) - (n[0] - pts[0][0]) * (q[1] - pts[0][1]); }, 0) < 0) pts.reverse(); faces.push(pts.map(([x, y]) => this.toLL(x, y))); } // all the same way round, so that faces over each other do not cancel out
+        else lines.push([...pts, ...(l.kinds[k] === 1 ? [pts[0]] : [])].map(([x, y]) => this.toLL(x, y)));
+      }
+      if (faces.length && !(l.pit && lines.length)) L.polygon(faces.map((f) => [f]), { ...base, weight: 1, opacity: 0.6, fill: true, fillOpacity: 0.3, fillRule: 'nonzero' }).addTo(this.markLayer);
+      if (lines.length) L.polyline(lines, { ...base, weight: 4 }).addTo(this.markLayer);
+    }
   }
 
   private heightLayer = L.layerGroup();
@@ -226,11 +258,14 @@ export class PlanView {
     freeLabels(spots).forEach((ok, i) => { if (ok) L.marker(spots[i].at, { icon: L.divIcon({ className: 'height-label', html: spots[i].text, iconSize: [0, 0] }), interactive: false, keyboard: false }).addTo(this.heightLayer); });
   }
 
-  private drawLines(l: LinesLayer) {
-    const n = l.starts.length - 1;
+  /** Many faces would be all lines, and a design is read from its crests, toes and ramp. */
+  private facesShown(l: LinesLayer): boolean {
     let faces = 0;
-    for (let k = 0; k < n; k++) if (l.kinds[k] === 2) faces++;
-    const drawFaces = faces <= 6000 && !l.pit; // a design is read from its crests, toes and ramp
+    for (let k = 0; k < l.kinds.length; k++) if (l.kinds[k] === 2) faces++;
+    return faces > 0 && faces <= 6000 && !l.pit;
+  }
+  private drawLines(l: LinesLayer) {
+    const n = l.starts.length - 1, drawFaces = this.facesShown(l);
     const byGroup = new Map<number, L.LatLng[][]>();
     for (let k = 0; k < n; k++) {
       if ((l.kinds[k] === 2 && !drawFaces) || l.hiddenGroups?.includes(l.group[k])) continue;
@@ -242,7 +277,7 @@ export class PlanView {
       arr.push(pts);
     }
     for (const [g, lines] of byGroup) {
-      L.polyline(lines, { renderer: this.lineRenderer ?? undefined, color: l.groupColors[g], weight: drawFaces && faces ? 0.8 : 1.6, opacity: (drawFaces && faces ? 0.55 : 0.95) * l.opacity, interactive: false }).addTo(this.userLayers);
+      L.polyline(lines, { renderer: this.lineRenderer ?? undefined, color: l.groupColors[g], weight: drawFaces ? 0.8 : 1.6, opacity: (drawFaces ? 0.55 : 0.95) * l.opacity, interactive: false }).addTo(this.userLayers);
     }
   }
 
@@ -671,39 +706,74 @@ export class PlanView {
     if (state.showPlanned) for (const q of state.planned) if (boxTakes(b, [at(q.x, q.y)])) out.push({ kind: 'planned', id: q.id });
     for (const a of state.shownAreas) if (boxTakes(b, [...a.outline, a.outline[0]].map(([x, y]) => at(x, y)))) out.push({ kind: 'area', id: a.id });
     if (state.section && boxTakes(b, this.sectionEnds(state.section).map(([x, y]) => at(x, y)))) out.push({ kind: 'section' });
-    state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out);
+    state.setTargets(b.add ? [...state.targets, ...out.filter((t) => !state.isTarget(t.kind, 'id' in t ? t.id : undefined))] : out, b.add ? state.parts : []);
   }
 
   /** Set by the shell: a right-click that did not move. */
   onMenu: (s: Spot) => void = () => {};
   /** What is under the pointer, and where that is in the ground. The nearest thing within reach counts, small things before large ones. */
-  private spotAt(e: MouseEvent): Spot {
+  /** What is meant by a click here. `only`: leave out blocks and the ground, as with Shift. */
+  private spotAt(e: MouseEvent, only = false): Spot {
     const map = this.map!, r = this.mapEl.getBoundingClientRect(), px: Pt = [e.clientX - r.left, e.clientY - r.top], [x, y] = this.toXY(map.containerPointToLatLng(px)), z = state.mapRl ?? state.topoAt(x, y);
     const at = (a: number, b: number): Pt => { const q = map.latLngToContainerPoint(this.toLL(a, b)); return [q.x, q.y]; }, out: Spot = { x: e.clientX, y: e.clientY, hit: null, p: [x, y, z] };
     let near = 10;
-    const dot = (a: number, b: number, t: Target) => { const q = at(a, b), d = Math.hypot(q[0] - px[0], q[1] - px[1]); if (d < near) { near = d; out.hit = t; } };
-    const line = (pts: Pt[], t: Target, reach: number) => { if (offLine(px, pts.map(([a, b]) => at(a, b))) < Math.min(near, reach)) { near = offLine(px, pts.map(([a, b]) => at(a, b))); out.hit = t; } };
+    const dot = (a: number, b: number, t: Target, piece?: Piece) => { const q = at(a, b), d = Math.hypot(q[0] - px[0], q[1] - px[1]); if (d < near) { near = d; out.hit = t; out.piece = piece; } };
+    const line = (pts: Pt[], t: Target, reach: number, item?: number) => { const d = offLine(px, pts.map(([a, b]) => at(a, b))); if (d < Math.min(near, reach)) { near = d; out.hit = t; hitItem = item ?? -1; } };
+    let hitItem = -1;
     if (state.showPlanned) for (const q of state.planned) dot(q.x, q.y, { kind: 'planned', id: q.id });
     for (const c of state.shownCollars()) if (state.paths.has(c.holeId)) dot(c.x, c.y, { kind: 'hole', id: c.holeId });
     if (out.hit) return out;
-    for (const l of state.mapLayers) if (l.kind === 'points' && l.visible) for (const q of l.rows) dot(q.x, q.y, { kind: 'layer', id: l.id });
+    for (const l of state.mapLayers) if (l.kind === 'points' && l.visible) l.rows.forEach((q, row) => dot(q.x, q.y, { kind: 'layer', id: l.id }, { id: l.id, row }));
     if (out.hit) return out;
     near = 7;
     for (const c of state.shownCollars()) { const t = state.paths.get(c.holeId), n = t ? t.md.length - 1 : 0; if (t) line([[t.x[0], t.y[0]], [t.x[n >> 1], t.y[n >> 1]], [t.x[n], t.y[n]]], { kind: 'hole', id: c.holeId }, 5); }
     for (const a of state.shownAreas) line([...a.outline, a.outline[0]], { kind: 'area', id: a.id }, 7);
     if (state.section) line(this.sectionEnds(state.section), { kind: 'section' }, 7);
     if (out.hit) return out;
+    const cads = state.mapLayers.filter((l): l is LinesLayer => l.kind === 'lines' && l.visible);
     const w = this.window(), pad = w ? ((w[2] - w[0]) / Math.max(1, r.width)) * 8 : 0;
-    for (const l of state.mapLayers) if (l.kind === 'lines' && l.visible && x > l.bbox[0] - pad && x < l.bbox[3] + pad && y > l.bbox[1] - pad && y < l.bbox[4] + pad) for (let k = 0; k < l.starts.length - 1; k++) {
-      if (l.hiddenGroups?.includes(l.group[k])) continue;
-      for (let i = l.starts[k], n = l.starts[k + 1], last = l.kinds[k] ? n : n - 1; i < last; i++) {
-        const j = i + 1 < n ? i + 1 : l.starts[k], ax = l.xyz[3 * i], ay = l.xyz[3 * i + 1], bx = l.xyz[3 * j], by = l.xyz[3 * j + 1];
-        if (Math.max(ax, bx) < x - pad || Math.min(ax, bx) > x + pad || Math.max(ay, by) < y - pad || Math.min(ay, by) > y + pad) continue;
-        line([[ax, ay], [bx, by]], { kind: 'layer', id: l.id }, 5);
+    for (const l of cads) {
+      if (x < l.bbox[0] - pad || x > l.bbox[3] + pad || y < l.bbox[1] - pad || y > l.bbox[4] + pad) continue;
+      const faces = this.facesShown(l);
+      for (let k = 0; k < l.starts.length - 1; k++) {
+        if (l.hiddenGroups?.includes(l.group[k]) || (l.kinds[k] === 2 && !faces)) continue;
+        for (let i = l.starts[k], n = l.starts[k + 1], last = l.kinds[k] ? n : n - 1; i < last; i++) {
+          const j = i + 1 < n ? i + 1 : l.starts[k], ax = l.xyz[3 * i], ay = l.xyz[3 * i + 1], bx = l.xyz[3 * j], by = l.xyz[3 * j + 1];
+          if (Math.max(ax, bx) < x - pad || Math.min(ax, bx) > x + pad || Math.max(ay, by) < y - pad || Math.min(ay, by) > y + pad) continue;
+          if (l.kinds[k] !== 2) line([[ax, ay], [bx, by]], { kind: 'layer', id: l.id }, 6, k); // faces are found by what is inside them
+        }
       }
     }
-    if (out.hit) return out;
-    for (const m of [...state.shownModels].reverse()) { const colour = blockColour(drawn(m)); if (gradeAt(drawn(m), x, y, state.mapRl, (v) => colour(v) !== null) !== null) { out.hit = { kind: 'model', id: m.id }; break; } }
+    if (out.hit) { const l = cads.find((q) => out.hit!.kind === 'layer' && 'id' in out.hit! && q.id === out.hit!.id); if (l && hitItem >= 0) out.piece = pieceAt(l, hitItem); return out; }
+    // Inside something: dig blocks lie over the block model, everything else under it.
+    const inside = (dig: boolean) => [...state.shownAreas].reverse().find((a) => !!a.dig === dig && (!state.picked || !!areaRange(a, state.picked)) && pointInPoly(x, y, a.outline)), dug = inside(true);
+    if (dug) { out.hit = { kind: 'area', id: dug.id }; return out; }
+    if (!only) for (const m of [...state.shownModels].reverse()) {
+      const d = drawn(m), colour = blockColour(d), shown = (v: number) => colour(v) !== null, g = d.result!.grid;
+      if (gradeAt(d, x, y, state.mapRl, shown) === null) continue;
+      let top = state.mapRl;
+      for (let k = g.nz - 1; top === null && k >= 0; k--) if (gradeAt(d, x, y, g.oz + k * g.dz, shown) !== null) top = g.oz + k * g.dz;
+      out.hit = { kind: 'model', id: m.id }; out.piece = { id: m.id, at: [x, y, top ?? g.oz] };
+      return out;
+    }
+    const area = inside(false);
+    if (area) { out.hit = { kind: 'area', id: area.id }; return out; }
+    let high = -Infinity, small = Infinity;
+    for (const l of cads) { // the highest face here, or else the smallest polygon around this place
+      if (x < l.bbox[0] || x > l.bbox[3] || y < l.bbox[1] || y > l.bbox[4]) continue;
+      const faces = this.facesShown(l);
+      for (let k = 0; k < l.starts.length - 1; k++) {
+        if (!l.kinds[k] || (l.kinds[k] === 2 && !faces) || l.hiddenGroups?.includes(l.group[k])) continue;
+        const pts: Pt[] = [];
+        let top = -Infinity;
+        for (let i = l.starts[k]; i < l.starts[k + 1]; i++) { pts.push([l.xyz[3 * i], l.xyz[3 * i + 1]]); top = Math.max(top, l.xyz[3 * i + 2] || 0); }
+        if (!pointInPoly(x, y, pts)) continue;
+        if (l.kinds[k] === 2 ? top > high : high === -Infinity && polyArea(pts) < small) { if (l.kinds[k] === 2) high = top; else small = polyArea(pts); out.hit = { kind: 'layer', id: l.id }; out.piece = pieceAt(l, k); }
+      }
+    }
+    if (out.hit || only) return out;
+    const ground = [...state.mapLayers].reverse().find((l) => l.visible && (l.kind === 'image' ? x >= l.minX && x <= l.maxX && y >= l.minY && y <= l.maxY : l.kind === 'dem' && Number.isFinite(demSample(l, x, y))));
+    if (ground) { out.hit = { kind: 'layer', id: ground.id }; out.ground = true; }
     return out;
   }
   /** Start measuring at this place. */
@@ -876,7 +946,10 @@ export class PlanView {
       if (this.isDrawing) return;
       if (this.poly) { this.addCorner(e.latlng); return; }
       if (state.tool === 'plan' && this.onPlace) { const [x, y] = this.toXY(e.latlng); this.onPlace(Math.round(x * 100) / 100, Math.round(y * 100) / 100); }
-      else if ((state.target || state.selectedHole) && !e.originalEvent.shiftKey) state.setTargets([]);
+      else {
+        const s = this.spotAt(e.originalEvent, e.originalEvent.shiftKey), t = s.hit, again = s.ground && t?.kind === 'layer' && state.isTarget('layer', t.id);
+        if (t && !again) state.pick(t, e.originalEvent.shiftKey, s.piece); else if ((state.target || state.selectedHole) && !e.originalEvent.shiftKey) state.setTargets([]);
+      }
     });
     map.on('dblclick', () => { if (this.poly && this.poly.pts.length >= (this.poly.path ? 2 : 3)) this.finishOutline(false); });
     map.on('mousemove', (e: L.LeafletMouseEvent) => {

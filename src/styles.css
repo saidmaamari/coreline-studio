@@ -668,6 +668,8 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 .menu-item small { color: var(--text-3); font-size: 12px; }
 .menu-title { padding: 5px 10px 6px; margin-bottom: 4px; border-bottom: 1px solid var(--line); font-weight: 650; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu.at-point { min-width: 190px; } .menu.at-point .menu-item { padding: 5px 10px; }
+.menu:not(.ticks) { max-height: calc(100vh - 16px); overflow-y: auto; }
+.menu-line { height: 1px; margin: 4px 6px; background: var(--line); }
 .menu-tick { width: 14px; color: var(--text); font-weight: 700; }
 
 /* ---------- Top: headings and tools ---------- */
@@ -1201,3 +1203,15 @@ svg.chart .col-on { fill: var(--on-soft); } svg.chart .box { cursor: pointer; } 
 .pick-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; }
 .pick-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-btn, .topbar > .icon-btn { flex: none; }
+
+/* Properties of what was clicked, and the attribute table */
+.feature-name { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.feature h4 { margin: 4px 0 4px; font-size: 12px; font-weight: 650; }
+.feature .btn-row .btn.small { display: inline-flex; align-items: center; gap: 5px; }
+.feature table.kv td { vertical-align: top; } .feature table.kv td:first-child { padding-right: 12px; color: var(--text-2); overflow-wrap: anywhere; } .feature table.kv td:last-child { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; user-select: text; }
+.feature .swatch { margin-right: 6px; vertical-align: -1px; }
+.feature table.box-xyz { width: 100%; border-collapse: collapse; font-size: 12px; } .feature table.box-xyz tbody tr { border-bottom: 1px solid var(--line); } .feature table.box-xyz td { padding: 5px 0 5px 6px; }
+.feature table.box-xyz th { padding: 3px 0; font-weight: 500; font-size: 11px; color: var(--text-3); text-align: right; } .feature table.box-xyz td { text-align: right; font-weight: 550; font-variant-numeric: tabular-nums; } .feature table.box-xyz td:first-child { text-align: left; padding-left: 0; font-weight: 650; }
+.attr { display: flex; flex-direction: column; gap: 10px; } .attr-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .attr-top input { width: 240px; max-width: 100%; }
+.attr-table { overflow: auto; max-height: 56vh; border: 1px solid var(--line); border-radius: var(--r-s); } .attr-table td { font-variant-numeric: tabular-nums; } .attr-table tr:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+.attr-table .sort { border: none; background: none; font: inherit; color: inherit; padding: 0; cursor: pointer; } .attr-table .sort:hover { text-decoration: underline; }

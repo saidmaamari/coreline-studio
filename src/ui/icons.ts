@@ -116,6 +116,7 @@ const P = {
   deselect: '<path class="s" stroke-dasharray="3 2.500" d="M3 3h26v26H3z"/><path class="s bold" d="M11 11l10 10M21 11L11 21"/>',
   move: `<path class="gb o" d="M12 12h8v8h-8z"/>${arrow(16, 6.5, 0)}${arrow(25.5, 16, 90)}${arrow(16, 25.5, 180)}${arrow(6.5, 16, -90)}`,
   measure: '<path class="s x" d="M6 25L26 7"/><g class="ga o"><circle cx="6" cy="25" r="3.600"/><circle cx="26" cy="7" r="3.600"/></g><path class="s thin" d="M10.500 17.500l3 3.300M14.500 14l3 3.300M18.500 10.400l3 3.300"/>',
+  properties: '<path class="f1 o" d="M4 3h24v26H4z"/><path class="gb" d="M4 3h24v5.500H4z"/><path class="s thin" d="M8 13h6M18 13h6M8 17.500h6M18 17.500h6M8 22h6M18 22h6"/><path class="o" d="M4 3h24v26H4z"/>',
   query: `${box(12, 29, 11, 11, 9, 'f1 o', 'f3 o', 'f4 o')}<path class="f6 h" d="M20 2.500h9.500v15H20z"/><path class="ga o" d="M19 1.500h11v16H19z"/><path class="s thin" d="M21.500 5h6M21.500 8.200h6M21.500 11.400h6M21.500 14.600h4"/>`,
   // Showing
   hide: '<path class="ga o" d="M2.500 16c4-6.500 8.500-9 13.500-9s9.500 2.500 13.500 9c-4 6.500-8.500 9-13.500 9S6.500 22.500 2.500 16z"/><circle class="f5 o" cx="16" cy="16" r="5.200"/><path class="s bold" d="M6 27L26 5"/>',
