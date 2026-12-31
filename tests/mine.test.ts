@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { benchesFor, clipArea, densityPerClass, flitchFloor, labelPoint, nextNumber, patternPoints, plannedToe, pointInPoly, polyArea, selfIntersects, volumeByClass, type Pt } from '../src/core/mine';
+import { benchesFor, clipArea, densityPerClass, flitchFloor, labelPoint, namesFrom, nextNumber, patternPoints, plannedToe, pointInPoly, polyArea, selfIntersects, volumeByClass, type Pt } from '../src/core/mine';
 import { autoBlockMap, looksLikeBlockModel, openBlockCsv, readBlocks } from '../src/io/blockModel';
 import { jpegPdf, plannedCsv } from '../src/io/mineExport';
 import type { GridDef } from '../src/model/engine';
@@ -75,6 +75,13 @@ describe('geometry', () => {
     expect(patternPoints(sq(0, 0, 29, 19), 10, 10)).toHaveLength(6);
     expect(patternPoints(sq(0, 0, 60, 60), 10, 10, 30).every(([x, y]) => pointInPoly(x, y, sq(0, 0, 60, 60)))).toBe(true);
     expect(nextNumber('GC-', ['GC-0007', 'RC-0100', 'GC-0003'])).toBe(8);
+  });
+  it('counts on from a full hole name', () => {
+    expect(namesFrom('RK-07A9', 3, [])).toEqual(['RK-07A9', 'RK-07A10', 'RK-07A11']);
+    expect(namesFrom('GC0099', 3, ['GC0100'])).toEqual(['GC0099', 'GC0101', 'GC0102']);
+    expect(namesFrom('Twin', 2, [])).toEqual(['Twin', 'Twin-2']);
+    expect(namesFrom('Twin', 1, ['Twin', 'Twin-2'])).toEqual(['Twin-3']);
+    expect(namesFrom('125', 2, ['125'])).toEqual(['126', '127']);
   });
   it('projects a planned hole', () => {
     const t = plannedToe({ id: 'a', name: 'a', x: 0, y: 0, z: 100, depth: 10, azimuth: 90, dip: -60, type: 'RC', color: '#fff' });

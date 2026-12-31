@@ -265,6 +265,14 @@ export function nextNumber(prefix: string, names: Iterable<string>): number {
 }
 export const holeName = (prefix: string, n: number): string => `${prefix}${String(n).padStart(4, '0')}`;
 
+/** `count` free names from `first` on: it counts on from the number at its end (RK-07A9, RK-07A10) or adds one (Twin, Twin-2), and skips names in use. */
+export function namesFrom(first: string, count: number, names: Iterable<string>): string[] {
+  const used = new Set(names), m = /^(.*?)(\d{1,15})$/.exec(first), out: string[] = [];
+  const at = (i: number) => m ? `${m[1]}${String(Number(m[2]) + i).padStart(m[2].length, '0')}` : i ? `${first}-${i + 1}` : first;
+  for (let i = 0; out.length < count; i++) if (!used.has(at(i))) out.push(at(i));
+  return out;
+}
+
 /** Toe of a straight planned hole (dip negative = down). */
 export function plannedToe(p: PlannedHole): [number, number, number] {
   const d = (p.dip * Math.PI) / 180, a = (p.azimuth * Math.PI) / 180, h = p.depth * Math.cos(d);
