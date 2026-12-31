@@ -297,7 +297,7 @@ const ribbon = new Ribbon([
       { id: 'plan', label: 'Place holes', what: 'Click the map to plan new holes, and drag them to move.', icon: 'drill', run: toggleTool('plan'), on: toolLit('plan') },
       { id: 'fill', label: 'Fill area', what: 'Draw an outline and fill it with an evenly spaced pattern.', icon: 'pattern', run: () => { setTool('plan'); host.setPlacing(false); void fillArea(host); } },
       { id: 'forecast', label: 'Forecast', also: 'expected planned holes target depth grade rock', what: 'The rock, grade and depth of the target that each planned hole should meet, read from a block model.', icon: 'forecast', run: toggleTool('forecast'), on: toolLit('forecast'), off: () => (!state.planned.length ? 'Place some holes first.' : state.builtModels().length ? null : 'Open or build a block model first.') },
-      { id: 'csv', label: 'Holes CSV', what: 'Collar and survey files of the planned holes, for the rig or your database.', icon: 'csv', run: exportPlanned, off: () => (state.drillPlan.length ? null : 'Place some holes first.') },
+      { id: 'csv', label: 'Export holes', also: 'deswik dxf csv collar survey azimuth dip depth planned', what: 'Planned holes with depth, azimuth and dip for Deswik: in 3D, as a 2D plan, or as collar and survey tables.', icon: 'csv', run: exportPlanned, off: () => (state.drillPlan.length ? null : 'Place some holes first.') },
     ] },
   ] },
   { id: 'modelling', label: 'Modelling', groups: [

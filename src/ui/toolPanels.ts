@@ -1,14 +1,14 @@
 // The Place holes tool.
 import { holeName, namesFrom, nextNumber, patternPoints, type Pt } from '../core/mine';
 import type { PlannedHole } from '../core/types';
-import { plannedCsv } from '../io/mineExport';
 import { projectDem } from '../core/layers';
 import { openMove } from './edit';
+import { openHoleExport } from './holeExport';
 import { removeTargets } from './remove';
 import { keepUndo } from './undo';
 import { state } from '../state';
 import { newId } from '../store/db';
-import { download, field, fmt, h, numInput, select, toast } from './dom';
+import { field, fmt, h, numInput, select, toast } from './dom';
 
 export interface ToolHost { /** `snap`: corners take hold of the outlines in `under`. */ drawOutline(under?: Pt[][], snap?: boolean): Promise<Pt[] | null>; setPlacing(on: boolean): void; placing(): boolean }
 
@@ -17,7 +17,7 @@ const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h
 /** Where new holes start: the top of the picked level, the ground, or a level the user typed. */
 type LevelKind = 'bench' | 'topo' | 'set';
 /** `first`: the full name the user typed for the next hole; without one, names follow the project's prefix. */
-const plan = { prefix: 'PH-', first: '', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as LevelKind, z: null as number | null, dx: 10, dy: 10, turn: 0, dipDown: 'negative' as 'negative' | 'positive' };
+const plan = { prefix: 'PH-', first: '', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as LevelKind, z: null as number | null, dx: 10, dy: 10, turn: 0 };
 const names = () => [...state.planned.map((p) => p.name), ...(state.project?.collars.map((c) => c.holeId) ?? [])];
 const nextNames = (count: number) => { const used = names(); return namesFrom(plan.first || holeName(plan.prefix, nextNumber(plan.prefix, used)), count, used); };
 
@@ -62,12 +62,7 @@ export async function fillArea(host: ToolHost) {
   toast(`${pts.length} holes added, ${plan.dx} × ${plan.dy} m`, 'ok');
 }
 
-export function exportPlanned() {
-  if (!state.drillPlan.length) { toast('No planned holes yet', 'info'); return; }
-  const f = plannedCsv(state.drillPlan, plan.dipDown);
-  download('planned_collar.csv', f.collar);
-  setTimeout(() => download('planned_survey.csv', f.survey), 300);
-}
+export const exportPlanned = () => openHoleExport(state.drillPlan);
 
 type Editable = 'z' | 'depth' | 'dip' | 'azimuth' | 'type' | 'color';
 const TYPES = ['RC', 'Blast hole', 'Diamond'].map((t) => ({ value: t, label: t }));
@@ -179,8 +174,7 @@ export function planPanel(host: ToolHost): HTMLElement {
       h('button', { class: 'btn', onclick: () => void fillArea(host) }, 'Draw the area to fill'),
     ),
     h('div', { class: 'facts' }, h('span', null, 'Holes planned'), h('b', null, String(list.length)), h('span', null, 'Total metres'), h('b', null, `${fmt(total, 1)} m`)),
-    field('Dip in the exported files', select([{ value: 'negative', label: 'Down is negative (-90)' }, { value: 'positive', label: 'Down is positive (90)' }], plan.dipDown, (x) => { plan.dipDown = x as 'negative' | 'positive'; })),
-    h('button', { class: 'btn primary', disabled: !list.length, onclick: exportPlanned }, 'Export collar and survey CSV'),
+    h('button', { class: 'btn primary', disabled: !list.length, onclick: exportPlanned }, 'Export holes'),
     list.length ? h('button', { class: 'btn link', onclick: () => removeTargets(list.map((q) => ({ kind: 'planned', id: q.id }))) }, 'Remove all planned holes') : null,
   );
 }
