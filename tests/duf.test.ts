@@ -23,11 +23,11 @@ function frame(raw: Uint8Array): Uint8Array {
   for (let i = 0; i < raw.length; i += 65536) { const c = raw.subarray(i, i + 65536), h = new Uint8Array(8 + c.length); h.set([1, ...le(c.length + 4, 3), 0, 0, 0, 0]); h.set(c, 8); parts.push(h); }
   return Uint8Array.from([...out, ...parts.flatMap((q) => Array.from(q))]);
 }
-function duf(layers: string[], items: { kind: number; layer: number; bytes: number[] }[]): Uint8Array {
+function duf(layers: string[], items: { kind: number; layer: number; bytes: number[]; west?: number }[]): Uint8Array {
   const body: number[] = [], idx: number[] = [], push = (b: number[], to = body) => { for (const x of b) to.push(x); };
   layers.forEach((n, i) => push([0x12, ...le(0), ...le(0x529), 0x15, ...le(0x594), ...str(n), 0x19, ...le(0x535), ...guid(i + 1), 0x0f, ...le(0x536), ...le(0x2ff), 2], idx));
   push([0x12, ...le(0), ...le(0x57c), 2]);
-  for (const q of items) { const a = body.length; push(q.bytes); push([0x12, ...le(0), ...le(0x529), 0x10, ...le(0x52a), ...le(a, 8), 0x10, ...le(0x540), ...le(body.length, 8), 0x0f, ...le(0x536), ...le(q.kind), 0x19, ...le(0x537), ...guid(q.layer + 1), 2], idx); }
+  for (const q of items) { const a = body.length; push(q.bytes); push([0x12, ...le(0), ...le(0x529), 0x10, ...le(0x52a), ...le(a, 8), 0x10, ...le(0x540), ...le(body.length, 8), ...(q.west === undefined ? [] : [0x0c, ...le(0x52c), ...f64([q.west])]), 0x0f, ...le(0x536), ...le(q.kind), 0x19, ...le(0x537), ...guid(q.layer + 1), 2], idx); }
   const at = body.length;
   push(idx); push(le(at, 8)); push(le(0, 92));
   return frame(Uint8Array.from(body));
@@ -53,6 +53,20 @@ describe('Deswik .duf files', () => {
   it('reads faces that have their own colour, hidden edges, and layers missing from the list', () => {
     const p = [0, 0, 0, 4, 0, 0, 4, 4, 1, 0, 4, 1], [l] = readDuf(duf(['A'], [{ kind: 0xce, layer: 7, bytes: mesh(p, [1, 2, 3, 1, 5, 1, -3, 4, 1, 0]) }]), 'pit.duf', ['#111111']) as LinesLayer[];
     expect([[...l.kinds], l.groupNames, l.bbox]).toEqual([[2, 2], ['No layer'], [0, 0, 0, 4, 4, 1]]);
+  });
+  it('reads the other kind of polyline, with arcs', () => {
+    const ring = (kind: number, arcs: number, p: number[], n: number) => obj(kind, [0x0e, ...le(0xf4), ...le(1), 0x06, ...le(0xf9), ...le(n), 0x1c, arcs, ...f64(p)]);
+    const read = (b: number[]) => (readDuf(duf(['A'], [{ kind: 0x47, layer: 0, bytes: b }]), 'a.duf', ['#111111']) as LinesLayer[])[0];
+    const plain = read(ring(0x47, 0, [0, 0, 5, 2, 0, 5, 2, 2, 6], 3)), round = read(ring(0x47, 1, [0, 0, 5, 1, 2, 0, 5, 1], 2)); // two half circles
+    expect([[...plain.kinds], [...plain.xyz]]).toEqual([[1], [0, 0, 5, 2, 0, 5, 2, 2, 6]]);
+    expect(round.bbox.map((v) => Math.round(v * 1000) / 1000)).toEqual([0, -1, 5, 2, 1, 5]);
+  });
+  it('puts lines drawn on a turned plane where Deswik has them', () => {
+    const b = obj(0x47, [...vec(0x127, [0, 0, -1]), 0x06, ...le(0xf9), ...le(2), 0x1c, 0, ...f64([-9, 1, -5, -4, 2, -5])]);
+    const read = (west: number) => (readDuf(duf(['A'], [{ kind: 0x47, layer: 0, bytes: b, west }]), 'a.duf', ['#111111']) as LinesLayer[])[0];
+    expect([...read(4).xyz]).toEqual([9, 1, 5, 4, 2, 5]);
+    expect([...read(-9).xyz]).toEqual([-9, 1, -5, -4, 2, -5]);
+    expect(() => read(700)).toThrow(/type 71/);
   });
   it('turns a large surface into an elevation grid with the same heights', () => {
     const n = 190, h = (x: number, y: number) => 500 + 0.3 * x - 0.2 * y, p: number[] = [], runs: number[] = [];
