@@ -48,6 +48,7 @@ export function openViewMenu(at: Spot, host: ViewMenuHost) {
   if (list.length) items.push({ label: 'Zoom to it', icon: 'fitSel', run: () => host.zoom(false) });
   if (p) items.push({ label: 'Measure from here', icon: 'measure', run: () => host.measure(p) });
   if (p && state.extent()) items.push({ label: host.across() ? 'Section across here' : 'Section here', icon: 'section', run: () => { sectionHere(p, host.across()); host.section(); } });
+  if (p && Number.isFinite(p[2])) { const z = Math.round(p[2] * 10) / 10; items.push({ label: 'Working plane here', hint: `${z} m`, icon: 'level', run: () => state.setWorkZ(z) }); }
   if (one?.kind === 'hole') items.push({ label: 'Hole log', icon: 'log', run: host.log });
   const row = one && rowOf(one);
   if (one?.kind === 'planned') items.push({ label: 'Properties', icon: 'settings', run: host.planned });

@@ -14,19 +14,22 @@ export interface ToolHost { /** `snap`: corners take hold of the outlines in `un
 
 const head = (title: string, text: string) => h('div', { class: 'tool-head' }, h('h2', null, title), h('p', null, text));
 
-/** Where new holes start: the top of the picked level, the ground, or a level the user typed. */
-type LevelKind = 'bench' | 'topo' | 'set';
+/** Where new holes start: the working plane, the top of the picked level, the ground, or a level the user typed. */
+type LevelKind = 'plane' | 'bench' | 'topo' | 'set';
 /** `first`: the full name the user typed for the next hole; without one, names follow the project's prefix. */
-const plan = { prefix: 'PH-', first: '', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'bench' as LevelKind, z: null as number | null, dx: 10, dy: 10, turn: 0 };
+const plan = { prefix: 'PH-', first: '', depth: 10, dip: -90, azimuth: 0, type: 'RC', color: '#f5c542', level: 'plane' as LevelKind, z: null as number | null, dx: 10, dy: 10, turn: 0 };
 const names = () => [...state.planned.map((p) => p.name), ...(state.project?.collars.map((c) => c.holeId) ?? [])];
 const nextNames = (count: number) => { const used = names(); return namesFrom(plan.first || holeName(plan.prefix, nextNumber(plan.prefix, used)), count, used); };
 
-/** The choice in force: without a picked level, "top of it" means the ground. */
-const levelKind = (): LevelKind => (plan.level === 'set' && plan.z !== null ? 'set' : plan.level === 'bench' && state.picked ? 'bench' : 'topo');
+/** The choice in force: without a working plane it is the top of the picked level, and without that the ground. */
+const levelKind = (): LevelKind => (plan.level === 'set' && plan.z !== null ? 'set' : plan.level === 'plane' && state.workZ !== null ? 'plane' : (plan.level === 'plane' || plan.level === 'bench') && state.picked ? 'bench' : 'topo');
+const levelOf = (k: LevelKind): number | null => (k === 'set' ? plan.z : k === 'plane' ? state.workZ : k === 'bench' ? state.picked!.hi : null);
+// Setting the working plane is the latest word on where things go.
+state.on('plane', () => { if (state.workZ !== null) plan.level = 'plane'; });
 const middleGround = () => { const e = state.extent(); return e ? state.topoAt((e.minX + e.maxX) / 2, (e.minY + e.maxY) / 2) : 0; };
 
 function newHole(x: number, y: number, name: string): PlannedHole {
-  const k = levelKind(), z = k === 'set' ? plan.z! : k === 'bench' ? state.picked!.hi : state.topoAt(x, y);
+  const z = levelOf(levelKind()) ?? state.topoAt(x, y);
   return { id: newId(), name, x, y, z: Math.round(z * 100) / 100, depth: plan.depth, azimuth: plan.azimuth, dip: plan.dip, type: plan.type, color: plan.color };
 }
 
@@ -43,7 +46,7 @@ export function placeHole(x: number, y: number) {
 /** Take the project's own defaults for the next planned hole. */
 export function planDefaults() {
   const s = state.project?.settings;
-  plan.prefix = s?.holePrefix ?? 'PH-'; plan.first = ''; plan.level = 'bench'; plan.z = null; plan.depth = s?.holeDepth ?? 10; plan.type = s?.holeType ?? 'RC';
+  plan.prefix = s?.holePrefix ?? 'PH-'; plan.first = ''; plan.level = 'plane'; plan.z = null; plan.depth = s?.holeDepth ?? 10; plan.type = s?.holeType ?? 'RC';
 }
 
 export async function fillArea(host: ToolHost) {
@@ -126,15 +129,15 @@ function nextCard(): HTMLElement {
   color.addEventListener('change', () => { plan.color = color.value; });
   // The level is always on show: a number, or the word Ground while each hole takes the height where it is clicked.
   const level = h('input', { type: 'number', step: 'any', placeholder: 'Ground' }), says = h('div', { class: 'hint', role: 'status' });
-  const from = select([{ value: 'topo', label: 'On the ground' }, ...(state.picked ? [{ value: 'bench', label: 'Top of the picked level' }] : []), { value: 'set', label: 'At a level I type' }], levelKind(), (x) => {
-    if (x === 'set') plan.z ??= state.picked?.hi ?? Math.round(middleGround());
+  const from = select([{ value: 'topo', label: 'On the ground' }, ...(state.workZ !== null ? [{ value: 'plane', label: 'Working plane' }] : []), ...(state.picked ? [{ value: 'bench', label: 'Top of the picked level' }] : []), { value: 'set', label: 'At a level I type' }], levelKind(), (x) => {
+    if (x === 'set') plan.z ??= state.workZ ?? state.picked?.hi ?? Math.round(middleGround());
     plan.level = x as LevelKind; show();
     if (x === 'set') { level.focus(); level.select(); }
   });
   const show = () => {
     const k = levelKind(), g = groundFrom();
     from.value = k;
-    level.value = k === 'topo' ? '' : String(k === 'set' ? plan.z : state.picked!.hi);
+    level.value = k === 'topo' ? '' : String(levelOf(k));
     says.textContent = k === 'topo' ? (g ? `Each hole starts at the ground height where you click, read from ${g}.` : 'Nothing here tells the ground height yet, so holes would start at 0 m. Type a level instead.') : `Every hole you place starts at ${fmt(Number(level.value), 1)} m.`;
   };
   const typed = () => { const v = parseFloat(level.value); if (Number.isFinite(v)) { plan.level = 'set'; plan.z = v; return true; } return false; };

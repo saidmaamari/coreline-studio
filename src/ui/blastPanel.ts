@@ -52,7 +52,7 @@ function update(b: Blast, c: Partial<Blast>, again: () => void, now = true) {
 function create(host: DesignHost, outline: Pt[], z: number | null) {
   const p = state.project;
   if (!p) return;
-  const H = state.benching.height, low = Math.min(...outline.map(([x, y]) => state.topoAt(x, y))), at = state.picked ?? (z !== null ? { lo: z, hi: z + H } : (() => { const lo = Math.floor((low - state.benching.base) / H - 1 + 1e-6) * H + state.benching.base; return { lo, hi: lo + H }; })());
+  const H = state.benching.height, low = Math.min(...outline.map(([x, y]) => state.topoAt(x, y))), at = z === null && state.workZ !== null ? { lo: state.workZ, hi: state.workZ + H } : state.picked ?? (z !== null ? { lo: z, hi: z + H } : (() => { const lo = Math.floor((low - state.benching.base) / H - 1 + 1e-6) * H + state.benching.base; return { lo, hi: lo + H }; })());
   let n = 1;
   while (blasts().some((b) => b.name === `B${n}`)) n++;
   const b: Blast = { ...next, id: newId(), name: `B${n}`, outline, lo: at.lo, hi: at.hi, rows: longSide(outline), color: COLOURS[(n - 1) % COLOURS.length] };
@@ -84,7 +84,7 @@ export function blastPanel(host: DesignHost): HTMLElement {
     el.append(h('button', { class: 'btn primary', onclick: async () => { const p = state.project, o = await host.drawOutline(); if (o && state.project === p && state.tool === 'blast') create(host, o, null); } }, 'Draw the ground to blast'));
     const lines = closedLines();
     if (lines.length) { const m = h('button', { class: 'btn', onclick: () => menu(m, lines.slice(0, 30).map((q) => ({ label: q.name, hint: q.size, run: () => { if (selfIntersects(q.outline)) { toast('This line crosses itself.', 'error'); return; } host.map(); create(host, q.outline, q.z); } }))) }, 'Use a closed line'); el.append(m); }
-    el.append(h('div', { class: 'hint' }, state.picked ? `It goes on the level in the bar below, ${r2(state.picked.lo)} to ${r2(state.picked.hi)} m.` : 'To choose the bench first, pick it in the bar below.'));
+    el.append(h('div', { class: 'hint' }, state.workZ !== null ? `Ground you draw goes on the working plane, ${r2(state.workZ)} to ${r2(state.workZ + state.benching.height)} m.` : state.picked ? `It goes on the level in the bar below, ${r2(state.picked.lo)} to ${r2(state.picked.hi)} m.` : 'To choose the bench first, pick it in the bar below.'));
   }
   const more = (label: string, get: number, k: 'burden' | 'spacing' | 'sub' | 'stemming', what: string, least = 0) => num(label, get, (v) => { if (v >= least) change({ [k]: v }); else toast(`${what} must be at least ${least} m.`, 'error'); }, '0');
   el.append(h('div', { class: 'form-card' }, h('div', { class: 'card-title' }, 'Holes'),

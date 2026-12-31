@@ -1,6 +1,6 @@
 // Top and bottom of an area. The outline gives X and Y; this gives Z.
 import { levelText, r2, int } from '../measure';
-import { bbox, benchesFor, hasDepth, labelPoint, polyArea, type Pt, type Range } from '../core/mine';
+import { bbox, benchesFor, flitchHeight, hasDepth, labelPoint, polyArea, type Pt, type Range } from '../core/mine';
 import type { Area } from '../core/types';
 import { state } from '../state';
 import { field, h, modal, numInput, select } from './dom';
@@ -13,10 +13,11 @@ function groundOf(o: Pt[]): number {
   for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) pts.push([x0 + ((x1 - x0) * i) / 8, y0 + ((y1 - y0) * j) / 8]);
   return Math.max(...pts.map(([x, y]) => state.topoAt(x, y)));
 }
-/** Ready-made answers: the level in the bar, everything, or any bench. */
+/** Ready-made answers: one flitch up from the working plane, the level in the bar, everything, or any bench. */
 function presets(o: Pt[]): { key: string; label: string; z: Range }[] {
-  const full = state.fullRange(), top = Math.ceil(Math.min(Math.max(groundOf(o), full.lo + 1), Math.max(full.hi, groundOf(o)))), p = state.picked;
+  const full = state.fullRange(), top = Math.ceil(Math.min(Math.max(groundOf(o), full.lo + 1), Math.max(full.hi, groundOf(o)))), p = state.picked, w = state.workZ, up = w === null ? 0 : w + flitchHeight(state.benching);
   return [
+    ...(w !== null ? [{ key: 'plane', label: `From the working plane, ${levelText(w, up, true)}`, z: { lo: w, hi: up } }] : []),
     ...(p ? [{ key: 'now', label: `Level in the bar, ${levelText(p.lo, p.hi, true)}`, z: { ...p } }] : []),
     { key: 'all', label: `Ground to the lowest block, ${levelText(full.lo, top, true)}`, z: { lo: full.lo, hi: top } },
     ...benchesFor(state.benching, full.lo, full.hi).map((b) => ({ key: `b${b.lo}`, label: `Bench ${r2(b.lo)}, ${levelText(b.lo, b.hi, true)}`, z: { lo: b.lo, hi: b.hi } })),

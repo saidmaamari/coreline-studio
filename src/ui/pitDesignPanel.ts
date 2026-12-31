@@ -68,7 +68,7 @@ async function inform(l: LinesLayer & { pit: PitPlan }, again: () => void) {
 
 async function create(host: DesignHost, outline: Pt[], z: number | null) {
   const n = next ?? fresh(), p = state.project, low = Math.min(...outline.map(([x, y]) => state.topoAt(x, y)));
-  const step = n.bench, base = state.benching.base, floor = z ?? (state.picked ? state.picked.lo : n.ground === null ? 0 : Math.floor((low - 3 * step - base) / step + 1e-6) * step + base);
+  const step = n.bench, base = state.benching.base, floor = z ?? state.workZ ?? (state.picked ? state.picked.lo : n.ground === null ? 0 : Math.floor((low - 3 * step - base) / step + 1e-6) * step + base);
   const plan: PitPlan = { ...n, outline, floor: Math.round(floor * 100) / 100, top: n.top ?? Math.round((floor + 3 * step) * 100) / 100, ramp: n.ramp && { ...n.ramp, start: besideCorner(outline) } };
   try {
     const b = await buildPit(plan);

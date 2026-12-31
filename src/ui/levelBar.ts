@@ -1,4 +1,4 @@
-// Bottom bar: where the pointer is, which bench and flitch you are on, and how the view is cut.
+// Bottom bar: where the pointer is, which bench and flitch you are on, how the view is cut, and the height you draw at.
 import { benchesFor, classOf, flitchFloor, flitchHeight } from '../core/mine';
 import { crsName } from '../core/crs';
 import { r2 } from '../measure';
@@ -44,12 +44,13 @@ export class LevelBar {
       this.under(p);
     });
     state.on('target', () => { this.chosen.textContent = state.targets.length > 1 ? `Selected: ${describe(state.targets)}` : ''; });
-    for (const e of ['project', 'model', 'level'] as const) state.on(e, () => this.render());
+    for (const e of ['project', 'model', 'level', 'plane'] as const) state.on(e, () => this.render());
     document.addEventListener('keydown', (e) => {
       if ((e.key !== 'PageUp' && e.key !== 'PageDown') || !state.project || document.querySelector('.modal-wrap') || (e.target as HTMLElement).closest?.('input, select, textarea')) return;
       if (this.host.classList.contains('hidden')) return;
       e.preventDefault();
-      this.move(e.key === 'PageUp' ? 1 : -1);
+      const dir = e.key === 'PageUp' ? 1 : -1;
+      if (e.shiftKey) this.movePlane(dir); else this.move(dir);
     });
   }
 
@@ -85,6 +86,26 @@ export class LevelBar {
     state.setSlice(lo, hi);
   }
 
+  /** Metres of one step, for the level and for the working plane. */
+  private get stride(): number { const p = state.picked; return this.step ?? (p ? p.hi - p.lo : flitchHeight(state.benching)); }
+  /** The first press switches the working plane on, at the level being looked at. */
+  movePlane(dir: 1 | -1) { state.setWorkZ(state.workZ === null ? state.firstWorkZ() : state.workZ + dir * this.stride); }
+
+  private plane(): HTMLElement {
+    const z = state.workZ, box = h('input', { type: 'number', step: 'any', value: z === null ? '' : String(z), placeholder: 'Off', 'aria-label': 'Working plane Z, metres' });
+    box.addEventListener('change', () => { const v = parseFloat(box.value); state.setWorkZ(Number.isFinite(v) ? v : null); });
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      const v = parseFloat(box.value), dir = e.key === 'ArrowUp' ? 1 : -1;
+      if (Number.isFinite(v)) state.setWorkZ(v + dir * this.stride); else this.movePlane(dir);
+    });
+    const arrow = (dir: 1 | -1) => tip(h('button', { class: 'lv-btn', 'aria-label': `Working plane ${dir > 0 ? 'up' : 'down'}`, onclick: () => this.movePlane(dir) }, icon(dir > 0 ? 'up' : 'down', 18)), `Working plane ${dir > 0 ? 'up' : 'down'}`, `Move it ${dir > 0 ? 'up' : 'down'} by ${r2(this.stride)} m. Shortcut: Shift + Page ${dir > 0 ? 'Up' : 'Down'}.`, 'above');
+    return h('div', { class: `lv-group lv-plane ${z === null ? '' : 'on'}` },
+      tip(h('label', { class: 'lv-num' }, h('span', { class: 'lv-name' }, h('span', { class: 'lv-long' }, 'Working plane '), 'Z'), box, 'm'), 'Working plane Z', 'The height that lines you draw and holes you place go in at. It does not change what is shown. Empty means off.', 'above'),
+      arrow(-1), arrow(1));
+  }
+
   /** Is this level a whole bench or one of its flitches, so its name already says where it is? */
   private isNamed(s: { lo: number; hi: number }): boolean {
     const b = state.benching, f = flitchHeight(b), on = (v: number, step: number) => Math.abs((v - b.base) / step - Math.round((v - b.base) / step)) < 1e-6;
@@ -97,7 +118,7 @@ export class LevelBar {
   private draw() {
     const p = state.project;
     if (!p) { this.host.replaceChildren(); this.right.replaceChildren(); return; }
-    const b = state.benching, s = state.picked, f = flitchHeight(b), full = state.fullRange();
+    const b = state.benching, s = state.picked, full = state.fullRange();
     const benches = benchesFor(b, full.lo, full.hi);
     const same = (x: number, y: number) => Math.abs(x - y) < 1e-6;
     const bench = s ? benches.find((x) => s.lo >= x.lo - 1e-6 && s.lo < x.hi - 1e-6) ?? null : null;
@@ -112,7 +133,7 @@ export class LevelBar {
     const chips = bench && b.flitches > 1 ? h('div', { class: 'flitches', role: 'group', 'aria-label': 'Flitches' },
       chip('Bench', bench.lo, bench.hi, `${r2(bench.lo)} to ${r2(bench.hi)} m, all flitches together.`),
       ...bench.flitches.map((x) => chip(state.levelName(x.lo, x.hi), x.lo, x.hi, `${r2(x.lo)} to ${r2(x.hi)} m.`))) : null;
-    const step = numInput(this.step ?? (s ? s.hi - s.lo : f), (v) => { this.step = v > 0 ? v : null; this.render(); }, { min: '0.1', 'aria-label': 'Metres per step' });
+    const step = numInput(this.stride, (v) => { this.step = v > 0 ? v : null; this.render(); }, { min: '0.1', 'aria-label': 'Metres per step' });
     const arrow = (dir: 1 | -1) => tip(h('button', { class: 'lv-btn', onclick: () => this.move(dir) }, icon(dir > 0 ? 'up' : 'down', 18)), dir > 0 ? 'Up' : 'Down', `Move ${dir > 0 ? 'up' : 'down'} by the metres set here. Shortcut: Page ${dir > 0 ? 'Up' : 'Down'}.`, 'above');
     const cut = state.cut, cutBtn = tip(h('button', { class: `lv-btn cut ${cut.on && s ? 'on' : ''}`, 'aria-pressed': String(cut.on && !!s), onclick: () => this.setCut(!(cut.on && s)) }, icon('slice', 18)), 'Cut 3D to this level', 'Shows only the ground from the metres above to the metres below the level you are on. Click again to see everything.', 'above');
     const extra = (k: 'above' | 'below', name: IconAxis) => tip(h('label', { class: `lv-num ${cut.on && s ? '' : 'idle'}` }, h('span', { class: 'lv-word' }, k === 'above' ? 'Above' : 'Below'), h('span', { class: 'lv-mark' }, icon(name, 12)), numInput(cut[k], (v) => { cut[k] = Math.max(0, v); this.setCut(true); }, { min: '0', 'aria-label': `Metres kept ${k}` }), 'm'), k === 'above' ? 'Metres above' : 'Metres below', `Ground kept ${k} the level you are on. Typing a number starts the cut.`, 'above');
@@ -120,6 +141,7 @@ export class LevelBar {
       h('div', { class: 'lv-group' }, tip(h('span', { class: 'lv-ico' }, icon('level', 18)), 'Level', 'The bench and flitch every view is on.', 'above'), sel, ...(chips ? [chips] : [])),
       h('div', { class: 'lv-group' }, arrow(-1), h('label', { class: 'lv-num' }, step, 'm'), arrow(1)),
       h('div', { class: 'lv-group' }, cutBtn, extra('above', 'up'), extra('below', 'down')),
+      this.plane(),
       h('span', { class: `lv-now ${s && !this.isNamed(s) ? 'odd' : ''}` }, s ? `RL ${r2(s.lo)} to ${r2(s.hi)} m` : ''),
     );
     this.right.replaceChildren(tip(h('button', { class: 'lv-crs', onclick: () => this.onSettings() }, crsName(p.crs)), 'Coordinate system', 'Click to change it in the project settings.', 'above'));

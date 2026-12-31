@@ -31,7 +31,7 @@ function freeName(z: { lo: number; hi: number }): string {
 async function draw(host: ToolHost, again?: Area) {
   const p = state.project;
   if (!p) return;
-  if (!again && !state.picked) { const b = state.benching, lo = flitchFloor(b, state.level.rl); state.setSlice(lo, lo + flitchHeight(b)); }
+  if (!again && !state.picked) { const b = state.benching, lo = flitchFloor(b, state.workZ === null ? state.level.rl : state.workZ + 1e-6); state.setSlice(lo, lo + flitchHeight(b)); }
   const z = again ? digRange(again) : { ...state.picked! }, set = digSetup();
   if (!state.model && set.base) state.setModelsShown([set.base.id], true); // what the outline is drawn on
   const o = await host.drawOutline(digAreas().filter((a) => a !== again && !a.hidden && areaRange(a, z)).map((a) => a.outline as Pt[]), true);
