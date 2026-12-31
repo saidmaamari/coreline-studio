@@ -40,7 +40,7 @@ describe('Deswik .duf files', () => {
   });
   it('gives faces and lines, named by Deswik layer', () => {
     const box = [0, 0, 0, 4, 0, 0, 4, 4, 1, 0, 4, 1], [l] = readDuf(duf(['PIT\\TOP', 'CREST', '_DW_HIDDEN'], [
-      { kind: 0xce, layer: 0, bytes: mesh(box, [1, 2, 3, 4, 1, -1]) },
+      { kind: 0xce, layer: 0, bytes: mesh(box, [1, 2, 3, 4, -1]) },
       { kind: 0xf2, layer: 1, bytes: path([0, 0, 5, 1, 0, 5, 1, 1, 5], true) },
       { kind: 0xef, layer: 1, bytes: obj(0xef, [...vec(0xf0, [0, 0, 1]), ...vec(0xf1, [9, 9, 2])]) },
       { kind: 0xef, layer: 2, bytes: obj(0xef, [...vec(0xf0, [0, 0, 1]), ...vec(0xf1, [99, 99, 2])]) },
@@ -49,6 +49,10 @@ describe('Deswik .duf files', () => {
     expect([l.groupNames, [...l.kinds], [...l.group], [...l.starts]]).toEqual([['PIT\\TOP', 'CREST'], [2, 2, 1, 0], [0, 0, 1, 1], [0, 3, 6, 9, 11]]);
     expect(l.bbox).toEqual([0, 0, 0, 9, 9, 5]);
     expect(l.note).toBe('1 other item in the file left out');
+  });
+  it('reads faces that have their own colour, hidden edges, and layers missing from the list', () => {
+    const p = [0, 0, 0, 4, 0, 0, 4, 4, 1, 0, 4, 1], [l] = readDuf(duf(['A'], [{ kind: 0xce, layer: 7, bytes: mesh(p, [1, 2, 3, 1, 5, 1, -3, 4, 1, 0]) }]), 'pit.duf', ['#111111']) as LinesLayer[];
+    expect([[...l.kinds], l.groupNames, l.bbox]).toEqual([[2, 2], ['No layer'], [0, 0, 0, 4, 4, 1]]);
   });
   it('turns a large surface into an elevation grid with the same heights', () => {
     const n = 190, h = (x: number, y: number) => 500 + 0.3 * x - 0.2 * y, p: number[] = [], runs: number[] = [];
@@ -67,5 +71,7 @@ describe('Deswik .duf files', () => {
     const good = duf(['A'], [{ kind: 0xce, layer: 0, bytes: mesh([0, 0, 0, 1, 0, 0, 1, 1, 1], [1, 2, 3, 1, -1]) }]);
     await expect(read(good.subarray(0, good.length - 40))).rejects.toThrow(/cut short/);
     await expect(read(duf(['A'], [{ kind: 0xce, layer: 0, bytes: mesh([0, 0, 0, 1, 0, 0, 1, 1, 1], [1, 2, 9, 1, -1]) }]))).rejects.toThrow(/cannot be read/);
+    await expect(read(duf(['A'], [{ kind: 0x1ef, layer: 0, bytes: obj(0x1ef, []) }]))).rejects.toThrow(/1 object of a type that cannot be read here \(type 495\)/);
+    await expect(read(duf(['A', 'B'], []))).rejects.toThrow(/2 layers but nothing drawn/);
   });
 });

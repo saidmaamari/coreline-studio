@@ -138,16 +138,16 @@ class Reader {
 const isList = (v: Value | undefined, of: number[]): v is List => typeof v === 'object' && v !== null && 'at' in v && of.includes(v.of);
 const isObj = (v: Value | undefined): v is Obj => typeof v === 'object' && v !== null && 'f' in v;
 
-/** Corner numbers of each triangle, from 0. Faces are written as runs of numbers from 1, back to the first, closed by -1. */
+/** Corner numbers of each triangle, from 0. A face is five numbers: four corners from 1 (negative where the edge is hidden), then its colour, -1 for none. */
 function triangles(run: Int32Array, corners: number): Uint32Array {
-  const out = new Uint32Array(run.length * 3);
-  let n = 0, a = 0;
-  for (let i = 0; i < run.length; i++) {
-    if (run[i] !== -1) { if (Math.abs(run[i]) > corners || !run[i]) fail(); continue; }
-    let b = i;
-    if (b - a > 1 && run[b - 1] === run[a]) b--;
-    for (let k = a + 1; k + 1 < b; k++) { out[n++] = Math.abs(run[a]) - 1; out[n++] = Math.abs(run[k]) - 1; out[n++] = Math.abs(run[k + 1]) - 1; }
-    a = i + 1;
+  if (run.length % 5) fail();
+  const out = new Uint32Array((run.length / 5) * 6);
+  let n = 0;
+  for (let i = 0; i < run.length; i += 5) {
+    const [a, b, c, d] = [Math.abs(run[i]), Math.abs(run[i + 1]), Math.abs(run[i + 2]), Math.abs(run[i + 3])];
+    if (!a || !b || !c || Math.max(a, b, c, d) > corners) fail();
+    out[n++] = a - 1; out[n++] = b - 1; out[n++] = c - 1;
+    if (d && d !== a && d !== c) { out[n++] = a - 1; out[n++] = c - 1; out[n++] = d - 1; }
   }
   return out.slice(0, n);
 }
@@ -197,15 +197,18 @@ export function readDuf(file: Uint8Array, source: string, palette: string[], col
   const r = new Reader(unsnap(file)), all = r.index(), names = new Map<string, string>();
   for (const e of all) if (e.get(F.kind) === LAYER) names.set(String(e.get(F.id)), String(e.get(F.name) ?? ''));
   const out: MapLayer[] = [], base = source.replace(/\.[^.]+$/, ''), xyz: number[] = [], starts = [0], kinds: number[] = [], group: number[] = [], groupNames: string[] = [], groupColors: string[] = [];
-  let points = 0, unread = 0, faces = 0;
+  let points = 0, hidden = 0, empty = 0, faces = 0;
+  const unread: number[] = []; // kinds of the objects left out
   const box: LinesLayer['bbox'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   for (const e of all) {
-    const layer = names.get(String(e.get(F.layer)));
-    if (layer === undefined || /^_DW_/i.test(layer)) continue; // styles and symbols are not on a layer
-    const kind = e.get(F.kind);
+    if (!e.has(F.layer)) continue; // styles and symbols are not on a layer
+    const kind = Number(e.get(F.kind)), layer = names.get(String(e.get(F.layer))) ?? 'No layer';
+    if (/^_DW_/i.test(layer)) { hidden++; continue; }
     if (kind === POINTS) { points++; continue; }
-    if (kind !== MESH && kind !== LINE && kind !== POLYLINE) { unread++; continue; }
-    const { f } = r.at(Number(e.get(F.place)))[0], style = f.get(F.style), own = isObj(style) ? style.f.get(F.colour) : undefined;
+    if (kind !== MESH && kind !== LINE && kind !== POLYLINE) { unread.push(kind); continue; }
+    let f: Obj['f'];
+    try { f = r.at(Number(e.get(F.place)))[0].f; } catch { unread.push(kind); continue; } // one odd object does not stop the others
+    const style = f.get(F.style), own = isObj(style) ? style.f.get(F.colour) : undefined;
     const add = (p: Float64Array, ids: ArrayLike<number>, as: number) => {
       let g = groupNames.indexOf(layer);
       if (g < 0) { g = groupNames.push(layer) - 1; groupColors.push(typeof own === 'string' ? own : palette[(g + colourOffset) % palette.length]); }
@@ -214,9 +217,9 @@ export function readDuf(file: Uint8Array, source: string, palette: string[], col
     };
     if (kind === MESH) {
       const run = f.get(F.faces), at = f.get(F.corners);
-      if (!isList(run, [0x0e]) || !isList(at, [0x1b])) { unread++; continue; }
+      if (!isList(run, [0x0e]) || !isList(at, [0x1b, 0x1c]) || at.extra) { unread.push(kind); continue; }
       const p = r.points(at), t = triangles(r.ints(run), at.count);
-      if (!t.length) continue;
+      if (!t.length) { empty++; continue; }
       if (p.some((v) => !Number.isFinite(v))) fail();
       if (t.length / 3 > GRID_FROM) { const s = seen(p, t); if (s.oneWay > 0.98) { out.push(gridOf(p, t, s.area, layer || base, source)); continue; } }
       faces += t.length / 3;
@@ -224,12 +227,13 @@ export function readDuf(file: Uint8Array, source: string, palette: string[], col
       for (let i = 0; i < t.length; i += 3) add(p, t.subarray(i, i + 3), 2);
     } else if (kind === LINE) {
       const a = f.get(F.from), b = f.get(F.to);
-      if (!isList(a, [0x1b, 0x1c]) || !isList(b, [0x1b, 0x1c])) { unread++; continue; }
+      if (!isList(a, [0x1b, 0x1c]) || !isList(b, [0x1b, 0x1c])) { unread.push(kind); continue; }
       add(Float64Array.from([...r.points(a), ...r.points(b)]), [0, 1], 0);
     } else {
       const l = f.get(F.path);
-      if (!isList(l, [0x1c, 0x1b]) || l.extra) { unread++; continue; }
-      if (l.count > 1) add(r.points(l), Array.from({ length: l.count }, (_, i) => i), f.get(F.closed) === 1 ? 1 : 0);
+      if (!isList(l, [0x1c, 0x1b]) || l.extra) { unread.push(kind); continue; }
+      if (l.count < 2) empty++;
+      else add(r.points(l), Array.from({ length: l.count }, (_, i) => i), f.get(F.closed) === 1 ? 1 : 0);
     }
   }
   if (kinds.length) {
@@ -237,8 +241,12 @@ export function readDuf(file: Uint8Array, source: string, palette: string[], col
     out.push({ id: newId(), kind: 'lines', name: groupNames.length === 1 && groupNames[0] ? groupNames[0] : base, source, visible: true, opacity: 1, note: flat ? 'no elevations, draped on the topography' : undefined,
       xyz: Float64Array.from(xyz), starts: Uint32Array.from(starts), kinds: Uint8Array.from(kinds), group: Uint16Array.from(group), groupNames, groupColors, draped: flat, bbox: box });
   }
-  if (!out.length) fail(points ? 'this Deswik file holds points only. In Deswik, make a surface from them, then add the file again.' : 'no surfaces or lines were found in this Deswik file.');
-  const left = [points ? `${points} point ${points === 1 ? 'cloud' : 'clouds'}` : '', unread ? `${unread} other ${unread === 1 ? 'item' : 'items'}` : ''].filter(Boolean).join(' and ');
+  if (!out.length) {
+    if (unread.length) fail(`this Deswik file holds ${unread.length.toLocaleString('en-US')} ${unread.length === 1 ? 'object' : 'objects'} of a type that cannot be read here (type ${[...new Set(unread)].slice(0, 5).join(', ')}). In Deswik, save it as DXF, then add that file.`);
+    if (points) fail('this Deswik file holds points only. In Deswik, make a surface from them, then add the file again.');
+    fail(`this Deswik file has ${names.size} ${names.size === 1 ? 'layer' : 'layers'} but nothing drawn on them${hidden || empty ? ' that can be shown' : ''}. In Deswik, show the layer with the surface, select the surface, and save it again.`);
+  }
+  const left = [points ? `${points} point ${points === 1 ? 'cloud' : 'clouds'}` : '', unread.length ? `${unread.length} other ${unread.length === 1 ? 'item' : 'items'}` : ''].filter(Boolean).join(' and ');
   if (left) out[0].note = `${out[0].note ? `${out[0].note}; ` : ''}${left} in the file left out`;
   return out;
 }
