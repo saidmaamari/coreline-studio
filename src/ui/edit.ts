@@ -1,11 +1,11 @@
 // The everyday tools: copy, cut, paste, duplicate, select, move, hide. They work on whatever is selected, in any view.
 import { areaKey, mapKey, modelKey, setKey, type DataKey } from '../core/arrange';
-import { gridBox } from '../core/grid';
-import { layerBounds } from '../core/layers';
 import { shifted, shiftLines, type Shift } from '../core/makeSolid';
-import { plannedToe, type Pt } from '../core/mine';
+import type { Pt } from '../core/mine';
 import { copy as clone } from '../core/history';
+import { usedGroups } from '../io/parts';
 import type { Area, MapLayer, PlannedHole } from '../core/types';
+import { groundOf } from '../ground';
 import { state, type ModelEntry, type Target } from '../state';
 import { newId } from '../store/db';
 import { field, h, modal, numInput, toast } from './dom';
@@ -155,26 +155,6 @@ export async function openMove(): Promise<void> {
   } }]);
 }
 
-// ---------- Where the selection is ----------
-/** Ground covered by some of the things in the project. */
-export function groundOf(list: Target[]): ReturnType<typeof state.extent> {
-  const x: number[] = [], y: number[] = [], z: number[] = [], add = (a: number, b: number, c?: number) => { x.push(a); y.push(b); if (c !== undefined && Number.isFinite(c)) z.push(c); };
-  const hole = (id: string) => { const p = state.paths.get(id); if (p) for (let i = 0; i < p.md.length; i++) add(p.x[i], p.y[i], p.z[i]); };
-  for (const t of list) {
-    if (t.kind === 'hole') hole(t.id);
-    if (t.kind === 'set') for (const c of state.project?.collars ?? []) if (state.setOf(c.holeId) === t.id) hole(c.holeId);
-    if (t.kind === 'planned' || t.kind === 'allPlanned') for (const p of state.planned) if (!('id' in t) || p.id === t.id) { add(p.x, p.y, p.z); add(...plannedToe(p)); }
-    if (t.kind === 'area') { const a = state.areas.find((q) => q.id === t.id); for (const [i, q] of (a?.outline ?? []).entries()) add(q[0], q[1], i % 2 ? a!.lo : a!.hi); }
-    if (t.kind === 'layer') { const l = state.mapLayers.find((q) => q.id === t.id); if (l) { const b = layerBounds(l), e = l.kind === 'dem' ? [l.zmin, l.zmax] : l.kind === 'lines' && !l.draped ? [l.bbox[2], l.bbox[5]] : []; add(b[0], b[1], e[0]); add(b[2], b[3], e[1]); } }
-    if (t.kind === 'model') { const g = state.models.find((q) => q.id === t.id)?.result?.grid; if (g) { const b = gridBox(g); add(b[0], b[1], g.oz - g.dz / 2); add(b[2], b[3], g.oz + (g.nz - 0.5) * g.dz); } }
-    if (t.kind === 'section' && state.section) { const s = state.section, a = (s.azimuth * Math.PI) / 180; for (const k of [-1, 1]) add(s.cx + k * Math.sin(a) * s.halfLength, s.cy + k * Math.cos(a) * s.halfLength); }
-  }
-  if (!x.length) return null;
-  const least = (l: number[]) => l.reduce((a, b) => Math.min(a, b)), most = (l: number[]) => l.reduce((a, b) => Math.max(a, b));
-  if (!z.length) z.push(state.topoAt((least(x) + most(x)) / 2, (least(y) + most(y)) / 2));
-  return { minX: least(x), maxX: most(x), minY: least(y), maxY: most(y), minZ: least(z), maxZ: most(z) };
-}
-
 // ---------- Hide ----------
 const keyOf = (t: Target): DataKey | null => (t.kind === 'hole' ? setKey(state.setOf(t.id)) : t.kind === 'set' ? setKey(t.id) : t.kind === 'planned' || t.kind === 'allPlanned' ? 'planned' : t.kind === 'area' ? areaKey(t.id) : t.kind === 'layer' ? mapKey(t.id) : t.kind === 'model' ? modelKey(t.id) : t.kind === 'structures' ? 'structures' : null);
 /** Switch datasets on or off. `rest`: what happens to every other one; left out, they stay as they are. */
@@ -190,11 +170,37 @@ function show(keys: Set<DataKey>, on: boolean, rest?: boolean) {
   for (const e of ['view', 'structures', 'mine', 'layers', 'style'] as const) state.emit(e);
 }
 const chosenKeys = () => new Set(chosen().flatMap((t) => keyOf(t) ?? []));
-export function hide() { const k = chosenKeys(); if (!k.size) { toast(nothingChosen() ?? 'This cannot be hidden', 'info'); return; } show(k, false); state.setTargets([]); }
-export function isolate() { const k = chosenKeys(); if (!k.size) { toast(nothingChosen() ?? 'This cannot be shown alone', 'info'); return; } show(k, true, false); }
+/** CAD layers that are meant when only parts of a file are selected. Empty: the file as a whole. */
+export function groupsMeant(l: MapLayer | undefined): number[] {
+  if (l?.kind !== 'lines') return [];
+  const g = [...new Set(state.partsOf(l.id).flatMap((p) => p.group ?? []))], all = usedGroups(l);
+  return all.length > 1 && g.length ? g : [];
+}
+const filesMeant = () => state.targets.flatMap((t) => { const l = t.kind === 'layer' ? state.mapLayers.find((q) => q.id === t.id) : undefined, g = groupsMeant(l); return l?.kind === 'lines' && g.length ? [{ l, g }] : []; });
+export function hide() {
+  const k = chosenKeys();
+  if (!k.size) { toast(nothingChosen() ?? 'This cannot be hidden', 'info'); return; }
+  for (const { l, g } of filesMeant()) {
+    const off = new Set([...(l.hiddenGroups ?? []), ...g]);
+    if (usedGroups(l).every((q) => off.has(q))) continue; // nothing of it would be left: the file goes as a whole
+    l.hiddenGroups = [...off];
+    k.delete(mapKey(l.id));
+  }
+  show(k, false);
+  state.setTargets([]);
+}
+export function isolate() {
+  const k = chosenKeys();
+  if (!k.size) { toast(nothingChosen() ?? 'This cannot be shown alone', 'info'); return; }
+  for (const { l, g } of filesMeant()) l.hiddenGroups = l.groupNames.map((_, i) => i).filter((i) => !g.includes(i));
+  show(k, true, false);
+}
 /** Everything back on. The block model and the structures stay as they are: they are switched on by choice. */
-export function showAll() { show(new Set(['planned', ...state.holeSets.map((q) => setKey(q.id)), ...state.areas.map((a) => areaKey(a.id)), ...state.mapLayers.map((l) => mapKey(l.id))]), true); }
-export const anyHidden = () => !state.showPlanned || state.hiddenSets.size > 0 || state.areas.some((a) => a.hidden) || state.mapLayers.some((l) => !l.visible);
+export function showAll() {
+  for (const l of state.mapLayers) if (l.kind === 'lines' && l.hiddenGroups?.length) l.hiddenGroups = [];
+  show(new Set(['planned', ...state.holeSets.map((q) => setKey(q.id)), ...state.areas.map((a) => areaKey(a.id)), ...state.mapLayers.map((l) => mapKey(l.id))]), true);
+}
+export const anyHidden = () => !state.showPlanned || state.hiddenSets.size > 0 || state.areas.some((a) => a.hidden) || state.mapLayers.some((l) => !l.visible || (l.kind === 'lines' && !!l.hiddenGroups?.length));
 
 /** Ctrl/Cmd with C, X, V, D and A, except while typing, in a window, or with text marked on the page. */
 export function bindEditKeys(busy: () => boolean, into: () => string | null) {

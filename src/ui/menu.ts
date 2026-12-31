@@ -2,7 +2,7 @@
 import { h } from './dom';
 import { icon, type IconName } from './icons';
 
-export interface MenuItem { label: string; hint?: string; icon?: IconName; on?: boolean; run: () => void }
+export interface MenuItem { label: string; hint?: string; icon?: IconName; on?: boolean; /** Starts a new group: a line is drawn above it. */ line?: boolean; run: () => void }
 let shut: (() => void) | null = null;
 /** Close the open list, with its listeners. */
 export function closeMenu() { shut?.(); }
@@ -14,8 +14,8 @@ export function menu(where: HTMLElement | { x: number; y: number }, items: MenuI
   closeMenu();
   const anchor = where instanceof HTMLElement ? where : null, before = anchor ?? (document.activeElement as HTMLElement | null);
   const close = () => { shut = null; anchor?.setAttribute('aria-expanded', 'false'); el.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
-  const el = h('div', { class: `menu ${anchor ? '' : 'at-point'}`, role: 'menu', ...(title ? { 'aria-label': title } : {}) }, title ? h('div', { class: 'menu-title' }, title) : null, ...items.map((m) =>
-    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, anchor ? 26 : 20) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))));
+  const el = h('div', { class: `menu ${anchor ? '' : 'at-point'}`, role: 'menu', ...(title ? { 'aria-label': title } : {}) }, title ? h('div', { class: 'menu-title' }, title) : null, ...items.flatMap((m, i) => [m.line && i ? h('div', { class: 'menu-line', role: 'separator' }) : null,
+    h('button', { class: `menu-item ${m.on ? 'on' : ''}`, role: 'menuitem', onclick: () => { close(); m.run(); } }, m.icon ? icon(m.icon, anchor ? 26 : 20) : h('span', { class: 'menu-tick' }, m.on ? '✓' : ''), h('span', null, h('b', null, m.label), m.hint ? h('small', null, m.hint) : null))]));
   const out = (e: Event) => { if (!el.contains(e.target as Node) && !anchor?.contains(e.target as Node)) close(); };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); before?.focus({ preventScroll: true }); }

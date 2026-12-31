@@ -17,6 +17,7 @@ import { emptyProject, newId, saveProject, storageMode } from './store/db';
 import { activeFilters, reopen, attrOf, columnOf, isModelOnly, onClasses, packed, ZONES, useAttr, type ModelAttr } from './models';
 import { plainName, unitFactor, unitIn } from './io/blockModel';
 import { closedIn } from './io/solids';
+import type { Piece } from './io/parts';
 import { scopeOf, type Scope } from './core/inside';
 import { holeValues, shortNames, type HoleValue } from './core/values';
 
@@ -89,6 +90,8 @@ const BLANK_NAME = 'Untitled project';
 class AppState {
   /** Everything selected; the last one leads. */
   targets: Target[] = [];
+  /** Which parts of the selected files and models were clicked: one solid, one polygon, one sample, one block. None: all of it. */
+  parts: Piece[] = [];
   private pickedHoles = new Set<string>();
   get target(): Target | null { return this.targets[this.targets.length - 1] ?? null; }
   project: Project | null = null;
@@ -514,7 +517,7 @@ class AppState {
     this.models = [];
     this.activeModelId = null;
     this.selectedHole = null;
-    this.targets = []; this.pickedHoles.clear();
+    this.targets = []; this.parts = []; this.pickedHoles.clear();
     if (!again) this.section = null; // no section until the user draws one
     this.rebuild();
     const fields = this.fields();
@@ -948,15 +951,16 @@ class AppState {
   }
 
   /** Select a hole; with focus=true the map and 3D view also move to it. */
-  setTarget(t: Target | null) { this.targets = t ? [t] : []; this.pickedHoles = new Set(t?.kind === 'hole' ? [t.id] : []); this.emit('target'); }
+  setTarget(t: Target | null) { this.targets = t ? [t] : []; this.parts = []; this.pickedHoles = new Set(t?.kind === 'hole' ? [t.id] : []); this.emit('target'); }
   isTarget(kind: Target['kind'], id?: string): boolean { return this.targets.some((t) => t.kind === kind && (id === undefined || ('id' in t && t.id === id))); }
   /** Drawn as selected: picked alone or with others. */
   holeSel(id: string): boolean { return this.selectedHole === id || this.pickedHoles.has(id); }
 
   /** Select several things at once, on the map, in 3D or on a section. */
-  setTargets(list: Target[]) {
+  setTargets(list: Target[], parts: Piece[] = []) {
     const holes = list.flatMap((t) => (t.kind === 'hole' ? [t.id] : [])), planned = list.flatMap((t) => (t.kind === 'planned' ? [t.id] : []));
     this.targets = list;
+    this.parts = parts.filter((p) => list.some((t) => (t.kind === 'layer' || t.kind === 'model') && t.id === p.id)).map((p) => ({ ...p, of: this.dataOf(p.id) }));
     this.pickedHoles = new Set(holes);
     this.selectedHole = holes.length === 1 ? holes[0] : null;
     const was = this.selectedPlanned;
@@ -966,12 +970,26 @@ class AppState {
     if (was !== this.selectedPlanned) this.emit('mine');
   }
 
-  /** A click on one item. With Shift it joins or leaves the selection. */
-  pick(t: Target | null, add = false) {
-    if (!add) { this.setTargets(t ? [t] : []); return; }
+  /** What pieces of a dataset point into. Edits make new arrays, so a piece can tell when it is out of date. */
+  private dataOf(id: string): unknown {
+    const l = this.mapLayers.find((q) => q.id === id);
+    return l?.kind === 'lines' ? l.xyz : l?.kind === 'points' ? l.rows : this.models.find((m) => m.id === id)?.attrs[0]?.result.grid ?? null;
+  }
+  /** Parts of one dataset that are selected. Empty when it is selected as a whole, or not at all. */
+  partsOf(id: string): Piece[] { const l = this.parts.filter((p) => p.id === id); return l.length && l[0].of === this.dataOf(id) ? l : []; }
+
+  /** A click on one item. With Shift it joins or leaves the selection. `piece`: the part of a file that was clicked. */
+  pick(t: Target | null, add = false, piece?: Piece) {
+    if (!add) { this.setTargets(t ? [t] : [], piece ? [piece] : []); return; }
     if (!t) return;
-    const same = (q: Target) => q.kind === t.kind && ('id' in q ? q.id : '') === ('id' in t ? t.id : '');
-    this.setTargets(this.targets.some(same) ? this.targets.filter((q) => !same(q)) : [...this.targets, t]);
+    const same = (q: Target) => q.kind === t.kind && ('id' in q ? q.id : '') === ('id' in t ? t.id : ''), is = (p: Piece, q: Piece) => p.id === q.id && p.group === q.group && p.item === q.item && p.row === q.row;
+    const others = this.parts.filter((p) => !piece || p.id !== piece.id), mine = piece ? this.partsOf(piece.id) : [];
+    if (!this.targets.some(same)) { this.setTargets([...this.targets, t], [...others, ...(piece ? [piece] : [])]); return; }
+    if (piece && mine.length) {
+      const left = mine.some((p) => is(p, piece)) ? mine.filter((p) => !is(p, piece)) : [...mine, piece];
+      if (left.length) { this.setTargets([...this.targets.filter((q) => !same(q)), t], [...others, ...left]); return; }
+    }
+    this.setTargets(this.targets.filter((q) => !same(q)), this.parts.filter((p) => !('id' in t) || p.id !== t.id));
   }
 
   select(holeId: string | null, focus = false) {

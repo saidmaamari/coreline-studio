@@ -79,6 +79,8 @@ export interface Trace {
   segs: number[];
   /** Crossing points (a, b, colourIndex). */
   pts: number[];
+  /** The line or face that each piece, and each point, is a part of. */
+  segItems: number[]; ptItems: number[];
 }
 
 /**
@@ -94,7 +96,7 @@ export function traceLines(
   to2d: (x: number, y: number, z: number) => [number, number],
   zOf: (x: number, y: number, z: number) => number,
 ): Trace {
-  const segs: number[] = [], pts: number[] = [];
+  const segs: number[] = [], pts: number[] = [], segItems: number[] = [], ptItems: number[] = [];
   const P = L.xyz;
   const n = L.starts.length - 1;
   const v = (i: number): [number, number, number] => { const x = P[3 * i], y = P[3 * i + 1]; return [x, y, zOf(x, y, P[3 * i + 2])]; };
@@ -116,7 +118,7 @@ export function traceLines(
           cross.push(to2d(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t));
         }
       }
-      if (cross.length >= 2) segs.push(cross[0][0], cross[0][1], cross[1][0], cross[1][1], col);
+      if (cross.length >= 2) { segs.push(cross[0][0], cross[0][1], cross[1][0], cross[1][1], col); segItems.push(k); }
       continue;
     }
     for (let i = 0; i < m - 1; i++) {
@@ -124,15 +126,15 @@ export function traceLines(
       const dp = dist(p[0], p[1], p[2]), dq = dist(q[0], q[1], q[2]);
       if (Math.abs(dp) <= half && Math.abs(dq) <= half) {
         const A = to2d(p[0], p[1], p[2]), B = to2d(q[0], q[1], q[2]);
-        segs.push(A[0], A[1], B[0], B[1], col);
+        segs.push(A[0], A[1], B[0], B[1], col); segItems.push(k);
       } else if ((dp <= 0 && dq > 0) || (dp > 0 && dq <= 0)) {
         const t = dp / (dp - dq);
         const C = to2d(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t);
-        pts.push(C[0], C[1], col);
+        pts.push(C[0], C[1], col); ptItems.push(k);
       }
     }
   }
-  return { segs, pts };
+  return { segs, pts, segItems, ptItems };
 }
 
 /** Elevation layer used as the ground: the newest one switched on, else the newest one. */

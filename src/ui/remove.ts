@@ -1,6 +1,9 @@
 // Delete whatever is selected, from anywhere, with undo.
 import { state, type Target } from '../state';
 import { areaKey, mapKey, modelKey, setIdOf, setKey, type DataKey } from '../core/arrange';
+import type { LinesLayer, PointsLayer } from '../core/types';
+import { itemsOfAll, withoutItems, type Piece } from '../io/parts';
+import { sheetOf } from '../properties';
 import { h, modal, toast } from './dom';
 import { keepUndo, redoLast, undoLast } from './undo';
 
@@ -92,11 +95,39 @@ function takeHoles(ids: Set<string>): Removed {
   return { label: ids.size === 1 ? [...ids][0] : count(ids.size, 'drill hole') };
 }
 
+/** Parts of files that are selected and could go on their own. A pit design is one thing. */
+function partsIn(list: Target[]): { l: LinesLayer | PointsLayer; parts: Piece[] }[] {
+  return list.flatMap((t): { l: LinesLayer | PointsLayer; parts: Piece[] }[] => {
+    const l = t.kind === 'layer' ? state.mapLayers.find((q) => q.id === t.id) : undefined, parts = l ? state.partsOf(l.id) : [];
+    if (!parts.length) return [];
+    if (l?.kind === 'points') return parts.length < l.rows.length ? [{ l, parts }] : [];
+    return l?.kind === 'lines' && !l.pit && itemsOfAll(l, parts).length < l.starts.length - 1 ? [{ l, parts }] : [];
+  });
+}
+/** One solid of a file was clicked, and Delete pressed: is it that solid, or the file? Returns false when there is nothing to ask. */
+function askParts(list: Target[], whole: () => void): boolean {
+  const some = partsIn(list), one = some.length === 1 && some[0].parts.length === 1;
+  if (!some.length) return false;
+  const others = list.filter((t) => t.kind !== 'layer' || !some.some((q) => q.l.id === t.id)), names = some.map((q) => q.l.name).join(' and '), what = one ? (sheetOf([{ kind: 'layer', id: some[0].l.id }])?.title ?? 'This part') : 'The parts you selected';
+  modal('Delete only this, or the whole file?', h('div', null, `${what}: ${one ? 'it is' : 'they are'} part of ${names}.${others.length ? ` ${describe(others)[0].toUpperCase()}${describe(others).slice(1)} will be deleted too.` : ''}`), [
+    { label: 'Cancel', onClick: () => {} },
+    { label: some.length > 1 ? 'The whole files' : 'The whole file', danger: true, onClick: whole },
+    { label: one ? 'Only this' : 'Only these', primary: true, onClick: () => {
+      for (const { l, parts } of some) {
+        if (l.kind === 'points') { const gone = new Set(parts.map((q) => q.row)); state.updateMapLayer(l.id, { rows: l.rows.filter((_, i) => !gone.has(i)) }); } else state.updateMapLayer(l.id, withoutItems(l, itemsOfAll(l, parts)));
+      }
+      if (others.length) removeTargets(others); else done(one ? what : `Parts of ${names}`);
+    } },
+  ]);
+  return true;
+}
+
 /** `also`: something more to do once the user has agreed. */
 export function removeTargets(list: Target[], also: () => void = () => {}, word?: string) {
   const p = state.project;
   if (!p) return;
   if (!list.length) { toast('Click something first, then press Delete', 'info', 2200); return; }
+  if (list === state.targets && askParts(list, () => removeTargets([...list], also, word))) return;
   const whole = new Set(list.flatMap((t) => (t.kind === 'set' ? [t.id] : []))), named = new Set(list.flatMap((t) => (t.kind === 'hole' ? [t.id] : [])));
   const holes = new Set(p.collars.filter((c) => named.has(c.holeId) || whole.has(setIdOf(c))).map((c) => c.holeId));
   // A dataset without collars yet still has samples: those of holes that nothing else knows.
