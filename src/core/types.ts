@@ -396,7 +396,7 @@ export interface Project {
   pit?: PitPlan;
   schedule?: SchedulePlan;
   /** Last view settings, restored when the project opens. */
-  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[]; /** Lines of the saved sections on the map. */ sectionLines?: boolean };
+  ui?: { mode?: 'explore' | 'models'; activeModelId?: string | null; displayField?: string | null; secondary?: string | null; showHolesWithModel?: boolean; holesWithModel?: HolesWithModel; tool?: ToolKey | null; slice?: { lo: number; hi: number } | null; /** Working plane, when it is on. */ workZ?: number; hiddenClasses?: string[]; tonnes?: boolean; averages?: AveragesView; /** Only in projects from when two models could be compared. */ compare?: { a?: string | null; b?: string | null; tonnes?: boolean }; inArea?: string | null; showHoles?: boolean; showGcHoles?: boolean; hiddenSets?: string[]; values?: { on: boolean; fields: FieldRef[] | null; depths: boolean }; showStructures?: boolean; hiddenStructures?: string[]; /** Lines of the saved sections on the map. */ sectionLines?: boolean };
   /** Only on the demo project. */
   demoVersion?: number;
   created: number;

@@ -43,6 +43,7 @@ class Pen {
     state.on('project', () => { this.points = []; this.into = null; this.stop(); });
     // The next section: what was drawn on the last one is kept, and drawing goes on.
     state.on('section', () => { if (this.mode && this.mode !== 'corners' && this.points.length) { if (this.points.length >= this.least) this.finish(); else { this.points = []; this.sync(); } } this.held = null; });
+    state.on('plane', () => { if (this.on) this.sync(); });
     state.on('layers', () => { if (this.into && !this.layer) { this.into = null; if (this.mode === 'corners') this.stop(); } this.held = null; this.redraw(); });
   }
 
@@ -148,7 +149,7 @@ class Pen {
   say(): (string | HTMLElement)[] {
     const n = this.points.length, b = (label: string, fn: () => void) => h('button', { class: 'btn small', onclick: fn }, label);
     const say = this.mode === 'corners' ? (this.held ? 'Drag the corner, or press Delete to remove it.' : 'Drag a corner to move it. Click on a line to add one.')
-      : !n ? (this.mode === 'outline' ? 'Click around the shape.' : 'Click along the line.') + (this.snap ? ' Near a hole, the click takes the logged contact itself.' : '')
+      : !n ? (this.mode === 'outline' ? 'Click around the shape.' : 'Click along the line.') + (state.workZ !== null ? ` In 3D and on a level plan it goes in at ${+state.workZ.toFixed(2)} m.` : this.snap ? ' Near a hole, the click takes the logged contact itself.' : '')
         : `${n} ${n === 1 ? 'point' : 'points'}${n > 1 ? `, ${metres(lengthOf({ pts: this.points, closed: false }))}` : ''}. ${n < this.least ? 'Click the next point.' : 'Press Enter, or click the last point again, to finish.'}`;
     return [say, ...(this.drawing && n >= this.least ? [b('Finish', () => this.finish())] : []), b(this.drawing && n ? 'Cancel this one' : 'Stop', () => { if (this.drawing && n) { this.points = []; this.sync(); } else this.stop(); })];
   }

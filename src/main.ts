@@ -508,6 +508,7 @@ function syncModes() {
     }
     if (s) out.push({ label: `Level ${s.lo} to ${s.hi} m`, out: 'Show all levels', leave: () => state.clearSlice() });
     if (s && state.cut.on) out.push({ label: '3D cut', out: 'Stop cutting the 3D view', leave: () => { state.cut.on = false; state.emit('level'); } });
+    if (state.workZ !== null) out.push({ label: `Working plane ${state.workZ} m`, out: 'Switch the working plane off', leave: () => state.setWorkZ(null) });
     if (three.corridor) out.push({ label: 'Section only', out: 'Show everything in 3D again', leave: () => { three.setCorridor(false); ribbon.sync(); syncModes(); } });
     for (const q of state.holeSets) if (state.hiddenSets.has(q.id) && state.setCount(q.id)) out.push({ label: `${q.name} hidden`, action: 'Show', out: `Show ${q.name}`, leave: () => state.setHolesShown(true, q.id) });
     const gone = state.areas.filter((a) => a.hidden);
@@ -518,7 +519,7 @@ function syncModes() {
     showModes(modes, out, () => { setTool(null); three.setCorridor(false); state.resetView(); if (state.activeView === '3d') three.viewPreset('iso'); else if (state.activeView === 'map') plan.fit(); });
   });
 }
-for (const e of ['project', 'model', 'level', 'view', 'style', 'layers', 'tool', 'section', 'mine', 'arrange'] as const) state.on(e, syncModes);
+for (const e of ['project', 'model', 'level', 'plane', 'view', 'style', 'layers', 'tool', 'section', 'mine', 'arrange'] as const) state.on(e, syncModes);
 
 setViewHost({
   view: () => (layout.shown || wide(state.activeView) ? null : (state.activeView as ViewKey)), split: splitOn,
@@ -877,7 +878,7 @@ state.on('undo', () => { ribbon.sync(); if ((state.tool === 'events' || state.to
 state.on('target', () => { if (state.tool === 'plan') renderPlan(); else if ((state.tool === 'query' && followTarget()) || ((state.tool === 'dig' || state.tool === 'pitdesign') && idle(toolPanel))) renderTool(); ribbon.sync(); });
 state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'draw', 'events', ...SHAPES, 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
-state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
+for (const e of ['level', 'plane'] as const) state.on(e, () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
 state.on('selection', () => {
   if (state.selectedHole && state.activeView === 'data') data.render();
 });

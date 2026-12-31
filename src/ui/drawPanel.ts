@@ -3,7 +3,7 @@ import { fewest, joinOutlines, lengthOf, linesOf, withoutLine } from '../core/dr
 import { solidLayer } from '../core/makeSolid';
 import { metres } from '../core/ruler';
 import { closedIn } from '../io/solids';
-import { int } from '../measure';
+import { int, r2 } from '../measure';
 import { state } from '../state';
 import { newId } from '../store/db';
 import { field, h, select, toast } from './dom';
@@ -31,7 +31,8 @@ export function drawPanel(host: DrawHost): HTMLElement {
     el.append(h('div', { class: 'draw-new' }, field('Name', name), field('Colour', colour)));
   }
   el.append(h('div', { class: 'seg-tools' }, tool('line', 'Line'), tool('outline', 'Outline'), tool('corners', 'Change corners', !l)),
-    h('label', { class: 'inline' }, snap, 'Snap to contacts, hole ends and corners'));
+    h('label', { class: 'inline' }, snap, 'Snap to contacts, hole ends and corners'),
+    h('div', { class: 'hint' }, state.workZ === null ? 'To draw at one height in 3D, set the working plane in the bar below.' : `In 3D and on a level plan, points go in at ${r2(state.workZ)} m, the working plane. Snapping holds on only to what is at that height.`));
   if (pen.on) el.append(h('div', { class: 'draw-say' }, ...pen.say()));
   if (l) {
     const seen = new Map([['Line', 0], ['Outline', 0]]);

@@ -20,7 +20,7 @@ import { closedIn } from './io/solids';
 import { scopeOf, type Scope } from './core/inside';
 import { holeValues, shortNames, type HoleValue } from './core/values';
 
-export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange' | 'undo' | 'photos';
+export type AppEvent = 'project' | 'style' | 'selection' | 'model' | 'section' | 'view' | 'save' | 'focus' | 'layers' | 'structures' | 'level' | 'mine' | 'tool' | 'target' | 'scope' | 'arrange' | 'undo' | 'photos' | 'plane';
 
 export interface Extent { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }
 
@@ -125,6 +125,8 @@ class AppState {
   tool: ToolKey | null = null;
   /** Bench, flitch or slab the user picked; null = all levels. */
   picked: { lo: number; hi: number } | null = null;
+  /** The working plane: the elevation that drawing and placing go in at when nothing else gives a height. null = off. It never changes what is shown. */
+  workZ: number | null = null;
   /** 3D shows only the picked level, plus this much ground above and below it. */
   cut = { on: false, above: 0, below: 0 };
   /** Material classes and rock units switched off: `${field}|${class index or rock code}`. */
@@ -420,6 +422,14 @@ class AppState {
     this.emit('level');
   }
 
+  setWorkZ(z: number | null) {
+    this.workZ = z === null || !Number.isFinite(z) ? null : Math.round(z * 1000) / 1000;
+    this.touch();
+    this.emit('plane');
+  }
+  /** Where the working plane starts when it is switched on: the floor of the level being looked at. */
+  firstWorkZ(): number { return this.picked?.lo ?? flitchFloor(this.benching, this.level.rl); }
+
   /** Back to the plain picture: every level, no block model, all holes and layers shown. */
   resetView() {
     this.cut.on = false;
@@ -429,6 +439,7 @@ class AppState {
     for (const l of this.mapLayers) { l.visible = true; if (l.kind === 'lines') l.hiddenGroups = []; }
     this.setTargets([]);
     this.clearSlice();
+    this.setWorkZ(null);
     this.showModel(null);
     for (const e of ['view', 'layers', 'mine', 'style'] as const) this.emit(e);
   }
@@ -551,6 +562,7 @@ class AppState {
       this.hiddenStructureTypes = new Set(ui.hiddenStructures ?? []);
     }
     this.picked = p?.ui?.slice && Number.isFinite(p.ui.slice.lo) ? p.ui.slice : null;
+    this.workZ = typeof p?.ui?.workZ === 'number' && Number.isFinite(p.ui.workZ) ? p.ui.workZ : null;
     this.startLevel();
     this.initIntercept();
     this.emit('project');
@@ -630,7 +642,7 @@ class AppState {
   snapshotInto(p: Project) {
     if (p !== this.project) return;
     p.models = this.models.filter((m) => m.result).map(packed);
-    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'plan' || this.tool === 'model' ? this.tool : null /* earlier versions do not know the others */, averages: { ...this.averages, open: false } /* so earlier versions do not open it by themselves */, slice: this.picked, hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes], ...(this.sectionLines ? {} : { sectionLines: false }) };
+    p.ui = { activeModelId: this.activeModelId, displayField: this.displayField, secondary: this.secondary, holesWithModel: this.holesWithModel, tool: this.tool === 'plan' || this.tool === 'model' ? this.tool : null /* earlier versions do not know the others */, averages: { ...this.averages, open: false } /* so earlier versions do not open it by themselves */, slice: this.picked, ...(this.workZ === null ? {} : { workZ: this.workZ }), hiddenClasses: [...this.hiddenClasses], tonnes: this.tonnes, inArea: this.inArea, hiddenSets: [...this.hiddenSets], values: { on: this.showValues, fields: this.valueRefs, depths: this.valueDepths }, showHoles: !this.hiddenSets.has('exp'), showGcHoles: !this.hiddenSets.has('gc'), showStructures: this.showStructures, hiddenStructures: [...this.hiddenStructureTypes], ...(this.sectionLines ? {} : { sectionLines: false }) };
   }
 
   fields(): FieldInfo[] {

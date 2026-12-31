@@ -86,6 +86,7 @@ export class SectionView {
     state.on('section', () => { this.ruler.stop(); this.renderControls(); this.rebuildSlice(); this.fitIfNeeded(true); this.draw(); });
     state.on('model', () => { this.renderControls(); this.rebuildSlice(); this.draw(); });
     state.on('style', () => { this.rebuildSlice(); this.draw(); });
+    state.on('plane', () => this.draw());
     state.on('level', () => { if (this.mode === 'level') this.rebuildSlice(); this.draw(); });
     state.on('selection', () => this.draw());
     state.on('view', () => this.draw());
@@ -311,7 +312,7 @@ export class SectionView {
     }
     this.drawGrid();
     if (this.showModel) for (const m of state.shownModels) this.drawThin(drawn(m));
-    if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); }
+    if (this.mode === 'section') { this.drawTopo(); this.drawPicked(); this.drawPlane(); }
     this.drawCad();
     this.drawSamples();
     const names = this.drawAreas();
@@ -328,7 +329,7 @@ export class SectionView {
     ctx.font = '600 12px system-ui';
     const title = this.mode === 'section'
       ? `${savedNow()?.name ?? 'Section'}, A to A'  ·  az ${s!.azimuth.toFixed(0)}°  ·  centre ${s!.cx.toFixed(0)}E ${s!.cy.toFixed(0)}N  ·  ${(s!.halfWidth * 2).toFixed(0)} m wide`
-      : `Level plan ${+(this.slab().mid - this.slab().half).toFixed(2)} to ${+(this.slab().mid + this.slab().half).toFixed(2)} m`;
+      : `Level plan ${+(this.slab().mid - this.slab().half).toFixed(2)} to ${+(this.slab().mid + this.slab().half).toFixed(2)} m${state.workZ === null ? '' : `  ·  working plane ${+state.workZ.toFixed(2)} m${Math.abs(state.workZ - this.slab().mid) > this.slab().half + 1e-6 ? ', not on this plan' : ''}`}`;
     ctx.fillText(title, 12, 18);
     if (this.mode === 'section' && s) {
       ctx.fillStyle = cssVar('--c-section');
@@ -392,6 +393,18 @@ export class SectionView {
     ctx.fillStyle = cssVar('--c-section'); ctx.globalAlpha = 0.12; ctx.fillRect(0, y1, this.W, y0 - y1);
     ctx.globalAlpha = 0.9; ctx.strokeStyle = cssVar('--c-section'); ctx.lineWidth = 1; ctx.setLineDash([6, 4]);
     ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(this.W, y1); ctx.moveTo(0, y0); ctx.lineTo(this.W, y0); ctx.stroke();
+    ctx.restore();
+  }
+
+  /** The working plane as a line across the section. */
+  private drawPlane() {
+    const z = state.workZ;
+    if (z === null) return;
+    const ctx = this.ctx, y = Math.round(this.sy(z)) + 0.5, text = `Working plane ${+z.toFixed(2)} m`;
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = cssVar('--accent-2'); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.W, y); ctx.stroke();
+    ctx.font = '600 11px system-ui'; ctx.textAlign = 'right'; ctx.fillText(text, this.W - 10, y - 5);
     ctx.restore();
   }
 
@@ -788,7 +801,7 @@ export class SectionView {
   /** The place in the ground under the pointer: on the section itself, or on the level. */
   private groundAt(e: MouseEvent): [number, number, number] | null {
     const r = this.canvas.getBoundingClientRect(), u = this.iu(e.clientX - r.left), v = this.iv(e.clientY - r.top), s = state.section;
-    if (this.mode === 'level') return [u, v, state.level.rl];
+    if (this.mode === 'level') return [u, v, (pen.on ? state.workZ : null) ?? state.level.rl];
     if (!s) return null;
     const a = (s.azimuth * Math.PI) / 180;
     return [s.cx + u * Math.sin(a), s.cy + u * Math.cos(a), v];
@@ -798,14 +811,16 @@ export class SectionView {
   private onPaper = ([x, y, z]: P3): [number, number] | null => {
     if (this.mode === 'section' && !state.section) return null;
     const [u, v, w] = this.project(x, y, z);
-    return Math.abs(w) > (this.mode === 'section' ? state.section!.halfWidth : this.slab().half) + 0.01 ? null : [this.sx(u), this.sy(v)];
+    return Math.abs(w) > (this.mode === 'section' ? state.section!.halfWidth : this.slab().half) + 0.01 && !(this.mode === 'level' && pen.on && this.onPlane(z)) ? null : [this.sx(u), this.sy(v)];
   };
+  /** At the height of the working plane. Always false without one. */
+  private onPlane(z: number): boolean { return state.workZ !== null && Math.abs(z - state.workZ) < 0.005; }
   /** The logged contact, hole end or line corner next to the pointer, at its true place in the ground. `moving`: the corner that is held does not count. */
   private snapAt(e: MouseEvent, moving = false): { p: P3; px: [number, number] } | null {
     if (!pen.snap) return null;
     const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     let best = 10, out: { p: P3; px: [number, number] } | null = null;
-    const consider = (p: P3) => { const px = this.onPaper(p); if (!px) return; const d = Math.hypot(px[0] - x, px[1] - y); if (d < best) { best = d; out = { p, px }; } };
+    const consider = (p: P3) => { if (this.mode === 'level' && state.workZ !== null && !this.onPlane(p[2])) return; const px = this.onPaper(p); if (!px) return; const d = Math.hypot(px[0] - x, px[1] - y); if (d < best) { best = d; out = { p, px }; } };
     for (const p of pen.points.slice(0, 1)) if (pen.points.length > 2 && pen.mode === 'outline') consider(p);
     for (const d of this.drawn) {
       if (Math.min(d.ax, d.bx) > x + 10 || Math.max(d.ax, d.bx) < x - 10 || Math.min(d.ay, d.by) > y + 10 || Math.max(d.ay, d.by) < y - 10) continue;
