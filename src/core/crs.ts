@@ -109,6 +109,16 @@ export function projector(crs: string | null): Projector | null {
   return w && { toLatLon: (x, y) => { const [lon, lat] = w.out(x, y); return [lat, lon]; }, fromLatLon: (lat, lon) => w.back(lon, lat) };
 }
 
+/** Where a place of a system is on Earth, in words, and whether that is a likely place for it: the way back must return, and a UTM zone reaches only a few degrees to each side. */
+export function landsAt(crs: string, x: number, y: number): { text: string; likely: boolean } | null {
+  const w = toWorld(crs);
+  if (!w) return null;
+  const [lon, lat] = w.out(x, y);
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 90) return { text: 'no place on Earth', likely: false };
+  const [bx, by] = w.back(lon, lat), utm = /\+proj=utm \+zone=(\d+)/.exec(defFor(crs) ?? ''), off = utm ? Math.abs(((lon - (+utm[1] * 6 - 183) + 540) % 360) - 180) : 0;
+  return { text: `${Math.abs(lat).toFixed(3)}° ${lat < 0 ? 'S' : 'N'}, ${Math.abs(lon).toFixed(3)}° ${lon < 0 ? 'W' : 'E'}`, likely: Math.hypot(bx - x, by - y) < 1 && off < 4.2 && (Math.abs(x) > 20000 || Math.abs(y) > 20000) };
+}
+
 /** Point transform between two systems. Null if either is unknown. */
 export function transformer(from: string, to: string): XY | null {
   if (mineOf(from) || mineOf(to)) {

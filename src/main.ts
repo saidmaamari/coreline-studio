@@ -36,6 +36,7 @@ import { openCalcField } from './ui/calcField';
 import { cursor, type ViewKey } from './ui/cursor';
 import { openFinder } from './ui/finder';
 import { icon, type IconName } from './ui/icons';
+import { backgroundMenu } from './ui/background';
 import { averagesPanel, noAverages } from './ui/averages';
 import { LayerTree } from './ui/layerTree';
 import { noPit, pitPanel, type PitHost } from './ui/pitPanel';
@@ -280,7 +281,7 @@ const ribbon = new Ribbon([
       { id: 'exag', small, label: 'Stretch', more: true, what: 'Stretch 3D heights so flat ground is easier to read.', icon: 'stretch', on: () => three.getExag() !== 1,
         run: (b) => menu(b, [1, 1.5, 2, 3, 5].map((v) => ({ label: v === 1 ? 'True scale' : `${v} times`, on: three.getExag() === v, run: () => { setView('3d'); three.setExag(v); ribbon.sync(); } }))) },
       { id: 'basemap', label: 'Background', more: true, what: 'Satellite or street map behind your data. Off until you switch it on. The pictures come from Esri or OpenStreetMap, who can see which area you are looking at, but not your holes or grades.', icon: 'basemap', on: () => plan.basemap !== 'none',
-        run: (b) => { if (!plan.canBasemap) { toast('Set the coordinate system first', 'info'); settings('project'); return; } menu(b, ([['none', 'None'], ['imagery', 'Satellite'], ['osm', 'Street map']] as const).map(([k, label]) => ({ label, on: plan.basemap === k, run: () => { setView('map'); plan.setBasemap(k); ribbon.sync(); } }))); } },
+        run: (b) => backgroundMenu(b, { ready: () => plan.canBasemap, now: () => plan.basemap, show: (k) => { setView('map'); plan.setBasemap(k); ribbon.sync(); }, mineGrid: () => settings('project') }) },
       { id: 'shot', label: 'Save picture', what: 'Save what you see in the 3D or Section view as a picture.', icon: 'camera', run: () => (view() === 'section' ? section.exportPng() : three.screenshot()), off: () => (!layout.shown && (view() === '3d' || view() === 'section') ? null : 'Open the 3D or Section view first.') },
     ] },
   ] },
