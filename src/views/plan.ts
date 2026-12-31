@@ -144,6 +144,7 @@ export class PlanView {
       });
       this.map.on('zoomend', () => {
         for (const [d, apart] of this.dots) d.setRadius(this.dotSize(apart));
+        this.fitPlannedNames();
         if (this.linesNow() !== this.blockLines) this.drawBlocks();
         this.clearLabels();
       });
@@ -521,7 +522,7 @@ export class PlanView {
   }
   private drawPlanned() {
     this.plannedLayer.clearLayers();
-    this.dots = [];
+    this.dots = []; this.plannedNames = [];
     if (!this.map || !state.showPlanned) return;
     const editable = state.tool === 'plan', labels = state.planned.length <= 150, burden = new Map((state.project?.blasts ?? []).map((b) => [b.id, Math.min(b.burden, b.spacing)]));
     for (const p of state.planned) {
@@ -538,8 +539,8 @@ export class PlanView {
       const toe = plannedToe(p);
       const trace = Math.hypot(toe[0] - p.x, toe[1] - p.y) > 0.5 ? L.polyline([this.toLL(p.x, p.y), this.toLL(toe[0], toe[1])], { pane: 'areas', color: p.color, weight: 2.5, dashArray: '5 4', interactive: false }).addTo(this.plannedLayer) : null;
       const m = L.marker(this.toLL(p.x, p.y), {
-        draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · ${p.depth} m · dip ${p.dip} · azimuth ${p.azimuth}`,
-        icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${esc(p.color)}"></i>${labels || sel ? `<b>${esc(p.name)}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
+        draggable: editable, keyboard: false, bubblingMouseEvents: true, title: `${p.name} · level ${p.z} m · ${p.depth} m deep · dip ${p.dip} · azimuth ${p.azimuth}`,
+        icon: L.divIcon({ className: `planned-hole${sel ? ' sel' : ''}`, html: `<i style="background:${esc(p.color)}"></i>${labels || sel ? `<b>${esc(p.name)}${editable ? ` <small>${p.z.toFixed(1)} m</small>` : ''}</b>` : ''}`, iconSize: [18, 18], iconAnchor: [9, 9] }),
       });
       m.on('click', (e) => { if (this.poly || this.isDrawing) return; L.DomEvent.stop(e); state.pick(sel && !e.originalEvent.shiftKey ? null : { kind: 'planned', id: p.id }, e.originalEvent.shiftKey); });
       m.on('drag', () => {
@@ -549,13 +550,26 @@ export class PlanView {
       });
       m.on('dragend', () => {
         const [x, y] = this.toXY(m.getLatLng());
-        p.x = Math.round(x * 100) / 100; p.y = Math.round(y * 100) / 100;
-        state.pick({ kind: 'planned', id: p.id });
+        // Dragging one of several selected holes moves them all.
+        const dx = x - p.x, dy = y - p.y, all = state.planned.filter((q) => state.isTarget('planned', q.id)), group = all.length > 1 && all.includes(p) ? all : [p];
+        for (const q of group) { q.x = Math.round((q.x + dx) * 100) / 100; q.y = Math.round((q.y + dy) * 100) / 100; }
+        if (group.length === 1) state.pick({ kind: 'planned', id: p.id });
         this.say(null);
         state.emit('mine');
       });
       m.addTo(this.plannedLayer);
+      const b = m.getElement()?.querySelector('b');
+      if (b) this.plannedNames.push({ b, m, sel, text: b.textContent ?? '' });
     }
+    this.fitPlannedNames();
+  }
+  private plannedNames: { b: HTMLElement; m: L.Marker; sel: boolean; text: string }[] = [];
+  /** Names of planned holes, as many as fit without covering each other. Selected holes come first. */
+  private fitPlannedNames() {
+    if (!this.map) return;
+    const l = [...this.plannedNames].sort((a, b) => Number(b.sel) - Number(a.sel)), map = this.map;
+    const free = freeLabels(l.map((q) => { const p = map.latLngToContainerPoint(q.m.getLatLng()); return { x: p.x, y: p.y, text: q.text, shy: true }; }));
+    l.forEach((q, i) => { q.b.hidden = !free[i] && !(q.sel && l.filter((k) => k.sel).length === 1); });
   }
 
   /** Leave the placing mode; set by the shell. */

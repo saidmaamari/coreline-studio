@@ -851,13 +851,29 @@ for (const [v, key] of [[plan, 'map'], [three, '3d'], [section, 'section']] as c
   planned: () => { setTool('plan'); host.setPlacing(false); },
 });
 state.on('arrange', () => { ribbon.sync(); renderLegendAll(); if (state.tool && idle(toolPanel)) renderTool(); });
-state.on('mine', () => { renderTool(); ribbon.sync(); });
+// A click or Tab that leaves a changed box saves it first. Place holes draws its panel again after that click or Tab has arrived, or the button or box it went to would be gone.
+let pressed = false, stale = false, due = 0;
+const renderPlan = () => {
+  if (due) return;
+  due = window.setTimeout(() => {
+    due = 0;
+    if (state.tool !== 'plan') return;
+    if (pressed) { stale = true; return; } // drawn when the button is let go
+    const now = document.activeElement;
+    if (!(now instanceof HTMLInputElement) || !toolBody.contains(now)) { renderTool(); return; }
+    keepFocus(toolBody, renderTool);
+    if (document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'color') document.activeElement.select();
+  });
+};
+toolBody.addEventListener('pointerdown', () => { pressed = true; }, true);
+for (const e of ['pointerup', 'pointercancel']) window.addEventListener(e, () => { if (pressed) setTimeout(() => { pressed = false; if (stale) { stale = false; renderPlan(); } }); }, true);
+state.on('mine', () => { if (state.tool === 'plan') renderPlan(); else renderTool(); ribbon.sync(); });
 data.onPage = () => syncShell();
 data.openLog = () => setView('log');
 data.models = { importModel: () => void openBlockImport(), buildModel: () => { setView('map'); setTool('model'); } };
 state.on('section', () => ribbon.sync());
 state.on('undo', () => { ribbon.sync(); if ((state.tool === 'events' || state.tool === 'draw' || SHAPES.includes(state.tool!)) && idle(toolPanel)) renderTool(); });
-state.on('target', () => { if ((state.tool === 'query' && followTarget()) || ((state.tool === 'dig' || state.tool === 'pitdesign') && idle(toolPanel))) renderTool(); ribbon.sync(); });
+state.on('target', () => { if (state.tool === 'plan') renderPlan(); else if ((state.tool === 'query' && followTarget()) || ((state.tool === 'dig' || state.tool === 'pitdesign') && idle(toolPanel))) renderTool(); ribbon.sync(); });
 state.on('layers', () => { if (state.tool && ['query', 'checks', 'surveys', 'draw', 'events', ...SHAPES, 'pit', 'schedule'].includes(state.tool) && idle(toolPanel)) renderTool(); ribbon.sync(); });
 edit.onMap.pickMove = async () => { setView('map'); await new Promise((ok) => setTimeout(ok, 60)); return plan.pickMove(); };
 state.on('level', () => { ribbon.sync(); if (state.tool && state.tool !== 'model') renderTool(); });
