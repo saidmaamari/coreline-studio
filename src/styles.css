@@ -610,6 +610,7 @@ output { display: block; padding: 5px 0; font-weight: 650; }
 .planned-hole { cursor: grab; }
 .planned-hole i { position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--bg-2); box-shadow: 0 0 0 1.5px var(--c-area); }
 .planned-hole b { position: absolute; left: 21px; top: 2px; pointer-events: none; font: 700 11px var(--font); color: var(--label); white-space: nowrap; text-shadow: 0 0 3px var(--label-halo), 0 0 2px var(--label-halo), 0 0 2px var(--label-halo); }
+.planned-hole small { font-weight: 500; font-size: 10px; }
 .planned-hole.sel i { box-shadow: 0 0 0 4px var(--c-hl); }
 .area-label span { position: absolute; transform: translate(-50%, -50%); background: var(--tip-bg); color: var(--text); border-radius: var(--r-s); padding: 2px 7px; font: 650 12px var(--font); white-space: nowrap; box-shadow: 0 1px 4px var(--shadow); }
 .area-label small { margin-left: 6px; color: var(--text-2); font-weight: 500; }
